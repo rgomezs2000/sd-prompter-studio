@@ -78,6 +78,7 @@ from .services.settings_store import (
     save_settings,
     token_definitions,
 )
+from .services.swarmui import send_swarmui_preset
 from .services.storage import (
     delete_project,
     list_projects,
@@ -770,6 +771,26 @@ def api_project_export(request, project_id: str):
     response = HttpResponse(content, content_type="application/zip")
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     return response
+
+
+@require_POST
+@json_api(("POST",))
+def api_project_swarmui(request, project_id: str):
+    """Create/overwrite a T2I preset in the configured SwarmUI through its API."""
+    safe_project_id(project_id)
+    project = load_project(project_id)
+    gate = _project_request_gate(project, request)
+    if gate:
+        return gate
+    compiled = compile_project(project, interface_id="swarmui", preferences=load_settings())
+    if compiled.get("blocked"):
+        return api_error(
+            "El proyecto está bloqueado por la regla dura de contenido; no se envía a SwarmUI.",
+            409,
+            code="export_blocked",
+        )
+    result = send_swarmui_preset(project, compiled, compiled.get("recipe") or {})
+    return JsonResponse({"ok": True, **result})
 
 
 # ---------------------------------------------------------------------------

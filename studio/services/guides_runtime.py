@@ -3,8 +3,10 @@
 Both run **outside the web process** (``manage.py studio_guide``): the depth
 model is an ONNX depth map (Depth Anything / MiDaS-style) executed with
 onnxruntime + numpy; the pose skeleton uses the optional ``mediapipe`` extra
-(``mediapipe.solutions.pose``) drawn with Pillow.  Labels/models are declared
-in the hardware matrix and covered by the RAM budget.
+(legacy ``mediapipe.solutions.pose`` when present, otherwise the current
+MediaPipe Tasks PoseLandmarker with ``pose_landmarker.task``) drawn with
+Pillow.  Labels/models are declared in the hardware matrix and covered by the
+RAM budget.
 
 Depth maps are normalized relative inverse depth with **white = nearer**
 (matching Depth Anything-style ONNX outputs); use ``--invert`` for models that
@@ -17,12 +19,20 @@ import io
 import os
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from .guides import GUIDE_MAX_EDGE
 from .tagger import image_input_values
 
 DEFAULT_DEPTH_SIZE = 518
+
+POSE_CONNECTIONS = (
+    (0, 1), (1, 2), (2, 3), (3, 7), (0, 4), (4, 5), (5, 6), (6, 8), (9, 10),
+    (11, 12), (11, 13), (13, 15), (15, 17), (15, 19), (15, 21), (17, 19),
+    (12, 14), (14, 16), (16, 18), (16, 20), (16, 22), (18, 20), (11, 23),
+    (12, 24), (23, 24), (23, 25), (24, 26), (25, 27), (26, 28), (27, 29),
+    (28, 30), (29, 31), (30, 32), (27, 31), (28, 32),
+)
 
 
 def depth_model_path() -> Path:
@@ -41,6 +51,15 @@ def pose_model_path() -> Path:
     from django.conf import settings
 
     return Path(settings.STUDIO_CONFIG_DIR) / "pose_model.onnx"
+
+
+def mediapipe_pose_model_path() -> Path:
+    configured = str(os.environ.get("STUDIO_MEDIAPIPE_POSE_MODEL") or "").strip()
+    if configured:
+        return Path(configured)
+    from django.conf import settings
+
+    return Path(settings.STUDIO_CONFIG_DIR) / "pose_landmarker.task"
 
 
 def _guide_target_size(image: Image.Image) -> tuple[int, int]:
@@ -144,8 +163,98 @@ def run_pose_onnx(image_bytes: bytes, *, size: int = 512, invert: bool = False) 
     return buffer.getvalue()
 
 
+def _render_pose_png(original: Image.Image, landmarks) -> bytes:
+    annotated = original.copy()
+    draw = ImageDraw.Draw(annotated)
+    width, height = annotated.size
+    points = []
+    for landmark in landmarks:
+        x = float(getattr(landmark, "x", 0.0) or 0.0)
+        y = float(getattr(landmark, "y", 0.0) or 0.0)
+        visibility = float(getattr(landmark, "visibility", 1.0) or 1.0)
+        points.append(
+            (
+                max(0, min(width - 1, int(round(x * width)))),
+                max(0, min(height - 1, int(round(y * height)))),
+                visibility,
+            )
+        )
+    line_width = max(2, int(min(width, height) / 250))
+    radius = max(2, line_width + 1)
+    for start, end in POSE_CONNECTIONS:
+        if start >= len(points) or end >= len(points):
+            continue
+        if points[start][2] < 0.2 or points[end][2] < 0.2:
+            continue
+        draw.line(
+            [points[start][0], points[start][1], points[end][0], points[end][1]],
+            fill=(0, 200, 120),
+            width=line_width,
+        )
+    for x, y, visibility in points:
+        if visibility < 0.2:
+            continue
+        draw.ellipse([x - radius, y - radius, x + radius, y + radius], fill=(255, 255, 255), outline=(0, 90, 60))
+    buffer = io.BytesIO()
+    annotated.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _mediapipe_landmarks_legacy(image_array):
+    import mediapipe as mp
+
+    if not (hasattr(mp, "solutions") and hasattr(mp.solutions, "pose")):
+        raise ValueError("Esta versión de MediaPipe no incluye la API legacy solutions.pose.")
+    pose = None
+    try:
+        pose = mp.solutions.pose.Pose(static_image_mode=True, model_complexity=1)
+        results = pose.process(image_array)
+    finally:
+        try:
+            if pose is not None:
+                pose.close()
+        except Exception:  # noqa: BLE001
+            pass
+    landmarks = getattr(results, "pose_landmarks", None)
+    if not landmarks:
+        raise ValueError("No se detectó una pose humana en la imagen para generar el esqueleto.")
+    return landmarks.landmark
+
+
+def _mediapipe_landmarks_tasks(image_array):
+    import mediapipe as mp
+    from mediapipe.tasks import python as mediapipe_python
+    from mediapipe.tasks.python import vision
+
+    model_path = mediapipe_pose_model_path()
+    if not model_path.is_file():
+        raise ValueError(
+            "MediaPipe Tasks requiere el modelo pose_landmarker.task: define STUDIO_MEDIAPIPE_POSE_MODEL "
+            "o colócalo en data/config/pose_landmarker.task."
+        )
+    base_options = mediapipe_python.BaseOptions(model_asset_path=str(model_path))
+    options = vision.PoseLandmarkerOptions(
+        base_options=base_options,
+        running_mode=vision.RunningMode.IMAGE,
+        num_poses=1,
+    )
+    landmarker = vision.PoseLandmarker.create_from_options(options)
+    try:
+        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=image_array)
+        result = landmarker.detect(mp_image)
+    finally:
+        try:
+            landmarker.close()
+        except Exception:  # noqa: BLE001
+            pass
+    poses = getattr(result, "pose_landmarks", None)
+    if not poses:
+        raise ValueError("No se detectó una pose humana en la imagen para generar el esqueleto.")
+    return poses[0]
+
+
 def run_pose(image_bytes: bytes, *, size: int = 512, invert: bool = False) -> bytes:
-    """Run the pose guide: ONNX pose-map model if configured, else MediaPipe Pose."""
+    """Run the pose guide: ONNX pose-map model, MediaPipe Tasks or legacy solutions."""
     try:
         import importlib.util
 
@@ -168,25 +277,14 @@ def run_pose(image_bytes: bytes, *, size: int = 512, invert: bool = False) -> by
     if original.size != target_size:
         original = original.resize(target_size, Image.Resampling.BICUBIC)
     image_array = np.asarray(original)
-    pose = None
-    results = None
+    legacy = hasattr(mp, "solutions") and hasattr(getattr(mp, "solutions", None), "pose")
     try:
-        pose = mp.solutions.pose.Pose(static_image_mode=True, model_complexity=1)
-        results = pose.process(image_array)
+        if legacy:
+            landmarks = _mediapipe_landmarks_legacy(image_array)
+        else:
+            landmarks = _mediapipe_landmarks_tasks(image_array)
+    except ValueError:
+        raise
     except Exception as exc:  # noqa: BLE001
         raise ValueError(f"No se pudo ejecutar MediaPipe Pose: {exc}") from exc
-    finally:
-        try:
-            if pose is not None:
-                pose.close()
-        except Exception:  # noqa: BLE001
-            pass
-    landmarks = getattr(results, "pose_landmarks", None)
-    if not landmarks:
-        raise ValueError("No se detectó una pose humana en la imagen para generar el esqueleto.")
-    annotated = image_array.copy()
-    mp.solutions.drawing_utils.draw_landmarks(annotated, landmarks, mp.solutions.pose.POSE_CONNECTIONS)
-    output = Image.fromarray(annotated)
-    buffer = io.BytesIO()
-    output.save(buffer, format="PNG")
-    return buffer.getvalue()
+    return _render_pose_png(original, landmarks)

@@ -2154,6 +2154,22 @@
     window.open(url, "_blank", "noopener");
   }
 
+  async function sendSwarmUIPreset() {
+    var button = document.getElementById("send-swarmui");
+    if (button) button.disabled = true;
+    try {
+      var data = await window.Studio.apiFetch("POST", "/api/projects/" + encodeURIComponent(state.project.id) + "/swarmui/", {});
+      window.Studio.toast("success", T("project.swarmui_preset_saved", "Preset saved in SwarmUI.") + ": " + String(data.preset_title || ""));
+      if (Array.isArray(data.params_skipped) && data.params_skipped.length) {
+        window.Studio.toast("info", T("project.swarmui_preset_skipped", "Not mapped in the preset") + ": " + data.params_skipped.join("; "));
+      }
+    } catch (error) {
+      window.Studio.toast("error", error.message);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
   function bindActionButtons() {
     var save = document.getElementById("save-project");
     if (save) save.addEventListener("click", function () { saveProject(); });
@@ -2163,6 +2179,8 @@
     if (exportButton) exportButton.addEventListener("click", exportProject);
     var swarmButton = document.getElementById("open-swarmui");
     if (swarmButton) swarmButton.addEventListener("click", openSwarmUI);
+    var swarmPreset = document.getElementById("send-swarmui");
+    if (swarmPreset) swarmPreset.addEventListener("click", sendSwarmUIPreset);
     var addCharacter = document.getElementById("add-character");
     if (addCharacter) addCharacter.addEventListener("click", function () {
       if (!Array.isArray(state.project.characters)) state.project.characters = [];

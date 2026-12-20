@@ -32,6 +32,7 @@ SECRET_KEYS = {
     "dropbox": "dropbox_token",
     "discord": "discord_token",
     "twitter": "twitter_token",
+    "swarmui": "swarmui_token",
     "vision": "vision_api_key",
     "danbooru_user": "danbooru_user",
     "danbooru_api_key": "danbooru_api_key",
@@ -148,6 +149,16 @@ TOKEN_DEFINITIONS = [
         "usage": {
             "es": "Guardado para la API oficial cuando esté disponible; el Hub usa enlaces autorizados.",
             "en": "Stored for the official API when available; the Hub uses authorized links.",
+        },
+    },
+    {
+        "provider": "swarmui",
+        "key": "swarmui_token",
+        "label": {"es": "Token de SwarmUI (swarm_token)", "en": "SwarmUI auth token (swarm_token)"},
+        "group": "hub",
+        "usage": {
+            "es": "Cookie swarm_token para la API de SwarmUI si tu instancia exige cuentas (User → Swarm Auth Tokens). Solo se usa al guardar presets desde el editor.",
+            "en": "swarm_token cookie for the SwarmUI API when your instance requires accounts (User → Swarm Auth Tokens). Only used when saving presets from the editor.",
         },
     },
     {

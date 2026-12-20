@@ -22,14 +22,23 @@
 # onnxruntime  # CPU; usa onnxruntime-gpu si instalas torch CUDA (ver arriba)
 # numpy        # se instala con onnxruntime; se lista para claridad
 #   Modelo ONNX: define STUDIO_TAGGER_MODEL o coloca data/config/tagger_model.onnx
+#     (p. ej. SmilingWolf/wd-v1-4-moat-tagger-v2: model.onnx + selected_tags.csv;
+#      el worker detecta NHWC/NCHW y aplica padding blanco + BGR 0-255)
 #   Etiquetas: data/config/tagger_labels.csv (formato WD14 selected_tags.csv) o .json/.txt
 # Mapas de profundidad y pose en worker separado (`manage.py studio_guide`):
 # onnxruntime  # mapa de profundidad: modelo ONNX (STUDIO_DEPTH_MODEL o
 #              # data/config/depth_model.onnx) + numpy
-# mediapipe    # mapa de pose (MediaPipe Pose) + numpy
+# mediapipe    # mapa de pose + numpy. MediaPipe 1.5+ usa Tasks PoseLandmarker:
+#              # coloca pose_landmarker.task en data/config o define
+#              # STUDIO_MEDIAPIPE_POSE_MODEL (el paquete antiguo con
+#              # solutions.pose también funciona)
 #              # alternativa: modelo ONNX de pose (STUDIO_POSE_MODEL o
 #              # data/config/pose_model.onnx) con onnxruntime + numpy
 # El mapa de bordes Sobel y el VLM externo siguen disponibles sin extras.
+
+# --- Pruebas reales de navegador móvil (opcional) --------------------------
+# selenium     # scripts/browser_smoke.py con Edge/Chrome headless; no es
+#              # necesario para la app ni para la suite base
 
 # --- Herramientas auxiliares ----------------------------------------------
 # pyngrok      # túnel alternativo vía ngrok (requiere tu authtoken)

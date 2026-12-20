@@ -7,7 +7,10 @@ the machine.  **Depth and pose are optional heavy extras** and run in a
 separate worker (``manage.py studio_guide``) so the web process never loads a
 model: depth needs ``onnxruntime`` + ``numpy`` and an ONNX depth model
 (``STUDIO_DEPTH_MODEL`` or ``data/config/depth_model.onnx``); pose needs
-``mediapipe`` + ``numpy``.  Without them the endpoints answer with a clear,
+``mediapipe`` + ``numpy`` (legacy ``solutions.pose`` if the package ships it,
+otherwise MediaPipe Tasks PoseLandmarker with ``pose_landmarker.task`` in
+``STUDIO_MEDIAPIPE_POSE_MODEL`` or ``data/config/pose_landmarker.task``), or an
+optional ONNX pose-map model.  Without them the endpoints answer with a clear,
 actionable error instead of pretending the map exists.
 
 Guides are scaled to at most 1024 px on the long side so the 4 GB budget and
@@ -90,11 +93,35 @@ def _pose_model_path() -> Path:
     return Path(settings.STUDIO_CONFIG_DIR) / "pose_model.onnx"
 
 
+def _mediapipe_pose_model_path() -> Path:
+    configured = str(os.environ.get("STUDIO_MEDIAPIPE_POSE_MODEL") or "").strip()
+    if configured:
+        return Path(configured)
+    return Path(settings.STUDIO_CONFIG_DIR) / "pose_landmarker.task"
+
+
+def _mediapipe_legacy_pose() -> bool:
+    """True when the installed mediapipe still ships the legacy ``solutions.pose`` API."""
+    try:
+        spec = importlib.util.find_spec("mediapipe")
+    except (ImportError, ValueError):
+        return False
+    locations = list(getattr(spec, "submodule_search_locations", None) or [])
+    for base in locations:
+        if (Path(base) / "python" / "solutions" / "pose.py").is_file():
+            return True
+    return False
+
+
 def pose_backend() -> str:
     """Return the pose backend in use: ``onnx``, ``mediapipe`` or ``""``."""
     if _module_available("onnxruntime") and _module_available("numpy") and _pose_model_path().is_file():
         return "onnx"
-    if _module_available("mediapipe") and _module_available("numpy"):
+    if (
+        _module_available("mediapipe")
+        and _module_available("numpy")
+        and (_mediapipe_legacy_pose() or _mediapipe_pose_model_path().is_file())
+    ):
         return "mediapipe"
     return ""
 
@@ -113,8 +140,14 @@ def optional_guide_info(kind: str) -> dict[str, Any]:
         return {
             "kind": "pose",
             "packages": ["mediapipe", "numpy"],
-            "model": "MediaPipe Pose (extra mediapipe) o un modelo ONNX de mapa de pose (STUDIO_POSE_MODEL / data/config/pose_model.onnx con onnxruntime+numpy)",
+            "model": (
+                "MediaPipe Tasks PoseLandmarker (modelo .task en STUDIO_MEDIAPIPE_POSE_MODEL o "
+                "data/config/pose_landmarker.task), API legacy solutions.pose si el paquete la incluye, "
+                "o un modelo ONNX de mapa de pose (STUDIO_POSE_MODEL / data/config/pose_model.onnx con onnxruntime+numpy)"
+            ),
             "model_path": str(_pose_model_path()),
+            "mediapipe_model_path": str(_mediapipe_pose_model_path()),
+            "mediapipe_legacy": _mediapipe_legacy_pose(),
             "backend": pose_backend(),
             "ram": "8 GB+ recomendados",
             "worker": "python manage.py studio_guide --kind pose --image <ruta> --output <png>",
@@ -165,6 +198,17 @@ def _optional_reason(kind: str) -> str:
         return (
             "El mapa de pose ONNX requiere onnxruntime y numpy (ver requirements-extra.txt); "
             "alternativamente instala mediapipe."
+        )
+    if (
+        kind == "pose"
+        and not missing_packages
+        and not _mediapipe_legacy_pose()
+        and not _mediapipe_pose_model_path().is_file()
+    ):
+        return (
+            "MediaPipe instalado sin la API legacy de pose: descarga pose_landmarker.task "
+            "(MediaPipe PoseLandmarker) y define STUDIO_MEDIAPIPE_POSE_MODEL o colócalo en "
+            "data/config/pose_landmarker.task. Consulta requirements-extra.txt."
         )
     return (
         f"El mapa de {kind} requiere los extras opcionales ({', '.join(info['packages'])}) "

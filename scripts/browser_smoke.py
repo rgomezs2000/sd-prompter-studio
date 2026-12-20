@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Real mobile-browser smoke for SD Prompter Studio (optional tooling).
+
+Requires Selenium and a Chromium-based browser (Microsoft Edge by default):
+
+    pip install selenium
+    python manage.py runserver 127.0.0.1:8000
+    python scripts/browser_smoke.py --base-url http://127.0.0.1:8000 --project-id <id>
+
+It emulates a 390x844 mobile viewport through CDP and checks every main page
+for horizontal overflow, the skip link/main landmark, severe console errors and
+(optionally) the modal focus flow on the project page. Screenshots and a JSON
+report are written to ``data/browser-smoke/``. This is not part of the base
+test suite because it needs Selenium/Edge and a running server.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+PAGES = (
+    ("home", "/"),
+    ("hub", "/hub/"),
+    ("convert", "/convert/"),
+    ("import", "/import/"),
+    ("diagnose", "/diagnose/"),
+    ("reference", "/reference/"),
+    ("settings", "/settings/"),
+)
+VIEWPORT = {"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": True}
+
+
+def wait_server(base_url: str, timeout: float = 30.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(base_url.rstrip("/") + "/api/health/", timeout=2) as response:
+                if response.status == 200:
+                    return True
+        except Exception:  # noqa: BLE001 - retry until the deadline
+            time.sleep(0.5)
+    return False
+
+
+def build_driver(browser: str):
+    if browser == "chrome":
+        from selenium.webdriver import Chrome as Driver
+        from selenium.webdriver.chrome.options import Options
+    else:
+        from selenium.webdriver import Edge as Driver
+        from selenium.webdriver.edge.options import Options
+    options = Options()
+    options.add_argument("--headless=new")
+    options.add_argument("--disable-gpu")
+    options.add_argument("--window-size=430,900")
+    options.set_capability("goog:loggingPrefs", {"browser": "ALL"})
+    return Driver(options=options)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Smoke real de navegador móvil para SD Prompter Studio.")
+    parser.add_argument("--base-url", default="http://127.0.0.1:8000")
+    parser.add_argument("--project-id", default="", help="Proyecto para probar su página y el foco de modales.")
+    parser.add_argument("--browser", choices=("edge", "chrome"), default="edge")
+    parser.add_argument("--out", default=str(Path("data") / "browser-smoke"))
+    parser.add_argument("--no-screenshots", action="store_true")
+    args = parser.parse_args()
+    base_url = args.base_url.rstrip("/")
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        from selenium.webdriver.common.by import By
+        from selenium.webdriver.common.keys import Keys
+        from selenium.webdriver.support import expected_conditions as EC
+        from selenium.webdriver.support.ui import WebDriverWait
+    except ImportError:
+        print("Selenium no está instalado: pip install selenium", file=sys.stderr)
+        return 2
+    if not wait_server(base_url):
+        print(f"El servidor no responde en {base_url}", file=sys.stderr)
+        return 2
+    driver = build_driver(args.browser)
+    results: dict = {"viewport": [VIEWPORT["width"], VIEWPORT["height"]], "pages": [], "modal_focus": {}, "console_severe": []}
+    failures: list[str] = []
+    try:
+        driver.execute_cdp_cmd("Emulation.setDeviceMetricsOverride", VIEWPORT)
+        driver.execute_cdp_cmd("Emulation.setTouchEmulationEnabled", {"enabled": True})
+        driver.set_page_load_timeout(40)
+        pages = list(PAGES)
+        if args.project_id:
+            pages.insert(1, ("project", f"/projects/{args.project_id}/"))
+        for name, path in pages:
+            driver.get(base_url + path)
+            WebDriverWait(driver, 20).until(lambda current: current.execute_script("return document.readyState") == "complete")
+            time.sleep(0.3)
+            metrics = driver.execute_script(
+                "return {inner: window.innerWidth, scroll: document.documentElement.scrollWidth,"
+                " skip: !!document.querySelector('a.studio-skip-link'), main: !!document.querySelector('main')};"
+            )
+            entry = {
+                "name": name,
+                "title": driver.title,
+                "overflow": metrics["scroll"] - metrics["inner"],
+                "skip_link": metrics["skip"],
+                "main_landmark": metrics["main"],
+            }
+            results["pages"].append(entry)
+            if entry["overflow"] > 2:
+                failures.append(f"{name}: desborde horizontal de {entry['overflow']} px en 390 px")
+            if not entry["skip_link"]:
+                failures.append(f"{name}: falta el enlace 'Saltar al contenido'")
+            if not entry["main_landmark"]:
+                failures.append(f"{name}: falta el landmark <main>")
+            if not args.no_screenshots and name in {"home", "project", "settings"}:
+                driver.save_screenshot(str(out_dir / f"{name}-mobile.png"))
+            for log in driver.get_log("browser"):
+                if log.get("level") == "SEVERE":
+                    message = log.get("message", "")[:300]
+                    results["console_severe"].append({"page": name, "message": message})
+                    failures.append(f"{name}: error de consola: {message}")
+        toggler_visible = driver.execute_script(
+            "var t=document.querySelector('.navbar-toggler'); return t ? !!(t.offsetWidth||t.offsetHeight) : false;"
+        )
+        results["navbar_toggler_visible"] = bool(toggler_visible)
+        if not toggler_visible:
+            failures.append("La barra de navegación no muestra el botón colapsado en móvil")
+        if args.project_id:
+            driver.get(base_url + f"/projects/{args.project_id}/")
+            button = WebDriverWait(driver, 20).until(EC.element_to_be_clickable((By.ID, "tag-bank-open")))
+            button.click()
+            modal = WebDriverWait(driver, 10).until(EC.visibility_of_element_located((By.ID, "tag-bank-modal")))
+            time.sleep(0.6)
+            active = driver.execute_script(
+                "var e=document.activeElement; return {tag:e.tagName, id:e.id, inModal:!!e.closest('#tag-bank-modal')};"
+            )
+            driver.find_element(By.ID, "tag-bank-query").send_keys(Keys.ESCAPE)
+            WebDriverWait(driver, 10).until(EC.invisibility_of_element(modal))
+            time.sleep(0.5)
+            after = driver.execute_script("return {id: document.activeElement.id, tag: document.activeElement.tagName};")
+            results["modal_focus"] = {
+                "open_active": active,
+                "after_escape": after,
+                "restored_to_trigger": after.get("id") == "tag-bank-open",
+            }
+            if not active.get("inModal") or active.get("tag") not in {"INPUT", "SELECT", "TEXTAREA"}:
+                failures.append("El modal no enfoca un campo al abrirse")
+            if after.get("id") != "tag-bank-open":
+                failures.append("El foco no vuelve al botón que abrió el modal")
+    except Exception as error:  # noqa: BLE001 - report and fail
+        results["error"] = f"{type(error).__name__}: {error}"
+        failures.append(results["error"])
+    finally:
+        driver.quit()
+    results["failures"] = failures
+    (out_dir / "results.json").write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(json.dumps(results, indent=2, ensure_ascii=False))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

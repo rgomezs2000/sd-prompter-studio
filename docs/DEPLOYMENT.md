@@ -67,22 +67,50 @@ bash scripts/docker_smoke.sh   # build + run + /api/health/ + / + studio_smoke d
 - **docker**: `docker build`, arranque del contenedor, `/api/health/` y `/` por HTTP y
   `docker exec … python manage.py studio_smoke`.
 
-## 2.2 Validación real de analizadores ONNX
+## 2.2 Validación real de analizadores (hecho en este equipo)
 
-Los workers ONNX se validaron de verdad en el equipo de desarrollo con `numpy` + `onnxruntime` + `onnx`
-instalados en un **directorio temporal** (sin tocar el entorno global del proyecto) y modelos ONNX
-sintéticos generados con `onnx.helper`:
+Se instalaron los extras (`pip install numpy onnxruntime mediapipe`) y se copiaron modelos reales al
+`data/config/` local (ignorado por Git):
 
-- `manage.py studio_tagger --check` → disponible; `studio_tagger --image …` devolvió etiquetas reales del
-  modelo sintético.
-- `manage.py studio_guide --kind depth --check` → profundidad disponible con el modelo; `--kind depth`
-  generó un PNG gris del tamaño de la imagen.
-- `manage.py studio_guide --kind pose --check` → pose disponible con `backend=onnx` usando un modelo ONNX de
-  pose sintético; `--kind pose` generó su PNG.
-- La pose con **MediaPipe real** sigue pendiente de un equipo con el extra `mediapipe`; los modelos de
-  producción reales (tagger WD14/Depth Anything/pose) también deben validarse en cada instalación.
-- Los extras NO se instalaron en el entorno principal: la app sigue reportando los analizadores como no
-  disponibles hasta que el operador los instale (`requirements-extra.txt`).
+| Analizador | Modelo probado | Origen |
+| --- | --- | --- |
+| Tagger WD14 | `wd-v1-4-moat-tagger-v2` (`model.onnx`, 9083 etiquetas) | Hugging Face `SmilingWolf/wd-v1-4-moat-tagger-v2` → `data/config/tagger_model.onnx` + `tagger_labels.csv` |
+| Profundidad | Depth Anything V2 small cuantizado (27 MB) | Hugging Face `onnx-community/depth-anything-v2-small` → `onnx/model_quantized.onnx` → `data/config/depth_model.onnx` |
+| Pose | MediaPipe 1.5.0 Tasks PoseLandmarker lite (5,8 MB) | `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task` → `data/config/pose_landmarker.task` |
+
+Resultados verificados con una fotografía real y los workers:
+
+- `studio_tagger --check` → disponible; `studio_tagger --image …` devolvió tags coherentes
+  (`formal`, `multiple_boys`, `necktie`, `2boys`, `suit`, `bald`, `male_focus`…). El modelo WD14 real
+  declara entrada **NHWC** y espera **BGR 0–255 con padding blanco**; el worker detecta NHWC/NCHW y aplica
+  ese preprocesado oficial (la primera prueba real detectó la diferencia y se corrigió).
+- `studio_guide --kind depth --image …` → PNG 1024×576 en gris (Depth Anything V2).
+- `studio_guide --kind pose --image …` → PNG 1024×576 con esqueleto; `backend=mediapipe` y
+  `mediapipe_legacy=false`. **MediaPipe 1.5 eliminó `mp.solutions`**: se añadió el backend MediaPipe Tasks
+  (PoseLandmarker) y la detección de modelo `.task`; si el paquete instalado trae `solutions.pose` se usa
+  esa API legacy.
+- `studio_smoke` → `tagger_optional available=True`, `guides_optional depth=True pose=True`.
+- También se validaron modelos ONNX sintéticos (tagger/profundidad/pose ONNX) y `studio_doctor` informa los
+  tres analizadores disponibles.
+
+Cada instalación debe revalidar con sus modelos/versiones; los extras y modelos no forman parte del repo.
+`requirements-extra.txt` documenta las dependencias opcionales. La pose por MediaPipe **Tasks** exige
+`STUDIO_MEDIAPIPE_POSE_MODEL` o `data/config/pose_landmarker.task`; la pose ONNX alternativa usa
+`STUDIO_POSE_MODEL` o `data/config/pose_model.onnx` con `onnxruntime`+`numpy`.
+
+## 2.3 Smoke real de navegador móvil (opcional, hecho aquí)
+
+```powershell
+python -m pip install selenium
+python manage.py runserver 127.0.0.1:8000
+python scripts/browser_smoke.py --base-url http://127.0.0.1:8000 --project-id <id>
+```
+
+Usa Selenium con Microsoft Edge (o `--browser chrome`) headless y emula 390×844 por CDP. Verifica 8
+páginas, ausencia de desbordes horizontales, enlace "Saltar al contenido", `<main>`, errores severos de
+consola, botón de navegación móvil y foco del modal del banco de tags (apertura y retorno al botón al
+cerrar). En este equipo pasó con 0 fallos, `console_severe=[]` y `restored_to_trigger=true`; capturas y
+`results.json` en `data/browser-smoke/` (ignorado). No requiere Selenium para la app ni la suite base.
 
 ## 3. Linux sin Docker
 
@@ -122,6 +150,8 @@ Detrás de un proxy con TLS (`nginx`, Caddy, túnel):
 | `STUDIO_UPLOAD_MEMORY_LIMIT` / `STUDIO_UPLOAD_FILE_LIMIT` | Límites de subida |
 | `STUDIO_TAGGER_MODEL` / `STUDIO_TAGGER_LABELS` | Modelo ONNX y etiquetas del tagger local (opcional) |
 | `STUDIO_DEPTH_MODEL` | Modelo ONNX de profundidad (opcional) |
+| `STUDIO_POSE_MODEL` | Modelo ONNX alternativo de mapa de pose (opcional) |
+| `STUDIO_MEDIAPIPE_POSE_MODEL` | Modelo `.task` de MediaPipe Tasks (PoseLandmarker; opcional si el paquete no trae la API legacy) |
 | `STUDIO_LANGUAGE` / `STUDIO_TIME_ZONE` | Idioma por defecto y zona horaria |
 
 Los tokens de proveedor viven solo en `data/config/secrets.json`; los respaldos de configuración no los
@@ -140,10 +170,17 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
 
 - **Tagger local**: `onnxruntime` + `numpy`, `STUDIO_TAGGER_MODEL` (o `data/config/tagger_model.onnx`) y etiquetas
   (`STUDIO_TAGGER_LABELS` o `data/config/tagger_labels.csv|.json|.txt`). Prueba: `python manage.py studio_tagger --check`.
-- **Profundidad**: `onnxruntime` + `numpy` y `STUDIO_DEPTH_MODEL` (o `data/config/depth_model.onnx`).
-- **Pose**: `mediapipe` + `numpy` o bien un **modelo ONNX de mapa de pose** (`STUDIO_POSE_MODEL` o `data/config/pose_model.onnx` con `onnxruntime` + `numpy`; salida de 1 o 3 canales del tamaño de entrada). `studio_guide --check` indica `backend` (`onnx`/`mediapipe`).
+  Usa WD14 ONNX (p. ej. `SmilingWolf/wd-v1-4-moat-tagger-v2`); detecta NHWC/NCHW y preprocesa en BGR 0–255 con padding blanco.
+- **Profundidad**: `onnxruntime` + `numpy` y `STUDIO_DEPTH_MODEL` (o `data/config/depth_model.onnx`);
+  Depth Anything V2 small (`onnx-community/depth-anything-v2-small`, `onnx/model_quantized.onnx`).
+- **Pose**: `mediapipe` + `numpy` y, para MediaPipe Tasks (MediaPipe 1.5+), `.task` en
+  `STUDIO_MEDIAPIPE_POSE_MODEL` o `data/config/pose_landmarker.task`; si el paquete trae
+  `mediapipe.solutions.pose` se usa la API legacy. Alternativa: **modelo ONNX de mapa de pose**
+  (`STUDIO_POSE_MODEL` o `data/config/pose_model.onnx` con `onnxruntime` + `numpy`; salida de 1 o 3
+  canales del tamaño de entrada). `studio_guide --check` indica `backend` (`onnx`/`mediapipe`).
 - Comprueba la disponibilidad: `python manage.py studio_guide --check`.
-- **Validado aquí con `onnxruntime` real y modelos sintéticos** (tagger, profundidad y pose ONNX); quedan los modelos de producción y MediaPipe real en cada equipo.
+- **Validado aquí con extras y modelos reales** (WD14 moat, Depth Anything V2 small y MediaPipe 1.5 Tasks)
+  y con modelos sintéticos; revalida con los modelos/versiones de tu host.
 
 ## 7. Checklist de publicación
 
@@ -158,13 +195,21 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
 - [ ] Diagnóstico semántico: si se usa, endpoint/modelo/clave de visión configurados (la imagen solo se envía con la casilla marcada).
 - [ ] Límite de descarga (`max_download_mb`) acorde al disco si aplica.
 - [ ] Licencias y términos de proveedores revisados; tokens revocados si se compartieron.
+- [ ] Analizadores: `studio_tagger --check` y `studio_guide --check` disponibles con los modelos/versiones reales del host (validado aquí con WD14 moat, Depth Anything V2 small y MediaPipe 1.5 Tasks).
+- [ ] `python scripts/browser_smoke.py --base-url … --project-id …` en verde (validado aquí en Edge móvil 390×844).
 
 ## 8. Pendientes honestos
 
 - Build/arranque real del contenedor en un host con Docker y despliegue real en Linux/cloud (los
-  cuadernos se validan estáticamente aquí).
-- Validación con modelos reales de tagger/profundidad/pose en un equipo con los extras.
-- Envío automático a SwarmUI (no hay API de importación estable; existe la importación inversa de
-  recetas y el botón de handoff manual con URL configurable).
-- Nodos de terceros de ComfyUI (ADetailer/Impact Pack y máscaras regionales): declarados como no
-  generados; la plantilla regional usa `ConditioningSetArea`/`ConditioningCombine` nativos.
+  cuadernos se validan estáticamente aquí; este equipo no tiene Docker ni WSL). El workflow de GitHub
+  Actions está listo, pero no se ha hecho push ni primera ejecución.
+- Envío automático a SwarmUI: implementado contra la API oficial (`GetNewSession` + `ListT2IParams` +
+  `AddNewPreset`) y cubierto con pruebas simuladas; falta probarlo contra una instancia SwarmUI real.
+- Nodos de terceros de ComfyUI: existe el hook de extensiones del operador con ejemplo ADetailer/Impact
+  Pack, pero no se ha verificado contra una instalación real de Impact Pack; la plantilla regional usa
+  `ConditioningSetArea`/`ConditioningCombine` nativos.
+- Proveedores sin API pública de descarga (MEGA, TeraBox, SeaArt, PixAI, Tensor.Art, Patreon, Gumroad):
+  se mantienen como enlace autorizado/archivo local; Discord y X resuelven enlaces autorizados por API.
+- OAuth (Patreon/Gumroad/Drive/Dropbox), verificación automática de ToS, credenciales integradas/SSH en
+  hg/svn (las URL con usuario/contraseña funcionan), y pruebas en Firefox/Safari/lectores de pantalla.
+- MediaPipe legacy real (`solutions.pose`), otros modelos/versiones WD14 y backends de pose.

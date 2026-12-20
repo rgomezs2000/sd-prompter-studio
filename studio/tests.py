@@ -2855,6 +2855,113 @@ class ProviderRateLimitAndLicenseTests(StudioTestBase):
         self.assertEqual(entry["license"], "MIT")
 
 
+class SwarmUIPresetTests(StudioTestBase):
+    def test_send_preset_uses_official_api_and_maps_params(self):
+        from .services.swarmui import send_swarmui_preset
+
+        save_settings({"swarmui_url": "http://127.0.0.1:7801/"})
+        save_provider_secrets({"swarmui_token": "swarm-token"})
+        calls = []
+
+        def fake_post(url, **kwargs):
+            calls.append((url, kwargs))
+            response = Mock(status_code=200)
+            response.raise_for_status.return_value = None
+            if url.endswith("/API/GetNewSession"):
+                response.json.return_value = {"session_id": "sess-1", "permissions": ["manage_presets"]}
+            elif url.endswith("/API/ListT2IParams"):
+                response.json.return_value = {
+                    "list": [
+                        {"id": "prompt"},
+                        {"id": "negativeprompt"},
+                        {"id": "model"},
+                        {"id": "vae"},
+                        {"id": "steps"},
+                        {"id": "cfgscale"},
+                        {"id": "seed"},
+                        {"id": "width"},
+                        {"id": "height"},
+                        {"id": "sampler"},
+                        {"id": "scheduler"},
+                    ]
+                }
+            else:
+                response.json.return_value = {"success": True}
+            return response
+
+        project = {"id": "p1", "title": "Hero portrait", "profile": "sdxl_illustrious"}
+        prompt = {"positive": "1girl, smile", "negative": "lowres"}
+        recipe = {
+            "checkpoint": "models/hero.safetensors",
+            "vae": "vae.safetensors",
+            "steps": 28,
+            "cfg": 5.5,
+            "seed": 42,
+            "width": 1024,
+            "height": 1024,
+            "sampler": "euler_a",
+            "scheduler": "karras",
+            "loras": [{"name": "detail.safetensors"}],
+        }
+        with patch("studio.services.swarmui.requests.post", side_effect=fake_post):
+            result = send_swarmui_preset(project, prompt, recipe)
+        self.assertEqual(result["preset_title"], "SDPS · Hero portrait")
+        self.assertTrue(result["auth_cookie"])
+        self.assertEqual([call[0].rsplit("/", 1)[-1] for call in calls], ["GetNewSession", "ListT2IParams", "AddNewPreset"])
+        for _url, kwargs in calls:
+            self.assertEqual(kwargs.get("cookies"), {"swarm_token": "swarm-token"})
+        add_payload = calls[2][1]["json"]
+        param_map = add_payload["raw"]["param_map"]
+        self.assertEqual(param_map["prompt"], "1girl, smile")
+        self.assertEqual(param_map["negativeprompt"], "lowres")
+        self.assertEqual(param_map["model"], "models/hero.safetensors")
+        self.assertEqual(param_map["cfgscale"], 5.5)
+        self.assertEqual(param_map["steps"], 28)
+        self.assertEqual(param_map["seed"], 42)
+        self.assertEqual(add_payload["session_id"], "sess-1")
+        self.assertTrue(add_payload["is_edit"])
+        self.assertEqual(add_payload["editing"], add_payload["title"])
+        self.assertTrue(any("loras" in item for item in result["params_skipped"]))
+
+    def test_send_preset_requires_url_and_reports_server_failures(self):
+        from .services.swarmui import send_swarmui_preset
+
+        with self.assertRaises(ValueError):
+            send_swarmui_preset({"title": "x"}, {"positive": "a"}, {"steps": 1})
+        save_settings({"swarmui_url": "http://127.0.0.1:7801"})
+        session = Mock(status_code=200)
+        session.json.return_value = {"session_id": "s"}
+        params = Mock(status_code=200)
+        params.json.return_value = {"list": [{"id": "prompt"}]}
+        preset = Mock(status_code=200)
+        preset.json.return_value = {"preset_fail": "A preset with that title already exists."}
+        with patch("studio.services.swarmui.requests.post", side_effect=[session, params, preset]):
+            with self.assertRaises(ValueError) as context:
+                send_swarmui_preset({"title": "x"}, {"positive": "a"}, {"steps": 1})
+        self.assertIn("A preset with that title already exists", str(context.exception))
+
+    def test_project_swarmui_endpoint_and_button(self):
+        project = self.create_project()
+        page = self.client.get(f"/projects/{project['id']}/")
+        self.assertContains(page, 'id="send-swarmui"')
+        with patch(
+            "studio.api_views.send_swarmui_preset",
+            return_value={
+                "preset_title": "SDPS · Test project",
+                "params_sent": ["prompt"],
+                "params_skipped": [],
+                "auth_cookie": False,
+                "server": "http://127.0.0.1:7801",
+            },
+        ):
+            response = self.post_json(f"/api/projects/{project['id']}/swarmui/", {})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(response.json()["ok"])
+        self.assertEqual(response.json()["preset_title"], "SDPS · Test project")
+        project_js = Path(settings.BASE_DIR, "studio", "static", "studio", "project.js").read_text(encoding="utf-8")
+        self.assertIn("sendSwarmUIPreset", project_js)
+
+
 class SemanticDiagnosisTests(StudioTestBase):
     def test_semantic_requires_configuration(self):
         from .services.diagnosis import analyze_semantics
@@ -3000,6 +3107,7 @@ class ReleaseToolingTests(StudioTestBase):
             "scripts/smoke.ps1",
             "scripts/smoke.sh",
             "scripts/docker_smoke.sh",
+            "scripts/browser_smoke.py",
             "docker-compose.yml",
             "docs/DEPLOYMENT.md",
         ):
@@ -3015,6 +3123,12 @@ class ReleaseToolingTests(StudioTestBase):
         self.assertIn("studio_smoke", deployment)
         self.assertIn("STUDIO_ALLOWED_HOSTS", deployment)
         self.assertIn("Docker", deployment)
+        self.assertIn("MediaPipe", deployment)
+        self.assertIn("browser_smoke.py", deployment)
+        browser_smoke = (base / "scripts" / "browser_smoke.py").read_text(encoding="utf-8")
+        self.assertIn("tag-bank-open", browser_smoke)
+        self.assertIn("restored_to_trigger", browser_smoke)
+        self.assertIn("390", browser_smoke)
         workflow = (base / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("studio_smoke", workflow)
         self.assertIn("docker build", workflow)
@@ -3733,14 +3847,18 @@ class GuideBackendTests(StudioTestBase):
     def test_availability_when_extras_present_and_depth_model_missing(self):
         from .services import guides
 
-        with patch("studio.services.guides._module_available", return_value=True):
+        with patch("studio.services.guides._module_available", return_value=True), patch(
+            "studio.services.guides._mediapipe_legacy_pose", return_value=True
+        ):
             by_kind = {item["kind"]: item for item in guides.guide_availability()["guides"]}
         self.assertFalse(by_kind["depth"]["available"])
         self.assertIn("modelo ONNX de profundidad", by_kind["depth"]["reason"])
         self.assertTrue(by_kind["pose"]["available"])
         self.assertEqual(by_kind["pose"]["reason"], "")
         self._depth_model()
-        with patch("studio.services.guides._module_available", return_value=True):
+        with patch("studio.services.guides._module_available", return_value=True), patch(
+            "studio.services.guides._mediapipe_legacy_pose", return_value=True
+        ):
             by_kind = {item["kind"]: item for item in guides.guide_availability()["guides"]}
         self.assertTrue(by_kind["depth"]["available"])
         self.assertEqual(by_kind["depth"]["reason"], "")
@@ -3761,6 +3879,8 @@ class GuideBackendTests(StudioTestBase):
             return Mock(returncode=0, stdout='{"ok": true}', stderr="")
 
         with patch("studio.services.guides._module_available", return_value=True), patch(
+            "studio.services.guides._mediapipe_legacy_pose", return_value=True
+        ), patch(
             "studio.services.guides.subprocess.run", side_effect=fake_run
         ):
             depth_bytes, mime = guides.build_guide("depth", image_bytes)
@@ -3783,6 +3903,8 @@ class GuideBackendTests(StudioTestBase):
 
         self._depth_model()
         with patch("studio.services.guides._module_available", return_value=True), patch(
+            "studio.services.guides._mediapipe_legacy_pose", return_value=True
+        ), patch(
             "studio.services.guides.subprocess.run",
             return_value=Mock(returncode=1, stdout="", stderr="CommandError: No se detectó una pose humana en la imagen.\n"),
         ):
@@ -3804,10 +3926,34 @@ class GuideBackendTests(StudioTestBase):
             by_kind = {item["kind"]: item for item in guides.guide_availability()["guides"]}
         self.assertFalse(by_kind["pose"]["available"])
         self.assertIn("requirements-extra.txt", by_kind["pose"]["reason"])
-        with patch("studio.services.guides._module_available", side_effect=lambda name: name in {"mediapipe", "numpy"}):
+        with patch("studio.services.guides._module_available", side_effect=lambda name: name in {"mediapipe", "numpy"}), patch(
+            "studio.services.guides._mediapipe_legacy_pose", return_value=True
+        ):
             by_kind = {item["kind"]: item for item in guides.guide_availability()["guides"]}
         self.assertTrue(by_kind["pose"]["available"])
         self.assertEqual(by_kind["pose"]["backend"], "mediapipe")
+
+    def test_mediapipe_tasks_requires_task_model_when_no_legacy_solutions(self):
+        from .services import guides
+
+        base = Path(settings.STUDIO_CONFIG_DIR)
+        task_model = base / "pose_landmarker.task"
+        task_model.write_bytes(b"task")
+        modules = lambda name: name in {"mediapipe", "numpy"}
+        with patch("studio.services.guides._module_available", side_effect=modules), patch(
+            "studio.services.guides._mediapipe_legacy_pose", return_value=False
+        ):
+            available = {item["kind"]: item for item in guides.guide_availability()["guides"]}
+        self.assertTrue(available["pose"]["available"])
+        self.assertEqual(available["pose"]["backend"], "mediapipe")
+        self.assertIn("pose_landmarker.task", available["pose"]["mediapipe_model_path"])
+        task_model.unlink()
+        with patch("studio.services.guides._module_available", side_effect=modules), patch(
+            "studio.services.guides._mediapipe_legacy_pose", return_value=False
+        ):
+            unavailable = {item["kind"]: item for item in guides.guide_availability()["guides"]}
+        self.assertFalse(unavailable["pose"]["available"])
+        self.assertIn("pose_landmarker.task", unavailable["pose"]["reason"])
 
     def test_run_depth_maps_values_to_grayscale_image(self):
         from .services import guides_runtime
@@ -3897,6 +4043,17 @@ class TaggerBackendTests(StudioTestBase):
         self.assertAlmostEqual(values[64], expected_g, places=5)
         self.assertAlmostEqual(values[128], expected_b, places=5)
         self.assertEqual(values[:64], [expected_r] * 64)
+
+    def test_tagger_input_values_pads_white_and_uses_bgr(self):
+        from .services.tagger import tagger_input_values
+
+        buffer = io.BytesIO()
+        Image.new("RGB", (4, 2), (0, 0, 255)).save(buffer, format="PNG")
+        values = tagger_input_values(buffer.getvalue(), size=8)
+        self.assertEqual(len(values), 8 * 8 * 3)
+        self.assertEqual(values[0:3], [255.0, 255.0, 255.0])
+        self.assertEqual(values[(2 * 8) * 3 : (2 * 8) * 3 + 3], [255.0, 0.0, 0.0])
+        self.assertEqual(values[(7 * 8) * 3 : (7 * 8) * 3 + 3], [255.0, 255.0, 255.0])
 
     def test_availability_requires_model_labels_and_onnxruntime(self):
         from .services import tagger
@@ -4092,14 +4249,15 @@ class ReferenceAnalysisTests(StudioTestBase):
         self.assertIn("requirements-extra.txt", by_kind["depth"]["reason"])
 
     def test_local_tagger_reports_availability_and_rejects_without_extras(self):
-        availability = self.client.get("/api/reference/tagger/availability/")
-        self.assertEqual(availability.status_code, 200, availability.content)
-        payload = availability.json()
-        self.assertTrue(payload["ok"])
-        self.assertFalse(payload["available"])
-        self.assertIn("requirements-extra.txt", payload["reason"])
-        uploaded = SimpleUploadedFile("reference.png", self._gradient_image(), content_type="image/png")
-        response = self.client.post("/api/reference/tagger/", {"image": uploaded})
+        with patch("studio.services.tagger._onnx_available", return_value=False):
+            availability = self.client.get("/api/reference/tagger/availability/")
+            self.assertEqual(availability.status_code, 200, availability.content)
+            payload = availability.json()
+            self.assertTrue(payload["ok"])
+            self.assertFalse(payload["available"])
+            self.assertIn("requirements-extra.txt", payload["reason"])
+            uploaded = SimpleUploadedFile("reference.png", self._gradient_image(), content_type="image/png")
+            response = self.client.post("/api/reference/tagger/", {"image": uploaded})
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["code"], "tagger_unavailable")
 

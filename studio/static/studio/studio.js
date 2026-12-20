@@ -318,13 +318,17 @@
 
   function enhanceModals() {
     document.querySelectorAll(".modal").forEach(function (modalNode) {
+      modalNode.addEventListener("show.bs.modal", function (event) {
+        modalNode._studioFocusReturn = event.relatedTarget || document.activeElement;
+      });
       modalNode.addEventListener("shown.bs.modal", function () {
         var target = modalNode.querySelector("[autofocus]") || modalNode.querySelector("input:not([type=hidden]), select, textarea");
         if (target) target.focus();
       });
       modalNode.addEventListener("hidden.bs.modal", function (event) {
-        var trigger = event.relatedTarget;
-        if (trigger && typeof trigger.focus === "function") trigger.focus();
+        var trigger = event.relatedTarget || modalNode._studioFocusReturn;
+        modalNode._studioFocusReturn = null;
+        if (trigger && typeof trigger.focus === "function" && document.contains(trigger)) trigger.focus();
       });
     });
   }

@@ -185,6 +185,32 @@ def image_input_values(image_bytes: bytes, size: int = DEFAULT_SIZE) -> list[flo
     return channels[0] + channels[1] + channels[2]
 
 
+def tagger_input_values(image_bytes: bytes, *, size: int = DEFAULT_SIZE) -> list[float]:
+    """Official WD14 preprocessing: white-padded square, BGR, raw 0..255, NHWC order."""
+    size = max(8, int(size or DEFAULT_SIZE))
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as raw:
+            image = raw.convert("RGBA")
+            background = Image.new("RGBA", image.size, (255, 255, 255, 255))
+            background.paste(image, mask=image.split()[3])
+            image = background.convert("RGB")
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError("La imagen no se pudo leer para el tagger local.") from exc
+    longest = max(image.size)
+    ratio = float(size) / float(longest or 1)
+    new_size = (max(1, int(image.width * ratio)), max(1, int(image.height * ratio)))
+    resized = image.resize(new_size, Image.Resampling.LANCZOS)
+    square = Image.new("RGB", (size, size), (255, 255, 255))
+    square.paste(resized, ((size - new_size[0]) // 2, (size - new_size[1]) // 2))
+    raw_bytes = square.tobytes()
+    values: list[float] = []
+    for offset in range(0, len(raw_bytes), 3):
+        values.append(float(raw_bytes[offset + 2]))
+        values.append(float(raw_bytes[offset + 1]))
+        values.append(float(raw_bytes[offset]))
+    return values
+
+
 def run_onnx_inference(
     image_bytes: bytes,
     *,
@@ -205,7 +231,6 @@ def run_onnx_inference(
     except (TypeError, ValueError):
         limit_value = DEFAULT_LIMIT
     labels = load_labels(_labels_path())
-    values = image_input_values(image_bytes, size=size)
     try:
         import numpy as np
         import onnxruntime as ort
@@ -213,9 +238,33 @@ def run_onnx_inference(
         raise ValueError("El tagger local requiere onnxruntime y numpy (ver requirements-extra.txt).") from exc
     try:
         session = ort.InferenceSession(str(_model_path()), providers=["CPUExecutionProvider"])
-        input_name = session.get_inputs()[0].name
-        tensor = np.asarray(values, dtype=np.float32).reshape(1, 3, size, size)
+        input_meta = session.get_inputs()[0]
+        input_name = str(getattr(input_meta, "name", "") or "input")
+        raw_shape = getattr(input_meta, "shape", None)
+        shape = list(raw_shape) if isinstance(raw_shape, (list, tuple)) else []
+        height = shape[1] if len(shape) >= 4 and isinstance(shape[1], int) and shape[1] > 0 else size
+        width = shape[2] if len(shape) >= 4 and isinstance(shape[2], int) and shape[2] > 0 else size
+        if height != width:
+            raise ValueError(
+                f"El modelo del tagger declara una entrada no cuadrada ({height}×{width}); "
+                "se esperaba un tagger WD14 cuadrado."
+            )
+        nchw = (
+            len(shape) >= 4
+            and isinstance(shape[1], int)
+            and shape[1] == 3
+            and not (isinstance(shape[3], int) and shape[3] == 3)
+        )
+        layout = "NCHW" if nchw else "NHWC"
+        values = tagger_input_values(image_bytes, size=height)
+        array = np.asarray(values, dtype=np.float32)
+        if nchw:
+            tensor = array.reshape(height, width, 3).transpose(2, 0, 1).reshape(1, 3, height, width)
+        else:
+            tensor = array.reshape(1, height, width, 3)
         outputs = session.run(None, {input_name: tensor})
+    except ValueError:
+        raise
     except Exception as exc:  # noqa: BLE001 - runtime/model errors must reach the operator
         raise ValueError(f"No se pudo ejecutar el modelo del tagger local: {exc}") from exc
     if not outputs or outputs[0] is None:
@@ -241,6 +290,7 @@ def run_onnx_inference(
         "limit": limit_value,
         "labels": len(labels),
         "model": str(_model_path()),
+        "input_layout": layout,
     }
 
 
