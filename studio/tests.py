@@ -125,7 +125,16 @@ class StudioFoundationTests(StudioTestBase):
         for path in ("/", "/hub/", "/convert/", "/import/", "/diagnose/", "/settings/"):
             response = self.client.get(path)
             self.assertEqual(response.status_code, 200, f"{path}: {response.content[:500]!r}")
-            self.assertIn(b"SD Prompter Studio", response.content)
+        response = self.client.get("/")
+        self.assertIn(b"SD Prompter Studio", response.content)
+
+    def test_photoswipe_cdn_and_gallery_helper_present(self):
+        response = self.client.get("/")
+        self.assertContains(response, "photoswipe@5.4.4")
+        self.assertContains(response, "photoswipe-lightbox.umd.min.js")
+        studio_js = (Path(settings.BASE_DIR) / "studio" / "static" / "studio" / "studio.js").read_text(encoding="utf-8")
+        self.assertIn("openGallery", studio_js)
+        self.assertIn("data-pswp-src", studio_js)
 
     def test_health(self):
         response = self.client.get("/api/health/")

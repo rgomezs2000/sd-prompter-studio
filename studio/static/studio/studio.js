@@ -313,6 +313,62 @@
     });
   });
 
+  /* PhotoSwipe 5 (CDN) lightbox with a SweetAlert2 fallback when the CDN
+   * script is unavailable.  `items` is a list of {src, caption?, width?,
+   * height?}; `index` is the zero-based slide to open first. */
+  function openGallery(items, index) {
+    var slides = (items || []).filter(function (item) { return item && item.src; });
+    if (!slides.length) return;
+    if (window.PhotoSwipe) {
+      var dataSource = slides.map(function (item) {
+        return {
+          src: item.src,
+          width: item.width || 1600,
+          height: item.height || 1200,
+          alt: item.caption || "",
+          title: item.caption || ""
+        };
+      });
+      var gallery = new window.PhotoSwipe({
+        dataSource: dataSource,
+        index: Math.max(0, Math.min(index || 0, dataSource.length - 1)),
+        bgOpacity: 0.92,
+        showHideAnimationType: "zoom"
+      });
+      gallery.init();
+      return;
+    }
+    if (window.Swal) {
+      var first = slides[0];
+      Swal.fire({
+        imageUrl: first.src,
+        imageAlt: first.caption || "preview",
+        title: slides.length > 1 ? t("gallery.more", "Use the arrows in the gallery view for more images.") : undefined,
+        text: first.caption || undefined,
+        showConfirmButton: false,
+        showCloseButton: true,
+        width: 860
+      });
+    }
+  }
+
+  function initPhotoswipe() {
+    if (!window.PhotoSwipe || !window.PhotoSwipeLightbox) return false;
+    try {
+      var lightbox = new window.PhotoSwipeLightbox({
+        gallerySelector: "body",
+        childSelector: "a[data-pswp-src]",
+        pswpModule: window.PhotoSwipe,
+        bgOpacity: 0.92,
+        showHideAnimationType: "zoom"
+      });
+      lightbox.init();
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
   window.Studio = {
     t: t,
     escapeHtml: escapeHtml,
@@ -328,6 +384,10 @@
     initDataTable: initDataTable,
     formatBytes: formatBytes,
     formatDate: formatDate,
-    getCookie: getCookie
+    getCookie: getCookie,
+    openGallery: openGallery,
+    photoswipeReady: false
   };
+
+  window.Studio.photoswipeReady = initPhotoswipe();
 })();

@@ -322,6 +322,10 @@
     if (applyButton) applyButton.addEventListener("click", applySuggestions);
     var clearButton = byId("clear-reference");
     if (clearButton) clearButton.addEventListener("click", clearAnalysis);
+    var preview = byId("reference-preview-img");
+    if (preview) preview.addEventListener("click", function () {
+      if (preview.src) window.Studio.openGallery([{ src: preview.src, caption: preview.alt || "" }], 0);
+    });
     var toggle = byId("reference-toggle-controls");
     if (toggle) toggle.addEventListener("click", toggleControls);
     var controlsTarget = byId("reference-controls");

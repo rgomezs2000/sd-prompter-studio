@@ -410,9 +410,9 @@
       if (!result.isConfirmed) return;
     }
     var imageUrl = "/api/assets/" + encodeURIComponent(assetId) + "/preview/";
-    if (window.Swal) {
-      Swal.fire({ imageUrl: imageUrl, imageAlt: "preview", showConfirmButton: false, showCloseButton: true, width: 760 });
-    }
+    var caption = asset.name || "";
+    if (asset.license) caption += (caption ? " · " : "") + asset.license;
+    window.Studio.openGallery([{ src: imageUrl, caption: caption }], 0);
   }
 
   function splitOverrideTags(value) {

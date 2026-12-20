@@ -29,7 +29,10 @@
     byId("diagnose-empty").classList.add("d-none");
     byId("diagnose-result").classList.remove("d-none");
     var preview = byId("diagnose-preview");
-    if (preview && report.image_url) preview.src = report.image_url;
+    if (preview && report.image_url) {
+      preview.src = report.image_url;
+      preview.setAttribute("data-gallery-src", report.image_url);
+    }
     var summary = report.summary || {};
     var technical = report.technical || {};
     var badges = [];
@@ -57,6 +60,7 @@
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrl = URL.createObjectURL(file);
     preview.src = objectUrl;
+    preview.setAttribute("data-gallery-src", objectUrl);
     wrap.classList.remove("d-none");
     byId("diagnose-empty").classList.remove("d-none");
     byId("diagnose-result").classList.add("d-none");
@@ -94,5 +98,10 @@
     if (input) input.addEventListener("change", attachPreview);
     var button = byId("run-diagnosis");
     if (button) button.addEventListener("click", run);
+    var preview = byId("diagnose-preview");
+    if (preview) preview.addEventListener("click", function () {
+      var src = preview.getAttribute("data-gallery-src") || preview.src;
+      if (src) window.Studio.openGallery([{ src: src, caption: preview.alt || "" }], 0);
+    });
   });
 })();

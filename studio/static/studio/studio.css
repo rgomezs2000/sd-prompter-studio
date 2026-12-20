@@ -19,6 +19,10 @@ body {
     var(--bs-body-bg);
 }
 
+img.studio-zoomable {
+  cursor: zoom-in;
+}
+
 .studio-body[data-density="compact"] {
   --studio-gap: 0.55rem;
 }
