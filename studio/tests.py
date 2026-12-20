@@ -2084,6 +2084,32 @@ class ComfySwarmExportTests(StudioTestBase):
         self.assertTrue(links)
         self.assertEqual(len(links), len({tuple(link) for link in links}))
 
+    def test_comfy_workflow_includes_controlnet_and_api_links(self):
+        from .services.comfy import build_comfyui_workflow
+
+        project = self._project_with_lora()
+        project["recipe"]["controlnet"] = "control_v11p_sd15_canny"
+        compiled = compile_project(project)
+        recipe = resolve_recipe(project)
+        built = build_comfyui_workflow(project, compiled, recipe)
+        nodes = {node["id"]: node for node in built["workflow"]["nodes"]}
+        self.assertEqual(nodes[20]["type"], "LoadImage")
+        self.assertEqual(nodes[21]["type"], "ControlNetLoader")
+        self.assertEqual(nodes[21]["inputs"]["control_net_name"], "control_v11p_sd15_canny")
+        self.assertEqual(nodes[22]["type"], "ControlNetApplyAdvanced")
+        sampler = next(node for node in built["workflow"]["nodes"] if node["type"] == "KSampler")
+        self.assertEqual(sampler["inputs"]["positive"], [22, 0])
+        self.assertEqual(sampler["inputs"]["negative"], [22, 1])
+        node_ids = set(nodes)
+        for link in built["workflow"]["links"]:
+            self.assertIn(link[1], node_ids)
+            self.assertIn(link[3], node_ids)
+        self.assertEqual(built["api"]["22"]["inputs"]["positive"], ["6", 0])
+        self.assertEqual(built["api"]["22"]["inputs"]["control_net"], ["21", 0])
+        self.assertEqual(built["api"]["22"]["inputs"]["image"], ["20", 0])
+        self.assertEqual(built["api"]["3"]["inputs"]["positive"], ["22", 0])
+        self.assertTrue(any("ControlNet" in note for note in built["notes"]))
+
     def test_swarmui_recipe_fields(self):
         from .services.swarmui import build_swarmui_recipe
 

@@ -101,7 +101,7 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
     checkpoint = str(recipe.get("checkpoint") or "")
     notes = [
         "Workflow generado por SD Prompter Studio (adaptador experimental); no se ejecuta aquí.",
-        "Los nodos de ADetailer, ControlNet, regiones y páginas no se generan en esta fase: configúralos a mano en ComfyUI.",
+        "ADetailer, regiones y páginas quedan como configuración manual en ComfyUI; ControlNet se genera cuando la receta declara un modelo.",
     ]
     if recipe.get("prediction"):
         notes.append(f"Variante de predicción de la receta: {recipe.get('prediction')} (revisa que el checkpoint coincida).")
@@ -152,6 +152,47 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
     links.append(_link(next_link, current_clip[0], current_clip[1], 7, 0, "CLIP"))
     next_link += 1
 
+    positive_ref: list = [6, 0]
+    negative_ref: list = [7, 0]
+
+    # Optional ControlNet chain: LoadImage (placeholder control image),
+    # ControlNetLoader and ControlNetApplyAdvanced between the text encodes
+    # and the KSampler.  The operator points LoadImage at their control image.
+    controlnet_name = str(recipe.get("controlnet") or "").strip()
+    if controlnet_name:
+        nodes.append(_node(20, "LoadImage", {"image": ""}, title="Imagen de control (configúrala)"))
+        nodes.append(_node(21, "ControlNetLoader", {"control_net_name": controlnet_name}, title=f"ControlNet: {controlnet_name}"))
+        nodes.append(
+            _node(
+                22,
+                "ControlNetApplyAdvanced",
+                {
+                    "positive": positive_ref,
+                    "negative": negative_ref,
+                    "control_net": [21, 0],
+                    "image": [20, 0],
+                    "strength": 1.0,
+                    "start_percent": 0.0,
+                    "end_percent": 1.0,
+                },
+                title="ControlNet Apply",
+            )
+        )
+        links.append(_link(next_link, positive_ref[0], positive_ref[1], 22, 0, "CONDITIONING"))
+        next_link += 1
+        links.append(_link(next_link, negative_ref[0], negative_ref[1], 22, 1, "CONDITIONING"))
+        next_link += 1
+        links.append(_link(next_link, 21, 0, 22, 2, "CONTROL_NET"))
+        next_link += 1
+        links.append(_link(next_link, 20, 0, 22, 3, "IMAGE"))
+        next_link += 1
+        positive_ref = [22, 0]
+        negative_ref = [22, 1]
+        notes.append(
+            "ControlNet: el nodo LoadImage 20 está vacío; cárgale tu imagen de control (Canny/OpenPose/profundidad…). "
+            "Ajusta strength/start/end en el nodo ControlNetApplyAdvanced."
+        )
+
     # 5: empty latent, 3: sampler.
     nodes.append(_node(5, "EmptyLatentImage", {"width": width, "height": height, "batch_size": batch}, title="Latente vacío"))
     nodes.append(
@@ -160,8 +201,8 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
             "KSampler",
             {
                 "model": current_model,
-                "positive": [6, 0],
-                "negative": [7, 0],
+                "positive": positive_ref,
+                "negative": negative_ref,
                 "latent_image": [5, 0],
                 "seed": seed,
                 "steps": steps,
@@ -175,9 +216,9 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
     )
     links.append(_link(next_link, current_model[0], current_model[1], 3, 0, "MODEL"))
     next_link += 1
-    links.append(_link(next_link, 6, 0, 3, 1, "CONDITIONING"))
+    links.append(_link(next_link, positive_ref[0], positive_ref[1], 3, 1, "CONDITIONING"))
     next_link += 1
-    links.append(_link(next_link, 7, 0, 3, 2, "CONDITIONING"))
+    links.append(_link(next_link, negative_ref[0], negative_ref[1], 3, 2, "CONDITIONING"))
     next_link += 1
     links.append(_link(next_link, 5, 0, 3, 3, "LATENT"))
     next_link += 1
@@ -202,10 +243,21 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
         "version": 0.4,
     }
     api = {
-        str(node["id"]): {"class_type": node["type"], "inputs": node["inputs"]}
+        str(node["id"]): {"class_type": node["type"], "inputs": _api_inputs(node["inputs"])}
         for node in nodes
     }
     return {"workflow": workflow, "api": api, "notes": notes}
+
+
+def _api_inputs(inputs: dict) -> dict:
+    """ComfyUI API format: links are [node_id_string, slot]."""
+    converted = {}
+    for key, value in inputs.items():
+        if isinstance(value, list) and len(value) == 2 and isinstance(value[0], int) and isinstance(value[1], int):
+            converted[key] = [str(value[0]), value[1]]
+        else:
+            converted[key] = value
+    return converted
 
 
 def comfyui_export_files(project: dict, prompt: dict, recipe: dict) -> dict[str, bytes]:
