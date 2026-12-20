@@ -83,6 +83,25 @@ BODY_SHAPE_AXES = {
 BODY_SHAPE_MIN = 0.2
 
 
+def _note_adult_option(project: dict, option: dict, diagnostics: list[dict], seen: set[str]) -> None:
+    if not option.get("adult"):
+        return
+    if str(project.get("content_mode") or "sfw").lower() == "nsfw":
+        return
+    option_id = str(option.get("id") or "")
+    if option_id in seen:
+        return
+    seen.add(option_id)
+    labels = option.get("label") or {}
+    label = labels.get("es") or labels.get("en") or option_id
+    _diag(
+        diagnostics,
+        "warning",
+        "adult_option_sfw",
+        f"La opción '{label}' está marcada como adulta y el proyecto está en modo SFW; se exporta igualmente. Activa el modo NSFW si corresponde.",
+    )
+
+
 def _body_shape_pairs(project: dict, character: dict, profile: dict, diagnostics: list[dict], name: str) -> list[tuple[dict, float]]:
     shape = character.get("body_shape")
     if not isinstance(shape, dict):
@@ -227,6 +246,7 @@ def _compile_tags(project: dict, profile: dict, diagnostics: list[dict]) -> tupl
         blocks.append({"id": "counts", "tags": count_tags})
 
     supported_weights = bool(profile.get("supports_weights"))
+    adult_seen: set[str] = set()
     for character in characters:
         character_id = str(character.get("id") or character.get("name") or "character")
         name = character.get("name") or character_id
@@ -241,6 +261,7 @@ def _compile_tags(project: dict, profile: dict, diagnostics: list[dict]) -> tupl
                 option = OPTION_MAP.get(option_id)
                 if not option or option.get("category") != category_id:
                     continue
+                _note_adult_option(project, option, diagnostics, adult_seen)
                 requested = _option_weight(project, option_id, "character", character_id)
                 effective = _clamp_weight(profile, requested, diagnostics, f"{name} / {option.get('id')}")
                 for tag in option.get("tags") or []:
@@ -273,6 +294,7 @@ def _compile_tags(project: dict, profile: dict, diagnostics: list[dict]) -> tupl
         category = CATEGORY_MAP.get(option.get("category"))
         if category and _quality_option_category(category):
             continue
+        _note_adult_option(project, option, diagnostics, adult_seen)
         requested = _option_weight(project, option_id, "scene", None)
         effective = _clamp_weight(profile, requested, diagnostics, f"Escena / {option.get('id')}")
         for tag in option.get("tags") or []:
@@ -343,6 +365,7 @@ def _compile_nl(project: dict, profile: dict, diagnostics: list[dict]) -> tuple[
         subject = _subject_phrase(characters)
         if subject:
             blocks.append({"id": "subjects", "phrases": [subject]})
+    adult_seen: set[str] = set()
     for character in characters:
         character_id = str(character.get("id") or character.get("name") or "character")
         name = character.get("name") or character_id
@@ -357,6 +380,7 @@ def _compile_nl(project: dict, profile: dict, diagnostics: list[dict]) -> tuple[
                 option = OPTION_MAP.get(option_id)
                 if not option or option.get("category") != category_id:
                     continue
+                _note_adult_option(project, option, diagnostics, adult_seen)
                 requested = _option_weight(project, option_id, "character", character_id)
                 _clamp_weight(profile, requested, diagnostics, f"{name} / {option.get('id')}")
                 phrase = option.get("nl") or option.get("tags", [""])[0]
@@ -382,6 +406,7 @@ def _compile_nl(project: dict, profile: dict, diagnostics: list[dict]) -> tuple[
         category = CATEGORY_MAP.get(option.get("category"))
         if category and _quality_option_category(category):
             continue
+        _note_adult_option(project, option, diagnostics, adult_seen)
         requested = _option_weight(project, option_id, "scene", None)
         _clamp_weight(profile, requested, diagnostics, f"Escena / {option.get('id')}")
         phrase = option.get("nl") or option.get("tags", [""])[0]

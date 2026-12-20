@@ -23,12 +23,17 @@
   };
 
   var ZONE_CATEGORIES = {
-    head: ["hair", "eyes", "anatomy_face", "makeup", "expression", "distinctive"],
-    torso: ["clothing", "accessories", "anatomy_body", "skin", "distinctive", "state"],
-    arms: ["pose", "accessories", "state", "makeup"],
-    legs: ["clothing", "pose", "state"],
-    feet: ["clothing", "pose"]
+    head: ["hair", "eyes", "anatomy_face", "anatomy_mouth", "makeup", "expression", "distinctive", "age_presentation"],
+    neck: ["neck", "jewelry", "accessories", "state"],
+    torso: ["clothing", "jewelry", "accessories", "anatomy_body", "skin", "distinctive", "state", "body_state", "hosiery"],
+    arms: ["pose", "jewelry", "accessories", "state", "makeup"],
+    legs: ["clothing", "pose", "state", "hosiery", "body_state"],
+    feet: ["footwear", "hosiery", "pose", "clothing"]
   };
+
+  function adultOptionsVisible() {
+    return Boolean(window.STUDIO && window.STUDIO.nsfwAck) && String(state.project.content_mode || "sfw").toLowerCase() === "nsfw";
+  }
 
   var LAYER_DEFAULTS = {
     hat: { width: 160, height: 86, color: "#c084fc", label: "Hat" },
@@ -297,6 +302,18 @@
     mode.addEventListener("change", function () {
       state.project.content_mode = mode.value;
       markDirty();
+      var refreshOptions = function () {
+        renderSceneControls();
+        renderSceneWeights();
+        renderCharacters();
+        renderZoneOptions();
+        renderBodyShape();
+      };
+      if (mode.value === "nsfw" && window.Studio && !window.STUDIO.nsfwAck) {
+        window.Studio.ensureNsfwGate().then(function () { refreshOptions(); }).catch(function () {});
+      } else {
+        refreshOptions();
+      }
     });
     rating.addEventListener("change", function () {
       state.project.content_rating = rating.value;
@@ -334,6 +351,7 @@
       html += '<div class="category-title">' + ESC(categoryLabel(category)) + "</div>";
       html += '<div class="studio-chip-grid">';
       (category.options || []).forEach(function (option) {
+        if (option.adult && !adultOptionsVisible()) return;
         html += optionChipHtml(option, { "data-scene-option": "1", "data-category": category.id }, (state.project.scene.options || []).indexOf(option.id) !== -1);
       });
       html += "</div></div>";
@@ -346,7 +364,7 @@
     var target = document.getElementById("scene-weights");
     if (!target) return;
     var selected = (state.project.scene.options || []).map(function (id) { return state.optionMap[id]; }).filter(function (option) {
-      return option && option.category !== "quality";
+      return option && option.category !== "quality" && (!option.adult || adultOptionsVisible());
     });
     if (!selected.length) {
       target.innerHTML = '<span class="text-body-secondary">' + ESC(T("project.no_weights", "Select options to adjust their weights.")) + "</span>";
@@ -404,7 +422,9 @@
   }
 
   function characterWeightsHtml(character) {
-    var selected = (character.options || []).map(function (id) { return state.optionMap[id]; }).filter(function (option) { return option && option.scope === "character"; });
+    var selected = (character.options || []).map(function (id) { return state.optionMap[id]; }).filter(function (option) {
+      return option && option.scope === "character" && (!option.adult || adultOptionsVisible());
+    });
     if (!selected.length) {
       return '<span class="text-body-secondary">' + ESC(T("project.no_weights", "Select options to adjust their weights.")) + "</span>";
     }
@@ -453,6 +473,7 @@
     categories.forEach(function (category) {
       html += '<div class="controls-category mb-2" data-character-category="' + ESC(category.id) + '"><div class="category-title">' + ESC(categoryLabel(category)) + '</div><div class="studio-chip-grid">';
       (category.options || []).forEach(function (option) {
+        if (option.adult && !adultOptionsVisible()) return;
         html += characterOptionChipHtml(character, category, option);
       });
       html += "</div></div>";
@@ -773,6 +794,7 @@
       if (!category) return;
       html += '<div class="controls-category mb-2" data-character-category="' + ESC(categoryId) + '"><div class="category-title">' + ESC(categoryLabel(category)) + '</div><div class="studio-chip-grid">';
       (category.options || []).forEach(function (option) {
+        if (option.adult && !adultOptionsVisible()) return;
         html += characterOptionChipHtml(character, category, option);
       });
       html += "</div></div>";

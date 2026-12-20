@@ -2269,6 +2269,85 @@ class HardwareMatrixTests(StudioTestBase):
         self.assertContains(page, "hardware-matrix")
 
 
+class TaxonomyExpansionTests(StudioTestBase):
+    def test_taxonomy_includes_extended_character_and_scene_categories(self):
+        from .services.taxonomy import get_taxonomy, validate_taxonomy
+
+        taxonomy = get_taxonomy()
+        validate_taxonomy(taxonomy)  # no duplicate ids, valid structure
+        character_ids = {category["id"] for category in taxonomy["scope"]["character"]}
+        for expected in ("neck", "anatomy_mouth", "footwear", "hosiery", "jewelry", "body_state", "clothing", "hair"):
+            self.assertIn(expected, character_ids)
+        scene_ids = {category["id"] for category in taxonomy["scope"]["scene"]}
+        for expected in ("era", "env_interior", "env_exterior", "env_class", "env_decor", "camera", "lighting"):
+            self.assertIn(expected, scene_ids)
+        options = {}
+        for scope in taxonomy["scope"].values():
+            for category in scope:
+                for option in category["options"]:
+                    options[option["id"]] = option
+        for option_id in ("cloth_nude", "cloth_underwear", "cloth_bikini", "cloth_bra", "cloth_panties", "bust_large", "ho_pantyhose", "fw_boots", "jew_choker", "lips_full", "neck_collarbone", "int_bedroom", "ext_rooftop", "era_victorian", "class_luxury", "decor_chandelier", "cam_birdseye", "light_godrays", "style_cel"):
+            self.assertIn(option_id, options)
+        self.assertTrue(options["cloth_nude"].get("adult"))
+        self.assertTrue(options["cloth_bikini"].get("adult"))
+        self.assertTrue(options["bust_large"].get("adult"))
+        self.assertFalse(options["fw_boots"].get("adult"))
+        self.assertFalse(options["ho_pantyhose"].get("adult"))
+
+    def test_adult_option_implies_sexual_content_and_warns_in_sfw(self):
+        from .services.safety import is_sexual_content
+
+        project = new_project("Adult option sfw")
+        project["profile"] = "sdxl_illustrious"
+        project["characters"] = [
+            {"id": "c1", "name": "Hero", "gender": "female", "age_class": "adult", "options": ["age_adult", "cloth_nude"]}
+        ]
+        self.assertTrue(is_sexual_content(project))
+        compiled = compile_project(project)
+        self.assertFalse(compiled["blocked"], compiled["diagnostics"])
+        codes = {item["code"] for item in compiled["diagnostics"]}
+        self.assertIn("adult_option_sfw", codes)
+        self.assertIn("nude", compiled["positive"])
+        unknown = new_project("Adult option unknown age")
+        unknown["profile"] = "sdxl_illustrious"
+        unknown["characters"] = [
+            {"id": "c1", "name": "Stranger", "gender": "other", "age_class": "unknown", "options": ["cloth_nude"]}
+        ]
+        blocked = compile_project(unknown)
+        self.assertTrue(blocked["blocked"], blocked["diagnostics"])
+        self.assertIn("minor_age_class", {item["code"] for item in blocked["diagnostics"]})
+
+    def test_adult_option_nsfw_adult_character_compiles(self):
+        project = new_project("Adult option nsfw")
+        project["profile"] = "sdxl_illustrious"
+        project["content_mode"] = "nsfw"
+        project["content_rating"] = "explicit"
+        project["characters"] = [
+            {"id": "c1", "name": "Hero", "gender": "female", "age_class": "adult", "options": ["age_adult", "cloth_nude"]}
+        ]
+        compiled = compile_project(project)
+        self.assertFalse(compiled["blocked"], compiled["diagnostics"])
+        self.assertNotIn("adult_option_sfw", {item["code"] for item in compiled["diagnostics"]})
+        self.assertIn("nude", compiled["positive"])
+
+    def test_adult_option_nl_profile_warns_in_sfw(self):
+        project = new_project("Adult option nl")
+        project["profile"] = "flux"
+        project["characters"] = [
+            {"id": "c1", "name": "Hero", "gender": "female", "age_class": "adult", "options": ["age_adult", "cloth_nude"]}
+        ]
+        compiled = compile_project(project)
+        self.assertFalse(compiled["blocked"], compiled["diagnostics"])
+        self.assertIn("adult_option_sfw", {item["code"] for item in compiled["diagnostics"]})
+        self.assertIn("nude", compiled["positive"])
+
+    def test_editor_has_neck_zone(self):
+        project = self.create_project()
+        response = self.client.get(f"/projects/{project['id']}/")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertContains(response, 'data-zone="neck"')
+
+
 class TaxonomyTests(StudioTestBase):
     def _taxonomy_from_api(self) -> dict:
         response = self.client.get("/api/taxonomy/")

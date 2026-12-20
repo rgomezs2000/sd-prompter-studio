@@ -143,10 +143,24 @@ def issue_nsfw_ack(response, *, remember: bool | None = None):
     return response
 
 
+def _adult_option_selected(project: dict) -> bool:
+    """True when a control flagged ``adult`` is selected in the project."""
+    for character in project.get("characters") or []:
+        for option_id in character.get("options") or []:
+            option = get_option(str(option_id))
+            if option and option.get("adult"):
+                return True
+    for option_id in (project.get("scene") or {}).get("options") or []:
+        option = get_option(str(option_id))
+        if option and option.get("adult"):
+            return True
+    return False
+
+
 def is_sexual_content(project: dict) -> bool:
     mode = str(project.get("content_mode") or "sfw").lower()
     rating = str(project.get("content_rating") or "safe").lower()
-    return mode == "nsfw" or rating in {"suggestive", "explicit"}
+    return mode == "nsfw" or rating in {"suggestive", "explicit"} or _adult_option_selected(project)
 
 
 def _character_text(character: dict) -> str:
