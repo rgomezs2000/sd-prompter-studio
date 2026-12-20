@@ -283,6 +283,14 @@ def search_provider(provider_id: str, query: str, limit: int = 10) -> dict:
                     "url": f"https://civitai.com/models/{item.get('id')}",
                     "version": first.get("name", ""),
                     "files": [f.get("name", "") for f in (first.get("files") or [])][:5],
+                    "versions": [
+                        {
+                            "id": str(version.get("id", "")),
+                            "name": version.get("name", ""),
+                            "files": [str(f.get("name") or "") for f in (version.get("files") or [])][:10],
+                        }
+                        for version in versions[:10]
+                    ],
                     "source": "CivitAI",
                 }
             )
@@ -395,11 +403,20 @@ def _reference_id(reference) -> tuple[str, str]:
     return str(reference or "").strip(), ""
 
 
-def resolve_provider_download(provider_id: str, reference, *, file_index: int = 0, filename_hint: str = "") -> dict:
+def resolve_provider_download(
+    provider_id: str,
+    reference,
+    *,
+    file_index: int = 0,
+    filename_hint: str = "",
+    version_id: str = "",
+) -> dict:
     """Resolve a provider search result into a downloadable file.
 
-    Returns ``{provider, url, filename, display_name, license, adult}``.  The
-    caller is responsible for the NSFW gate and for enqueueing the URL.
+    ``version_id`` selects a specific CivitAI model version (default: the
+    first).  Returns ``{provider, url, filename, display_name, license,
+    adult}``.  The caller is responsible for the NSFW gate and for enqueueing
+    the URL.
     """
     provider = PROVIDER_MAP.get(provider_id)
     if not provider:
@@ -412,7 +429,7 @@ def resolve_provider_download(provider_id: str, reference, *, file_index: int = 
     if not ref_id:
         raise ValueError("Referencia del proveedor requerida.")
     if provider_id == "civitai":
-        return _resolve_civitai(ref_id, int(file_index or 0))
+        return _resolve_civitai(ref_id, int(file_index or 0), version_id=str(version_id or ""), filename_hint=filename_hint)
     if provider_id == "huggingface":
         return _resolve_huggingface(ref_id, filename_hint)
     if provider_id == "github":
@@ -422,7 +439,7 @@ def resolve_provider_download(provider_id: str, reference, *, file_index: int = 
     raise ValueError("Resolución de descarga no disponible para este proveedor.")
 
 
-def _resolve_civitai(model_id: str, file_index: int) -> dict:
+def _resolve_civitai(model_id: str, file_index: int, *, version_id: str = "", filename_hint: str = "") -> dict:
     response = requests.get(
         f"https://civitai.com/api/v1/models/{quote(model_id, safe='')}",
         headers=_api_headers("civitai"),
@@ -434,11 +451,24 @@ def _resolve_civitai(model_id: str, file_index: int) -> dict:
     if not versions:
         raise ValueError("El modelo de CivitAI no tiene versiones publicadas.")
     version = versions[0]
+    if version_id:
+        for candidate in versions:
+            if str(candidate.get("id") or "") == version_id:
+                version = candidate
+                break
     files = version.get("files") or []
     if not files:
         raise ValueError("La versión de CivitAI no tiene archivos descargables.")
-    index = max(0, min(file_index, len(files) - 1))
-    selected = files[index]
+    selected = files[0]
+    hint = (filename_hint or "").strip().lower()
+    if hint:
+        for candidate in files:
+            if hint in str(candidate.get("name") or "").lower():
+                selected = candidate
+                break
+    else:
+        index = max(0, min(file_index, len(files) - 1))
+        selected = files[index]
     download = str(selected.get("downloadUrl") or "").strip()
     if not download:
         raise ValueError(

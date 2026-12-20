@@ -33,7 +33,7 @@ from .services.download_manager import (
 )
 from .services.exporter import export_project_zip
 from .services.hub import _open_download as hub_open_download
-from .services.hub import resolve_provider_download
+from .services.hub import resolve_provider_download, search_provider
 from .services.pages import compile_page_plan
 from .services.parser import parse_prompt
 from .services.repositories import (
@@ -1429,6 +1429,80 @@ class HubProviderDownloadTests(StudioTestBase):
         with patch("studio.services.hub.requests.get", return_value=self._response(payload)):
             with self.assertRaisesRegex(ValueError, "API key"):
                 resolve_provider_download("civitai", "1")
+
+    def test_civitai_resolve_selects_version_and_file_by_hint(self):
+        payload = {
+            "name": "Multi",
+            "nsfw": False,
+            "modelVersions": [
+                {"id": 11, "name": "v1", "files": [{"name": "v1-fp16.safetensors", "downloadUrl": "https://civitai.com/api/download/models/11"}]},
+                {
+                    "id": 12,
+                    "name": "v2",
+                    "files": [
+                        {"name": "v2-fp32.safetensors", "downloadUrl": "https://civitai.com/api/download/models/12a"},
+                        {"name": "v2-fp16.safetensors", "downloadUrl": "https://civitai.com/api/download/models/12b"},
+                    ],
+                },
+            ],
+        }
+        with patch("studio.services.hub.requests.get", return_value=self._response(payload)):
+            by_version = resolve_provider_download("civitai", "7", version_id="12")
+        self.assertEqual(by_version["url"], "https://civitai.com/api/download/models/12a")
+        self.assertIn("v2", by_version["display_name"])
+        with patch("studio.services.hub.requests.get", return_value=self._response(payload)):
+            by_hint = resolve_provider_download("civitai", "7", version_id="12", filename_hint="fp16")
+        self.assertEqual(by_hint["url"], "https://civitai.com/api/download/models/12b")
+        with patch("studio.services.hub.requests.get", return_value=self._response(payload)):
+            by_index = resolve_provider_download("civitai", "7", version_id="12", file_index=1)
+        self.assertEqual(by_index["url"], "https://civitai.com/api/download/models/12b")
+
+    def test_civitai_search_returns_versions_and_files(self):
+        payload = {
+            "items": [
+                {
+                    "id": 3,
+                    "name": "Modelo",
+                    "type": "Checkpoint",
+                    "nsfw": False,
+                    "creator": {"username": "autor"},
+                    "modelVersions": [
+                        {"id": 31, "name": "v1", "files": [{"name": "a.safetensors", "downloadUrl": "x"}]},
+                        {"id": 32, "name": "v2", "files": [{"name": "b.safetensors", "downloadUrl": "y"}]},
+                    ],
+                }
+            ],
+            "metadata": {"totalItems": 1},
+        }
+        with patch("studio.services.hub.requests.get", return_value=self._response(payload)):
+            result = search_provider("civitai", "modelo")
+        self.assertEqual(len(result["results"]), 1)
+        versions = result["results"][0]["versions"]
+        self.assertEqual([version["id"] for version in versions], ["31", "32"])
+        self.assertEqual(versions[1]["files"], ["b.safetensors"])
+
+    def test_provider_download_endpoint_passes_version_and_file(self):
+        store = _FakeDownloadStore(b"x" * 1024, filename="m.safetensors")
+        with patch("studio.api_views.resolve_provider_download", return_value={
+            "provider": "civitai",
+            "url": "https://civitai.com/api/download/models/9",
+            "filename": "m.safetensors",
+            "display_name": "M — v2",
+            "license": "",
+            "adult": False,
+        }) as resolver, patch("studio.services.download_manager._validate_download_url", return_value=None), patch(
+            "studio.services.download_manager._open_download", side_effect=store.open
+        ):
+            response = self.post_json(
+                "/api/hub/provider-download/",
+                {"provider": "civitai", "reference": "3", "version_id": "32", "file_index": 1},
+            )
+            self.assertEqual(response.status_code, 201, response.content)
+            self.assertEqual(resolver.call_args.kwargs["version_id"], "32")
+            self.assertEqual(resolver.call_args.kwargs["file_index"], 1)
+            manager = get_download_manager()
+            finished = manager.wait_for_job(response.json()["job"]["id"], timeout=15)
+        self.assertEqual(finished["status"], "done", finished)
 
     def test_huggingface_resolve_picks_model_file_license_and_token(self):
         save_provider_secrets({"huggingface_token": "hf_test"})

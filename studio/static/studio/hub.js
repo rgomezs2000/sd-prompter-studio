@@ -373,6 +373,22 @@
     }
   }
 
+  function civitaiVersionSelects(result) {
+    var versions = result.versions || [];
+    if (!versions.length) return "";
+    var versionOptions = versions.map(function (version, index) {
+      return '<option value="' + ESC(version.id) + '"' + (index === 0 ? " selected" : "") + ">" + ESC(version.name || version.id) + "</option>";
+    }).join("");
+    var firstFiles = versions[0].files || [];
+    var fileOptions = firstFiles.map(function (file, index) {
+      return '<option value="' + index + '"' + (index === 0 ? " selected" : "") + ">" + ESC(file) + "</option>";
+    }).join("");
+    return '<div class="row g-2 mt-1">' +
+      '<div class="col-12 col-md-5"><select class="form-select form-select-sm" data-version-select aria-label="' + ESC(T("hub.version", "Version")) + '">' + versionOptions + "</select></div>" +
+      '<div class="col-12 col-md-7"><select class="form-select form-select-sm" data-file-select aria-label="' + ESC(T("hub.file", "File")) + '">' + fileOptions + "</select></div>" +
+      "</div>";
+  }
+
   function renderSearchResults(data) {
     var results = data.results || [];
     var target = byId("provider-search-results");
@@ -389,14 +405,16 @@
       html += '<div class="small text-body-secondary mb-2">' + ESC(T("hub.provider_download_note", "Download uses the first compatible model file of the result (safetensors, ckpt, pt, bin…). The queue handles progress, pause and resume.")) + "</div>";
       html += '<div class="d-flex flex-column gap-2">' + results.map(function (result) {
         var meta = [result.type, result.creator].filter(Boolean).join(" · ");
-        return '<div class="provider-result">' +
+        var selects = data.provider === "civitai" ? civitaiVersionSelects(result) : "";
+        return '<div class="provider-result" data-versions="' + ESC(JSON.stringify(result.versions || [])) + '">' +
           '<div class="d-flex justify-content-between align-items-start gap-2">' +
           '<div><a class="fw-semibold text-decoration-none" target="_blank" rel="noopener" href="' + ESC(result.url || "#") + '">' + ESC(result.title || "") + "</a>" +
           '<div class="small text-body-secondary">' + ESC(meta) + "</div></div>" +
           '<div class="text-nowrap">' + (result.adult ? '<span class="badge text-bg-danger">18+</span> ' : "") + '<span class="badge text-bg-secondary">' + ESC(result.source || "") + "</span></div></div>" +
           (result.version ? '<div class="small mt-1">' + ESC(result.version) + "</div>" : "") +
           (result.description ? '<div class="small text-body-secondary mt-1">' + ESC(result.description) + "</div>" : "") +
-          (result.files && result.files.length ? '<div class="small text-body-secondary mt-1">' + ESC(result.files.join(", ")) + "</div>" : "") +
+          (result.files && result.files.length && !selects ? '<div class="small text-body-secondary mt-1">' + ESC(result.files.join(", ")) + "</div>" : "") +
+          selects +
           '<div class="mt-2"><button class="btn btn-sm btn-accent" type="button" data-provider-download="' + ESC(result.id) + '" data-provider="' + ESC(data.provider) + '" data-title="' + ESC(result.title || "") + '" data-adult="' + (result.adult ? "1" : "0") + '"><i class="bi bi-download me-1"></i>' + ESC(T("hub.download_provider", "Download")) + "</button></div>" +
           "</div>";
       }).join("") + "</div>";
@@ -456,7 +474,15 @@
     }
     setBusy(button, true);
     try {
-      await window.Studio.apiFetch("POST", window.STUDIO.urls.hubProviderDownload, { provider: provider, reference: reference });
+      var payload = { provider: provider, reference: reference };
+      var container = button.closest ? button.closest(".provider-result") : null;
+      if (container) {
+        var versionSelect = container.querySelector("[data-version-select]");
+        var fileSelect = container.querySelector("[data-file-select]");
+        if (versionSelect) payload.version_id = versionSelect.value;
+        if (fileSelect) payload.file_index = Number(fileSelect.value || 0);
+      }
+      await window.Studio.apiFetch("POST", window.STUDIO.urls.hubProviderDownload, payload);
       if (window.Swal) {
         Swal.fire({ toast: true, position: "top-end", icon: "success", title: T("hub.provider_download_queued", "Provider download queued."), showConfirmButton: false, timer: 2400 });
       }
@@ -847,6 +873,24 @@
     if (searchResults) searchResults.addEventListener("click", function (event) {
       var button = event.target.closest ? event.target.closest("[data-provider-download]") : null;
       if (button) providerDownloadFromSearch(button);
+    });
+    if (searchResults) searchResults.addEventListener("change", function (event) {
+      var versionSelect = event.target.closest ? event.target.closest("[data-version-select]") : null;
+      if (!versionSelect) return;
+      var container = versionSelect.closest(".provider-result");
+      var fileSelect = container ? container.querySelector("[data-file-select]") : null;
+      if (!container || !fileSelect) return;
+      var versions = [];
+      try {
+        versions = JSON.parse(container.getAttribute("data-versions") || "[]");
+      } catch (error) {
+        versions = [];
+      }
+      var selected = versions.filter(function (version) { return String(version.id) === String(versionSelect.value); })[0];
+      var files = (selected && selected.files) || [];
+      fileSelect.innerHTML = files.map(function (file, index) {
+        return '<option value="' + index + '"' + (index === 0 ? " selected" : "") + ">" + ESC(file) + "</option>";
+      }).join("");
     });
     var repo = byId("fetch-repository");
     if (repo) repo.addEventListener("click", fetchRepository);

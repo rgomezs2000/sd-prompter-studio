@@ -870,6 +870,7 @@ def api_hub_provider_download(request):
         reference,
         file_index=int(data.get("file_index") or 0),
         filename_hint=str(data.get("filename_hint") or ""),
+        version_id=str(data.get("version_id") or ""),
     )
     if resolved.get("adult") and not nsfw_ack_valid(request):
         return api_error(
