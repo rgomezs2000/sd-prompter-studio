@@ -11,9 +11,16 @@
     </div>
     <p class="mt-2 mb-0">{% tr "project.compile_hint" %}</p>
   </div>
-  <div class="d-flex flex-wrap gap-2">
+  <div class="d-flex flex-wrap gap-2 align-items-end">
     <button class="btn btn-outline-secondary" id="save-project"><i class="bi bi-save me-1"></i>{% tr "project.save" %}</button>
     <button class="btn btn-accent" id="compile-project"><i class="bi bi-lightning-charge me-1"></i>{% tr "project.compile" %}</button>
+    <div>
+      <label class="form-label small text-body-secondary mb-0" for="export-interfaces">{% tr "project.export_interfaces" %}</label>
+      <select class="form-select form-select-sm" id="export-interfaces">
+        <option value="a1111">A1111 / Forge</option>
+        <option value="a1111,comfy,swarmui">A1111 / Forge + ComfyUI + SwarmUI ({% tr "project.experimental" %})</option>
+      </select>
+    </div>
     <button class="btn btn-outline-secondary" id="export-project"><i class="bi bi-box-arrow-up me-1"></i>{% tr "project.export" %}</button>
   </div>
 </div>

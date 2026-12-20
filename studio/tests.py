@@ -1883,6 +1883,99 @@ class LauncherAndUpdateTests(StudioTestBase):
             self.assertNotIn("gradio", code_sources.lower())
 
 
+class ComfySwarmExportTests(StudioTestBase):
+    def _project_with_lora(self) -> dict:
+        project = self.create_project(title="Comfy export")
+        project["recipe"] = {
+            "checkpoint": "noobaiXLVpred1.0.safetensors",
+            "sampler": "euler_a",
+            "scheduler": "karras",
+            "steps": 24,
+            "cfg": 5.5,
+            "seed": 12345,
+            "width": 832,
+            "height": 1216,
+            "prediction": "v_pred",
+            "loras": [{"name": "detail.safetensors", "weight": 0.8, "trigger": "detail"}],
+            "embeddings": [{"name": "easynegative", "weight": 1.0}],
+        }
+        project["raw_positive"] = "1girl, solo, <lora:detail:0.8>"
+        project["raw_negative"] = "lowres"
+        project["scene"]["options"] = ["style_anime"]
+        return project
+
+    def test_comfy_workflow_is_deterministic_and_valid(self):
+        from .services.comfy import build_comfyui_workflow
+
+        project = self._project_with_lora()
+        compiled = compile_project(project)
+        recipe = resolve_recipe(project)
+        first = build_comfyui_workflow(project, compiled, recipe)
+        second = build_comfyui_workflow(project, compiled, recipe)
+        self.assertEqual(first, second)
+        nodes = first["workflow"]["nodes"]
+        ids = [node["id"] for node in nodes]
+        self.assertEqual(len(ids), len(set(ids)))
+        types = {node["type"] for node in nodes}
+        for expected in ("KSampler", "CheckpointLoaderSimple", "LoraLoader", "VAEDecode", "SaveImage"):
+            self.assertIn(expected, types)
+        sampler = next(node for node in nodes if node["type"] == "KSampler")
+        self.assertEqual(sampler["inputs"]["steps"], 24)
+        self.assertEqual(sampler["inputs"]["cfg"], 5.5)
+        self.assertEqual(sampler["inputs"]["seed"], 12345)
+        self.assertEqual(sampler["inputs"]["sampler_name"], "euler_ancestral")
+        self.assertEqual(sampler["inputs"]["scheduler"], "karras")
+        positive = next(node for node in nodes if node.get("_meta", {}).get("title") == "Prompt positivo")
+        self.assertNotIn("<lora:", positive["inputs"]["text"])
+        self.assertIn("easynegative", positive["inputs"]["text"])
+        self.assertEqual(first["api"]["3"]["class_type"], "KSampler")
+        links = first["workflow"]["links"]
+        self.assertTrue(links)
+        self.assertEqual(len(links), len({tuple(link) for link in links}))
+
+    def test_swarmui_recipe_fields(self):
+        from .services.swarmui import build_swarmui_recipe
+
+        project = self._project_with_lora()
+        compiled = compile_project(project)
+        recipe = resolve_recipe(project)
+        payload = build_swarmui_recipe(project, compiled, recipe)
+        self.assertEqual(payload["status"], "experimental")
+        self.assertEqual(payload["model"], "noobaiXLVpred1.0.safetensors")
+        self.assertEqual(payload["steps"], 24)
+        self.assertEqual(payload["loras"][0]["weight"], 0.8)
+        self.assertTrue(payload["prompt"])
+
+    def test_export_zip_includes_comfy_and_swarmui(self):
+        project = self._project_with_lora()
+        data, _filename = export_project_zip(project, ("a1111", "comfy", "swarmui"))
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            names = set(archive.namelist())
+            self.assertIn("comfy/workflow.json", names)
+            self.assertIn("comfy/workflow_api.json", names)
+            self.assertIn("swarmui/recipe.json", names)
+            self.assertIn("swarmui/prompt.txt", names)
+            manifest = json.loads(archive.read("manifest.json"))
+            self.assertEqual(manifest["interfaces"]["comfy"], "comfy/workflow.json")
+            self.assertEqual(manifest["interfaces"]["swarmui"], "swarmui/recipe.json")
+            workflow = json.loads(archive.read("comfy/workflow.json"))
+            self.assertTrue(workflow["nodes"])
+
+    def test_export_endpoint_interfaces_param(self):
+        project = self._project_with_lora()
+        saved = self.put_json(f"/api/projects/{project['id']}/", project)
+        self.assertEqual(saved.status_code, 200, saved.content)
+        response = self.client.get(f"/api/projects/{project['id']}/export/?interfaces=comfy,swarmui")
+        self.assertEqual(response.status_code, 200, response.content)
+        archive = zipfile.ZipFile(io.BytesIO(response.content))
+        names = set(archive.namelist())
+        self.assertIn("comfy/workflow.json", names)
+        self.assertIn("swarmui/recipe.json", names)
+        bad = self.client.get(f"/api/projects/{project['id']}/export/?interfaces=bogus")
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(bad.json()["code"], "invalid_interfaces")
+
+
 class TaxonomyTests(StudioTestBase):
     def _taxonomy_from_api(self) -> dict:
         response = self.client.get("/api/taxonomy/")

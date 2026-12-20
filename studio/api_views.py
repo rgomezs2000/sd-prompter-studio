@@ -569,9 +569,13 @@ def api_project_export(request, project_id: str):
     if gate:
         return gate
     try:
-        content, filename = export_project_zip(project)
+        raw_interfaces = request.GET.get("interfaces", "a1111")
+        interfaces = tuple(part.strip() for part in raw_interfaces.split(",") if part.strip()) or ("a1111",)
+        content, filename = export_project_zip(project, interfaces)
     except ExportBlockedError as exc:
         return api_error(str(exc), 409, code="export_blocked")
+    except ValueError as exc:
+        return api_error(str(exc), 400, code="invalid_interfaces")
     response = HttpResponse(content, content_type="application/zip")
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     return response

@@ -1943,8 +1943,11 @@
     var saved = await saveProject();
     if (!saved) return;
     if (!(await ensureGateIfNeeded())) return;
+    var interfaces = "a1111";
+    var interfacesSelect = document.getElementById("export-interfaces");
+    if (interfacesSelect) interfaces = interfacesSelect.value || "a1111";
     try {
-      var response = await fetch(projectApiBase() + "export/", { credentials: "same-origin" });
+      var response = await fetch(projectApiBase() + "export/?interfaces=" + encodeURIComponent(interfaces), { credentials: "same-origin" });
       if (!response.ok) {
         var data = {};
         try { data = await response.json(); } catch (error) { data = {}; }

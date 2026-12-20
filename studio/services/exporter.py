@@ -10,10 +10,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .compiler import compile_project, resolve_recipe
+from .comfy import comfyui_export_files
 from .pages import compile_page_plan, page_plan_files
 from .regions import RegionBlockedError, build_region_export
 from .safety import validate_safety
 from .storage import sanitize_filename
+from .swarmui import swarmui_export_files
+
+EXPORT_INTERFACES = {"a1111", "comfy", "swarmui"}
 
 
 class ExportBlockedError(ValueError):
@@ -124,7 +128,11 @@ def _report(prompt: dict, project: dict, recipe: dict) -> str:
     return "\n".join(lines)
 
 
-def export_project_zip(project: dict) -> tuple[bytes, str]:
+def export_project_zip(project: dict, interfaces: tuple[str, ...] = ("a1111",)) -> tuple[bytes, str]:
+    interfaces = tuple(interfaces or ("a1111",))
+    unknown = set(interfaces) - EXPORT_INTERFACES
+    if unknown:
+        raise ValueError(f"Interfaces de exportación desconocidas: {', '.join(sorted(unknown))}.")
     safety = validate_safety(project)
     if safety:
         raise ExportBlockedError("El proyecto está bloqueado por la regla dura de contenido.")
@@ -182,6 +190,13 @@ def export_project_zip(project: dict) -> tuple[bytes, str]:
         "report.md": _report(prompt, project, recipe).encode("utf-8"),
         "project.json": (json.dumps(project, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
     }
+    manifest["interfaces"] = {"a1111": True}
+    if "comfy" in interfaces:
+        files.update(comfyui_export_files(project, prompt, recipe))
+        manifest["interfaces"]["comfy"] = "comfy/workflow.json"
+    if "swarmui" in interfaces:
+        files.update(swarmui_export_files(project, prompt, recipe))
+        manifest["interfaces"]["swarmui"] = "swarmui/recipe.json"
     if page_plan and page_plan.get("pages"):
         files.update({name: text.encode("utf-8") for name, text in page_plan_files(page_plan).items()})
     if region_export:

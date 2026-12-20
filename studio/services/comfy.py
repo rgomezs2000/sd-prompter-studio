@@ -1,0 +1,218 @@
+"""Experimental ComfyUI workflow export.
+
+The Studio never executes the workflow.  The graph is built deterministically
+from the compiled prompt and the resolved recipe: checkpoint loader, LoRA
+loaders (model + CLIP chained), CLIP text encodes for both channels, empty
+latent, KSampler, VAE decode and save.  LoRA references are removed from the
+prompt text because they become nodes.  ADetailer, ControlNet, regional nodes
+and page execution are not generated in this first increment and are reported
+as manual configuration in ``notes``.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+LORA_TOKEN_RE = re.compile(r"<lora:[^>]+>", re.IGNORECASE)
+
+SAMPLER_MAP = {
+    "euler_a": "euler_ancestral",
+    "euler_ancestral": "euler_ancestral",
+    "euler": "euler",
+    "dpmpp_2m": "dpmpp_2m",
+    "dpmpp_2m_sde": "dpmpp_2m_sde",
+    "dpm++ 2m": "dpmpp_2m",
+    "ddim": "ddim",
+    "uni_pc": "uni_pc",
+    "dpmpp_sde": "dpmpp_sde",
+}
+SCHEDULER_MAP = {
+    "karras": "karras",
+    "normal": "normal",
+    "simple": "simple",
+    "sgm_uniform": "sgm_uniform",
+    "ddim_uniform": "ddim_uniform",
+    "exponential": "exponential",
+}
+
+
+def _clean_lora_text(value: str) -> str:
+    return re.sub(r"\s+", " ", LORA_TOKEN_RE.sub(" ", str(value or ""))).strip()
+
+
+def _node(node_id: int, class_type: str, inputs: dict, *, title: str = "") -> dict:
+    node = {
+        "id": node_id,
+        "type": class_type,
+        "inputs": inputs,
+        "outputs": [],
+        "properties": {"Node name for S&R": class_type},
+    }
+    if title:
+        node["_meta"] = {"title": title}
+    return node
+
+
+def _link(link_id: int, origin_id: int, origin_slot: int, target_id: int, target_slot: int, link_type: str) -> list:
+    return [link_id, origin_id, origin_slot, target_id, target_slot, link_type]
+
+
+def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
+    """Return ``{"workflow": {...}, "api": {...}, "notes": [...]}``."""
+    positive = _clean_lora_text(prompt.get("positive") or "")
+    negative = _clean_lora_text(prompt.get("negative") or "")
+    try:
+        steps = max(1, min(150, int(recipe.get("steps") or 20)))
+    except (TypeError, ValueError):
+        steps = 20
+    try:
+        cfg = max(0.0, min(30.0, float(recipe.get("cfg") or 7.0)))
+    except (TypeError, ValueError):
+        cfg = 7.0
+    try:
+        seed = int(recipe.get("seed") or -1)
+    except (TypeError, ValueError):
+        seed = -1
+    try:
+        width = max(64, min(8192, int(recipe.get("width") or 1024)))
+    except (TypeError, ValueError):
+        width = 1024
+    try:
+        height = max(64, min(8192, int(recipe.get("height") or 1024)))
+    except (TypeError, ValueError):
+        height = 1024
+    try:
+        batch = max(1, min(16, int(recipe.get("batch") or 1)))
+    except (TypeError, ValueError):
+        batch = 1
+    sampler_name = SAMPLER_MAP.get(str(recipe.get("sampler") or "euler").strip().lower(), "euler")
+    scheduler_name = SCHEDULER_MAP.get(str(recipe.get("scheduler") or "normal").strip().lower(), "normal")
+    loras = [item for item in (recipe.get("loras") or []) if isinstance(item, dict) and item.get("name")]
+    embeddings = [item for item in (recipe.get("embeddings") or []) if isinstance(item, dict) and item.get("name")]
+
+    # Embeddings are textual in ComfyUI (the web UI loads them into the prompt).
+    embedding_text = " ".join(
+        item["name"] for item in embeddings if isinstance(item.get("name"), str)
+    )
+    if embedding_text and embedding_text not in positive:
+        positive = (positive + " " + embedding_text).strip()
+
+    checkpoint = str(recipe.get("checkpoint") or "")
+    notes = [
+        "Workflow generado por SD Prompter Studio (adaptador experimental); no se ejecuta aquí.",
+        "Los nodos de ADetailer, ControlNet, regiones y páginas no se generan en esta fase: configúralos a mano en ComfyUI.",
+    ]
+    if recipe.get("prediction"):
+        notes.append(f"Variante de predicción de la receta: {recipe.get('prediction')} (revisa que el checkpoint coincida).")
+
+    nodes: list[dict] = []
+    links: list[list] = []
+    next_link = 1
+
+    # 4: checkpoint loader
+    nodes.append(_node(4, "CheckpointLoaderSimple", {"ckpt_name": checkpoint}, title="Checkpoint"))
+    current_model: list = [4, 0]
+    current_clip: list = [4, 1]
+
+    # LoRA nodes chained on model and clip.
+    for index, lora in enumerate(loras):
+        node_id = 10 + index
+        strength = float(lora.get("weight") or 1.0)
+        try:
+            strength = max(0.0, min(5.0, strength))
+        except (TypeError, ValueError):
+            strength = 1.0
+        nodes.append(
+            _node(
+                node_id,
+                "LoraLoader",
+                {
+                    "model": current_model,
+                    "clip": current_clip,
+                    "lora_name": str(lora.get("name") or ""),
+                    "strength_model": strength,
+                    "strength_clip": strength,
+                },
+                title=f"LoRA: {lora.get('name')}",
+            )
+        )
+        links.append(_link(next_link, current_model[0], current_model[1], node_id, 0, "MODEL"))
+        next_link += 1
+        links.append(_link(next_link, current_clip[0], current_clip[1], node_id, 1, "CLIP"))
+        next_link += 1
+        current_model = [node_id, 0]
+        current_clip = [node_id, 1]
+
+    # 6/7: text encodes (both channels).
+    nodes.append(_node(6, "CLIPTextEncode", {"text": positive, "clip": current_clip}, title="Prompt positivo"))
+    nodes.append(_node(7, "CLIPTextEncode", {"text": negative, "clip": current_clip}, title="Prompt negativo"))
+    links.append(_link(next_link, current_clip[0], current_clip[1], 6, 0, "CLIP"))
+    next_link += 1
+    links.append(_link(next_link, current_clip[0], current_clip[1], 7, 0, "CLIP"))
+    next_link += 1
+
+    # 5: empty latent, 3: sampler.
+    nodes.append(_node(5, "EmptyLatentImage", {"width": width, "height": height, "batch_size": batch}, title="Latente vacío"))
+    nodes.append(
+        _node(
+            3,
+            "KSampler",
+            {
+                "model": current_model,
+                "positive": [6, 0],
+                "negative": [7, 0],
+                "latent_image": [5, 0],
+                "seed": seed,
+                "steps": steps,
+                "cfg": cfg,
+                "sampler_name": sampler_name,
+                "scheduler": scheduler_name,
+                "denoise": 1.0,
+            },
+            title="KSampler",
+        )
+    )
+    links.append(_link(next_link, current_model[0], current_model[1], 3, 0, "MODEL"))
+    next_link += 1
+    links.append(_link(next_link, 6, 0, 3, 1, "CONDITIONING"))
+    next_link += 1
+    links.append(_link(next_link, 7, 0, 3, 2, "CONDITIONING"))
+    next_link += 1
+    links.append(_link(next_link, 5, 0, 3, 3, "LATENT"))
+    next_link += 1
+
+    # 8: VAE decode, 9: save.
+    nodes.append(_node(8, "VAEDecode", {"samples": [3, 0], "vae": [4, 2]}, title="VAE Decode"))
+    links.append(_link(next_link, 3, 0, 8, 0, "LATENT"))
+    next_link += 1
+    links.append(_link(next_link, 4, 2, 8, 1, "VAE"))
+    next_link += 1
+    nodes.append(_node(9, "SaveImage", {"images": [8, 0], "filename_prefix": "sd-prompter-studio"}, title="Guardar imagen"))
+    links.append(_link(next_link, 8, 0, 9, 0, "IMAGE"))
+
+    workflow = {
+        "last_node_id": max(node["id"] for node in nodes),
+        "last_link_id": next_link,
+        "nodes": nodes,
+        "links": links,
+        "groups": [],
+        "config": {},
+        "extra": {},
+        "version": 0.4,
+    }
+    api = {
+        str(node["id"]): {"class_type": node["type"], "inputs": node["inputs"]}
+        for node in nodes
+    }
+    return {"workflow": workflow, "api": api, "notes": notes}
+
+
+def comfyui_export_files(project: dict, prompt: dict, recipe: dict) -> dict[str, bytes]:
+    built = build_comfyui_workflow(project, prompt, recipe)
+    files = {
+        "comfy/workflow.json": (json.dumps(built["workflow"], ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+        "comfy/workflow_api.json": (json.dumps(built["api"], ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+        "comfy/notes.md": ("# ComfyUI (adaptador experimental)\n\n" + "\n".join(f"- {note}" for note in built["notes"]) + "\n").encode("utf-8"),
+    }
+    return files
