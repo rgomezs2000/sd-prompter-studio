@@ -297,12 +297,39 @@
     return date.toLocaleString((window.STUDIO && window.STUDIO.language === "en") ? "en-US" : undefined, { dateStyle: "medium", timeStyle: "short" });
   }
 
+  function isTypingTarget(target) {
+    if (!target) return false;
+    var tag = String(target.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select") return true;
+    return Boolean(target.isContentEditable);
+  }
+
+  function openShortcuts() {
+    var modalNode = document.getElementById("shortcuts-modal");
+    if (!modalNode) return;
+    if (window.bootstrap && window.bootstrap.Modal) {
+      window.bootstrap.Modal.getOrCreateInstance(modalNode).show();
+      return;
+    }
+    modalNode.classList.add("show");
+    modalNode.style.display = "block";
+    modalNode.removeAttribute("aria-hidden");
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     bindPromptTools(document);
     var languageSelect = document.getElementById("language-select");
     if (languageSelect) {
       languageSelect.addEventListener("change", function () { languageSelect.form.submit(); });
     }
+    var shortcutsButton = document.getElementById("open-shortcuts");
+    if (shortcutsButton) shortcutsButton.addEventListener("click", openShortcuts);
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "?" && !event.ctrlKey && !event.metaKey && !event.altKey && !isTypingTarget(event.target)) {
+        event.preventDefault();
+        openShortcuts();
+      }
+    });
     document.querySelectorAll("[data-open-nsfw-gate]").forEach(function (button) {
       button.addEventListener("click", function (event) {
         event.preventDefault();

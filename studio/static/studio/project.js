@@ -2188,6 +2188,10 @@
         event.preventDefault();
         compileProject(false);
       }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        openTagBank();
+      }
     });
     window.addEventListener("beforeunload", function (event) {
       if (state.dirty) {

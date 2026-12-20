@@ -7,7 +7,7 @@
     <div class="d-flex align-items-center flex-wrap gap-2">
       <a class="btn btn-sm btn-outline-secondary" href="{% url 'studio:dashboard' %}"><i class="bi bi-arrow-left"></i></a>
       <h1 class="h3 mb-0">{% tr "project.title" %}</h1>
-      <span class="badge text-bg-secondary" id="project-save-state">{% tr "common.saved" %}</span>
+      <span class="badge text-bg-secondary" id="project-save-state" role="status" aria-live="polite">{% tr "common.saved" %}</span>
     </div>
     <p class="mt-2 mb-0">{% tr "project.compile_hint" %}</p>
   </div>

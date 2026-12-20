@@ -32,7 +32,8 @@
   {% block extra_head %}{% endblock %}
 </head>
 <body class="studio-body" data-density="{{ studio_density|default:'comfortable' }}" data-font-size="{{ studio_font_size|default:14 }}" data-reduced-motion="{{ studio_reduced_motion|yesno:'true,false' }}">
-  <nav class="navbar navbar-expand-lg studio-nav border-bottom sticky-top">
+  <a class="visually-hidden-focusable studio-skip-link" href="#main-content">{% tr "a11y.skip_to_content" %}</a>
+  <nav class="navbar navbar-expand-lg studio-nav border-bottom sticky-top" aria-label="{% tr "nav.main" %}">
     <div class="container-fluid">
       <a class="navbar-brand fw-semibold d-flex align-items-center gap-2" href="{% url 'studio:dashboard' %}">
         <span class="brand-mark"><i class="bi bi-stars"></i></span>
@@ -63,12 +64,13 @@
             </select>
           </form>
           <a class="btn btn-sm btn-outline-light" href="{% url 'studio:settings' %}"><i class="bi bi-gear me-1"></i>{% tr "nav.settings" %}</a>
+          <button class="btn btn-sm btn-outline-light" type="button" id="open-shortcuts" aria-label="{% tr "a11y.shortcuts" %}" title="{% tr "a11y.shortcuts" %}"><i class="bi bi-keyboard"></i></button>
         </div>
       </div>
     </div>
   </nav>
 
-  <main class="container-fluid studio-main px-3 px-lg-4">
+  <main class="container-fluid studio-main px-3 px-lg-4" id="main-content" tabindex="-1">
     {% block content %}{% endblock %}
   </main>
 
@@ -78,6 +80,34 @@
       <span class="text-secondary">SD Prompter Studio 0.1</span>
     </div>
   </footer>
+
+  <div class="modal fade" id="shortcuts-modal" tabindex="-1" aria-labelledby="shortcuts-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="shortcuts-title"><i class="bi bi-keyboard me-1"></i>{% tr "a11y.shortcuts_title" %}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{% tr "common.close" %}"></button>
+        </div>
+        <div class="modal-body">
+          <p class="small text-body-secondary">{% tr "a11y.shortcuts_hint" %}</p>
+          <table class="table table-sm align-middle mb-0">
+            <thead><tr><th scope="col">{% tr "a11y.shortcuts_key" %}</th><th scope="col">{% tr "a11y.shortcuts_action" %}</th></tr></thead>
+            <tbody>
+              <tr><td><kbd>Ctrl</kbd> + <kbd>S</kbd></td><td>{% tr "a11y.shortcut_save" %}</td></tr>
+              <tr><td><kbd>Ctrl</kbd> + <kbd>Enter</kbd></td><td>{% tr "a11y.shortcut_compile" %}</td></tr>
+              <tr><td><kbd>Ctrl</kbd> + <kbd>K</kbd></td><td>{% tr "a11y.shortcut_tag_bank" %}</td></tr>
+              <tr><td><kbd>?</kbd></td><td>{% tr "a11y.shortcut_help" %}</td></tr>
+              <tr><td><kbd>Esc</kbd></td><td>{% tr "a11y.shortcut_escape" %}</td></tr>
+              <tr><td><kbd>Tab</kbd> / <kbd>Shift</kbd> + <kbd>Tab</kbd></td><td>{% tr "a11y.shortcut_tab" %}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{% tr "common.close" %}</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   {{ studio_translations|json_script:"studio-i18n" }}
   <script>

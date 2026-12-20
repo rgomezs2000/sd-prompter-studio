@@ -2279,6 +2279,40 @@ class HardwareMatrixTests(StudioTestBase):
         self.assertContains(page, "hardware-matrix")
 
 
+class AccessibilityShortcutTests(StudioTestBase):
+    def test_pages_have_skip_link_main_landmark_and_shortcuts(self):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        for marker in (
+            'id="main-content"',
+            "studio-skip-link",
+            'id="shortcuts-modal"',
+            'id="open-shortcuts"',
+            'aria-label="Atajos de teclado"',
+        ):
+            self.assertContains(response, marker)
+        project = self.create_project()
+        editor = self.client.get(f"/projects/{project['id']}/")
+        self.assertEqual(editor.status_code, 200, editor.content)
+        self.assertContains(editor, 'aria-live="polite"')
+        self.assertContains(editor, 'id="shortcuts-modal"')
+
+    def test_shortcuts_js_wiring_and_i18n(self):
+        from .services.i18n import get_translations
+
+        studio_js = Path(settings.BASE_DIR, "studio", "static", "studio", "studio.js").read_text(encoding="utf-8")
+        project_js = Path(settings.BASE_DIR, "studio", "static", "studio", "project.js").read_text(encoding="utf-8")
+        self.assertIn("shortcuts-modal", studio_js)
+        self.assertIn('event.key === "?"', studio_js)
+        self.assertIn("openTagBank()", project_js)
+        self.assertIn('event.key.toLowerCase() === "k"', project_js)
+        for language in ("es", "en"):
+            translations = get_translations(language)
+            self.assertIn("a11y.skip_to_content", translations)
+            self.assertIn("a11y.shortcut_tag_bank", translations)
+            self.assertIn("nav.main", translations)
+
+
 class EditorStyleNegativeTests(StudioTestBase):
     def test_artists_and_theme_options_compile(self):
         from .services.taxonomy import get_taxonomy, validate_taxonomy
