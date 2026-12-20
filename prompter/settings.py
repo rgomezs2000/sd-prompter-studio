@@ -85,6 +85,13 @@ STORAGES = {
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# Download queue ownership: "inline" runs the queue in daemon threads inside
+# the web process (local single-process default); "worker" makes the web
+# process only manage job state while a separate process
+# (``manage.py studio_queue_worker``) performs the downloads. Use "worker" for
+# multi-worker Gunicorn deployments.
+STUDIO_QUEUE_MODE = os.environ.get("STUDIO_QUEUE_MODE", "inline").lower()
+
 # Application paths (all file based).
 STUDIO_DATA_DIR = Path(os.environ.get("STUDIO_DATA_DIR", BASE_DIR / "data")).resolve()
 STUDIO_CONFIG_DIR = STUDIO_DATA_DIR / "config"

@@ -1,14 +1,16 @@
 """Persistent, resumable direct-download queue.
 
-The queue is file-backed (no database) and runs in daemon threads inside the
-Django process.  A job can be paused, resumed, cancelled or retried.  When a
-download is interrupted/restarted, resume uses the server's ``Range`` support
-with the stored ``ETag``/``Last-Modified`` validator; if the server ignores the
-range the partial file is discarded and the download restarts safely.
+The queue is file-backed (no database).  In ``inline`` mode (the local default)
+downloads run in daemon threads inside the Django process.  In ``worker`` mode
+(``STUDIO_QUEUE_MODE=worker``) the web process only manages job state and a
+separate process runs ``manage.py studio_queue_worker``, which polls the same
+``queue.json`` and performs the downloads; pause/cancel requests travel through
+a per-job ``control`` field, and stale jobs are recovered defensively.
 
-For multi-process production deployments the queue should be owned by one
-process (or moved to a management-command worker); the local Studio uses a
-single runserver process.
+A job can be paused, resumed, cancelled or retried.  When a download is
+interrupted/restarted, resume uses the server's ``Range`` support with the
+stored ``ETag``/``Last-Modified`` validator; if the server ignores the range
+the partial file is discarded and the download restarts safely.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import re
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -35,6 +38,11 @@ from .storage import ASSET_TYPES, ensure_dirs, read_json, utc_now, write_json
 
 QUEUE_VERSION = 1
 TERMINAL_STATUSES = {"done", "error", "canceled", "interrupted"}
+# Defensive recovery when the queue worker process dies: a downloading job that
+# has not reported progress for this long is marked interrupted, and a cancel
+# request that the worker never acknowledged is finalized as canceled.
+STALE_DOWNLOAD_SECONDS = 300
+STALE_CANCEL_SECONDS = 120
 STATUS_LABELS = {
     "queued": "En cola",
     "downloading": "Descargando",
@@ -108,6 +116,9 @@ def _base_job(job_id: str, url: str, *, asset_type: str, display_name: str, lice
         "license": license,
         "adult": bool(adult),
         "status": "queued",
+        # Cross-process control signal ("", "pause" or "cancel"); written by
+        # the web process in worker mode and consumed by the queue worker.
+        "control": "",
         "bytes_total": 0,
         "bytes_done": 0,
         "progress": None,
@@ -129,7 +140,7 @@ def _base_job(job_id: str, url: str, *, asset_type: str, display_name: str, lice
 
 
 class DownloadManager:
-    def __init__(self, data_dir: str):
+    def __init__(self, data_dir: str, *, threaded: bool = True, external_controls: bool = False):
         ensure_dirs()
         self.data_dir = str(data_dir)
         self.queue_path = Path(settings.STUDIO_DOWNLOADS_DIR) / "queue.json"
@@ -143,16 +154,35 @@ class DownloadManager:
         self._pause: set[str] = set()
         self._cancel: set[str] = set()
         self._stop = False
+        self._stop_pause = False
+        # threaded=True: this process performs downloads in daemon threads.
+        # threaded=False: web-side manager in worker mode; only job state is
+        # managed here and a separate queue worker process does the downloads.
+        self.threaded = bool(threaded)
+        # external_controls=True: this manager runs in the queue worker process
+        # and honors the per-job ``control`` field written by the web process.
+        self.external_controls = bool(external_controls)
         self._last_progress_persist = 0.0
         self._desired_cache = (0.0, 1)
-        self._load_jobs()
-        self._start_queued_jobs()
+        self._load_jobs(shift_interrupted=self.threaded)
+        if self.threaded:
+            self._start_queued_jobs()
 
     # ------------------------------------------------------------------
     # Persistence / lifecycle
     # ------------------------------------------------------------------
 
-    def _load_jobs(self) -> None:
+    def _normalize_job_item(self, item: dict) -> dict:
+        job = dict(item)
+        for key, value in _base_job(
+            job["id"], str(job.get("url") or ""), asset_type=str(job.get("asset_type") or "other"),
+            display_name=str(job.get("display_name") or ""), license=str(job.get("license") or ""),
+            adult=bool(job.get("adult")),
+        ).items():
+            job.setdefault(key, value)
+        return job
+
+    def _load_jobs(self, *, shift_interrupted: bool) -> None:
         raw = read_json(self.queue_path, {"jobs": []})
         items = raw.get("jobs", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
         if not isinstance(items, list):
@@ -161,28 +191,72 @@ class DownloadManager:
         for item in items:
             if not isinstance(item, dict) or not item.get("id"):
                 continue
-            job = dict(item)
-            for key, value in _base_job(
-                job["id"], str(job.get("url") or ""), asset_type=str(job.get("asset_type") or "other"),
-                display_name=str(job.get("display_name") or ""), license=str(job.get("license") or ""),
-                adult=bool(job.get("adult")),
-            ).items():
-                job.setdefault(key, value)
-            if job.get("status") == "downloading":
-                job["status"] = "interrupted"
-                job["error"] = "La descarga se interrumpió al reiniciar el servidor; se puede reintentar."
-                shifted = True
-            elif job.get("status") in {"canceling", "cancelling"}:
-                job["status"] = "canceled"
-                shifted = True
-            else:
-                shifted = False
+            job = self._normalize_job_item(item)
+            shifted = False
+            if shift_interrupted:
+                if job.get("status") == "downloading":
+                    job["status"] = "interrupted"
+                    job["error"] = "La descarga se interrumpió al reiniciar el servidor; se puede reintentar."
+                    shifted = True
+                elif job.get("status") in {"canceling", "cancelling"}:
+                    job["status"] = "canceled"
+                    shifted = True
             if shifted:
                 changed = True
                 job["updated_at"] = _now()
             self.jobs[job["id"]] = job
         if changed:
             self._persist_locked(force=True)
+
+    def _reload_locked(self) -> None:
+        """Refresh in-memory jobs from disk (web-side manager in worker mode)."""
+        if self.threaded:
+            return
+        raw = read_json(self.queue_path, {"jobs": []})
+        items = raw.get("jobs", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+        if not isinstance(items, list):
+            items = []
+        self.jobs = {
+            job["id"]: job
+            for item in items
+            if isinstance(item, dict) and item.get("id")
+            for job in [self._normalize_job_item(item)]
+        }
+
+    def _recover_stale_locked(self) -> None:
+        """Recover jobs abandoned by a dead queue worker (web-side only)."""
+        if self.threaded or not self.external_controls:
+            return
+        now = datetime.now(timezone.utc)
+        for job_id, job in list(self.jobs.items()):
+            raw_updated = job.get("updated_at") or ""
+            try:
+                updated = datetime.fromisoformat(raw_updated)
+                if updated.tzinfo is None:
+                    updated = updated.replace(tzinfo=timezone.utc)
+            except (TypeError, ValueError):
+                continue
+            age = (now - updated).total_seconds()
+            if job.get("status") == "downloading" and age > STALE_DOWNLOAD_SECONDS:
+                job["status"] = "interrupted"
+                job["error"] = "El worker de descargas no ha reportado progreso; se puede reintentar."
+                job["updated_at"] = _now()
+                self._persist_locked(force=True)
+            elif job.get("status") in {"canceling", "cancelling"} and job.get("control") == "cancel" and age > STALE_CANCEL_SECONDS:
+                job["status"] = "canceled"
+                job["error"] = ""
+                job["control"] = ""
+                job["bytes_done"] = 0
+                job["bytes_total"] = 0
+                job["progress"] = None
+                job["speed_bps"] = None
+                job["completed_at"] = _now()
+                job["updated_at"] = _now()
+                try:
+                    self._part_path(job_id).unlink()
+                except OSError:
+                    pass
+                self._persist_locked(force=True)
 
     def _start_queued_jobs(self) -> None:
         with self.cv:
@@ -209,17 +283,43 @@ class DownloadManager:
             self._pause.clear()
             self._active = 0
 
+    def worker_stop(self) -> None:
+        """Graceful stop for the queue worker process.
+
+        Active downloads are asked to pause (partial files and validators are
+        kept, so resume continues with ``Range``) and pending queued jobs stay
+        queued for the next run.
+        """
+        with self.cv:
+            self._stop_pause = True
+            self.cv.notify_all()
+        for thread in list(self._threads.values()):
+            if thread is not threading.current_thread():
+                thread.join(timeout=10)
+        with self.cv:
+            self._persist_locked(force=True)
+
+    def persist_now(self) -> None:
+        with self.cv:
+            self._persist_locked(force=True)
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
 
     def list_jobs(self) -> list[dict]:
         with self.cv:
+            if not self.threaded:
+                self._reload_locked()
+                self._recover_stale_locked()
             jobs = [self._public_locked(job) for job in self.jobs.values()]
         return sorted(jobs, key=lambda item: item.get("created_at", ""), reverse=True)
 
     def get_job(self, job_id: str) -> dict:
         with self.cv:
+            if not self.threaded:
+                self._reload_locked()
+                self._recover_stale_locked()
             return self._public_locked(self._require_job_locked(job_id))
 
     def enqueue(self, url: str, *, asset_type: str = "checkpoint", display_name: str = "", license: str = "", adult: bool = False) -> dict:
@@ -232,28 +332,43 @@ class DownloadManager:
             job = _base_job(job_id, url, asset_type=asset_type, display_name=display_name, license=license, adult=adult)
             self.jobs[job_id] = job
             self._persist_locked(force=True)
-            self._start_worker_locked(job_id)
+            if self.threaded:
+                self._start_worker_locked(job_id)
             return self._public_locked(job)
 
     def pause(self, job_id: str) -> dict:
         with self.cv:
+            if not self.threaded:
+                self._reload_locked()
+                self._recover_stale_locked()
             job = self._require_job_locked(job_id)
             status = job.get("status")
             if status in {"paused"}:
                 return self._public_locked(job)
             if status == "queued":
                 job["status"] = "paused"
+                job["control"] = ""
                 job["updated_at"] = _now()
                 self._persist_locked(force=True)
                 self.cv.notify_all()
                 return self._public_locked(job)
             if status == "downloading":
+                if self.external_controls:
+                    # Ask the queue worker process to pause; it clears the
+                    # control field once the job is paused.
+                    job["control"] = "pause"
+                    job["updated_at"] = _now()
+                    self._persist_locked(force=True)
+                    return self._public_locked(job)
                 self._pause.add(job_id)
                 return self._public_locked(job)
             raise ValueError(f"No se puede pausar un trabajo en estado '{status}'.")
 
     def resume(self, job_id: str) -> dict:
         with self.cv:
+            if not self.threaded:
+                self._reload_locked()
+                self._recover_stale_locked()
             job = self._require_job_locked(job_id)
             if job.get("status") != "paused":
                 raise ValueError("Solo se puede reanudar una descarga pausada.")
@@ -261,16 +376,21 @@ class DownloadManager:
             self._pause.discard(job_id)
             self._cancel.discard(job_id)
             job["status"] = "queued"
+            job["control"] = ""
             job["error"] = ""
             job["updated_at"] = _now()
             self._persist_locked(force=True)
-            self._start_worker_locked(job_id)
+            if self.threaded:
+                self._start_worker_locked(job_id)
             self.cv.notify_all()
             return self._public_locked(job)
 
     def cancel(self, job_id: str) -> dict:
         part_path = self._part_path(job_id)
         with self.cv:
+            if not self.threaded:
+                self._reload_locked()
+                self._recover_stale_locked()
             job = self._require_job_locked(job_id)
             status = job.get("status")
             if status == "done":
@@ -279,6 +399,14 @@ class DownloadManager:
                 return self._public_locked(job)
             self._pause.discard(job_id)
             if status in {"downloading"}:
+                if self.external_controls:
+                    # The queue worker finalizes the cancellation.
+                    job["control"] = "cancel"
+                    job["status"] = "cancelling"
+                    job["updated_at"] = _now()
+                    self._persist_locked(force=True)
+                    self.cv.notify_all()
+                    return self._public_locked(job)
                 self._cancel.add(job_id)
                 job["status"] = "cancelling"
                 job["updated_at"] = _now()
@@ -288,6 +416,7 @@ class DownloadManager:
             # queued, paused, error or interrupted: no active worker owns the part.
             job["status"] = "canceled"
             job["error"] = ""
+            job["control"] = ""
             job["bytes_done"] = 0
             job["bytes_total"] = 0
             job["progress"] = None
@@ -305,6 +434,9 @@ class DownloadManager:
 
     def retry(self, job_id: str) -> dict:
         with self.cv:
+            if not self.threaded:
+                self._reload_locked()
+                self._recover_stale_locked()
             job = self._require_job_locked(job_id)
             if job.get("status") not in {"error", "interrupted", "canceled"}:
                 raise ValueError("Solo se puede reintentar una descarga con error, interrumpida o cancelada.")
@@ -312,27 +444,98 @@ class DownloadManager:
             self._pause.discard(job_id)
             self._cancel.discard(job_id)
             job["status"] = "queued"
+            job["control"] = ""
             job["error"] = ""
             job["completed_at"] = ""
             job["updated_at"] = _now()
             self._persist_locked(force=True)
-            self._start_worker_locked(job_id)
+            if self.threaded:
+                self._start_worker_locked(job_id)
             self.cv.notify_all()
             return self._public_locked(job)
 
     def wait_for_job(self, job_id: str, timeout: float = 15.0, outcome_statuses: set[str] | None = None) -> dict | None:
         deadline = time.monotonic() + timeout
         terminal = outcome_statuses or TERMINAL_STATUSES
-        with self.cv:
-            while time.monotonic() < deadline:
+        while time.monotonic() < deadline:
+            with self.cv:
+                if not self.threaded:
+                    self._reload_locked()
+                    self._recover_stale_locked()
                 job = self.jobs.get(job_id)
                 if job is None:
                     return None
                 if job.get("status") in terminal:
                     return self._public_locked(job)
                 self.cv.wait(timeout=0.05)
+        with self.cv:
+            if not self.threaded:
+                self._reload_locked()
+                self._recover_stale_locked()
             job = self.jobs.get(job_id)
             return self._public_locked(job) if job else None
+
+    def refresh_external_state(self) -> None:
+        """Queue-worker side: adopt new/changed jobs and honor control signals.
+
+        Called periodically by the ``studio_queue_worker`` command.  New queued
+        jobs from the web process are started; ``control`` fields are converted
+        into pause/cancel requests or applied directly for jobs that are not
+        actively downloading.
+        """
+        if not self.external_controls or not self.threaded:
+            return
+        raw = read_json(self.queue_path, {"jobs": []})
+        items = raw.get("jobs", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+        if not isinstance(items, list):
+            items = []
+        changed = False
+        with self.cv:
+            for item in items:
+                if not isinstance(item, dict) or not item.get("id"):
+                    continue
+                job_id = item["id"]
+                control = str(item.get("control") or "")
+                status = str(item.get("status") or "")
+                job = self.jobs.get(job_id)
+                if job is None:
+                    job = self._normalize_job_item(item)
+                    job["control"] = ""
+                    self.jobs[job_id] = job
+                    changed = True
+                else:
+                    if job.get("status") in {"queued", "paused", "error", "interrupted", "canceled", "done"}:
+                        if status != job.get("status") and status in {"queued", "paused", "canceled", "done", "error", "interrupted"}:
+                            job["status"] = status
+                            changed = True
+                    if job.get("control") != control:
+                        job["control"] = control
+                        changed = True
+                if control == "cancel":
+                    if job.get("status") in {"queued", "paused", "interrupted", "error"}:
+                        # Not actively downloading: cancel directly.
+                        self._mark_canceled(job_id)
+                        changed = True
+                        continue
+                    if job.get("status") == "downloading":
+                        self._cancel.add(job_id)
+                elif control == "pause":
+                    if job.get("status") in {"queued"}:
+                        job["status"] = "paused"
+                        job["error"] = ""
+                        job["updated_at"] = _now()
+                        changed = True
+                    elif job.get("status") == "downloading":
+                        self._pause.add(job_id)
+                if job.get("status") == "queued":
+                    self._start_worker_locked(job_id)
+            if changed:
+                for job_id in set(self._pause) | set(self._cancel):
+                    if job_id not in self.jobs:
+                        self._pause.discard(job_id)
+                        self._cancel.discard(job_id)
+            self._persist_locked(force=True)
+            self.cv.notify_all()
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -351,7 +554,7 @@ class DownloadManager:
         public = {
             key: value
             for key, value in job.items()
-            if not key.startswith("_") and key not in {"url", "etag", "last_modified", "final_url"}
+            if not key.startswith("_") and key not in {"url", "etag", "last_modified", "final_url", "control"}
         }
         public["url"] = _sanitize_display_url(job.get("url", ""))
         public["can_pause"] = job.get("status") in {"queued", "downloading"}
@@ -386,6 +589,8 @@ class DownloadManager:
         return desired
 
     def _start_worker_locked(self, job_id: str) -> None:
+        if not self.threaded:
+            return
         existing = self._threads.get(job_id)
         if existing and existing.is_alive():
             return
@@ -412,7 +617,7 @@ class DownloadManager:
 
     def _is_pause_requested(self, job_id: str) -> bool:
         with self.cv:
-            return job_id in self._pause
+            return job_id in self._pause or self._stop_pause
 
     def _is_cancel_requested(self, job_id: str) -> bool:
         with self.cv:
@@ -422,7 +627,7 @@ class DownloadManager:
         with self.cv:
             while True:
                 job = self.jobs.get(job_id)
-                if job is None or self._stop or job_id in self._cancel:
+                if job is None or self._stop or self._stop_pause or job_id in self._cancel or job_id in self._pause:
                     return False
                 if job.get("status") != "queued":
                     return False
@@ -430,6 +635,7 @@ class DownloadManager:
                     self._active += 1
                     job["status"] = "downloading"
                     job["error"] = ""
+                    job["control"] = ""
                     job["attempts"] = int(job.get("attempts") or 0) + 1
                     if not job.get("started_at"):
                         job["started_at"] = _now()
@@ -464,6 +670,7 @@ class DownloadManager:
             job["status"] = "error"
             job["error"] = (error or "Error desconocido")[:1000]
             job["speed_bps"] = None
+            job["control"] = ""
             job["updated_at"] = _now()
             self._persist_locked(force=True)
             self.cv.notify_all()
@@ -476,6 +683,7 @@ class DownloadManager:
             job["status"] = "paused"
             job["error"] = ""
             job["speed_bps"] = None
+            job["control"] = ""
             job["updated_at"] = _now()
             self._persist_locked(force=True)
             self.cv.notify_all()
@@ -491,6 +699,7 @@ class DownloadManager:
                 return
             job["status"] = "canceled"
             job["error"] = ""
+            job["control"] = ""
             job["bytes_done"] = 0
             job["bytes_total"] = 0
             job["progress"] = None
@@ -533,6 +742,7 @@ class DownloadManager:
                 return
             job["status"] = "done"
             job["error"] = ""
+            job["control"] = ""
             job["asset_id"] = record.get("id", "")
             job["asset_name"] = record.get("name", "")
             job["bytes_done"] = int(job.get("bytes_done") or 0)
@@ -720,24 +930,36 @@ class DownloadManager:
 
 _manager_lock = threading.Lock()
 _manager: DownloadManager | None = None
+_manager_key: tuple[str, bool, bool] | None = None
+
+
+def _queue_mode_flags() -> tuple[bool, bool]:
+    mode = str(getattr(settings, "STUDIO_QUEUE_MODE", "inline") or "inline").lower()
+    if mode == "worker":
+        return False, True
+    return True, False
 
 
 def get_download_manager() -> DownloadManager:
-    global _manager
+    global _manager, _manager_key
     ensure_dirs()
     current_data_dir = str(settings.STUDIO_DATA_DIR)
+    threaded, external_controls = _queue_mode_flags()
+    key = (current_data_dir, threaded, external_controls)
     with _manager_lock:
-        if _manager is None or _manager.data_dir != current_data_dir:
+        if _manager is None or _manager_key != key:
             if _manager is not None:
                 _manager.shutdown()
-            _manager = DownloadManager(current_data_dir)
+            _manager = DownloadManager(current_data_dir, threaded=threaded, external_controls=external_controls)
+            _manager_key = key
         return _manager
 
 
 def reset_download_manager() -> None:
-    global _manager
+    global _manager, _manager_key
     with _manager_lock:
         manager = _manager
         _manager = None
+        _manager_key = None
     if manager is not None:
         manager.shutdown()

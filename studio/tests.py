@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 import zipfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -21,7 +22,13 @@ from PIL import Image
 from .services.assets import asset_path, get_asset, load_catalog
 from .services.compiler import compile_project
 from .services.conversion import convert_prompt
-from .services.download_manager import DownloadManager, get_download_manager, reset_download_manager
+from .services.download_manager import (
+    STALE_CANCEL_SECONDS,
+    STALE_DOWNLOAD_SECONDS,
+    DownloadManager,
+    get_download_manager,
+    reset_download_manager,
+)
 from .services.pages import compile_page_plan
 from .services.parser import parse_prompt
 from .services.repositories import (
@@ -31,7 +38,7 @@ from .services.repositories import (
 )
 from .services.safety import DISCLAIMER_VERSION, NSFW_COOKIE, validate_safety
 from .services.settings_store import save_settings
-from .services.storage import ensure_dirs, new_project
+from .services.storage import ensure_dirs, new_project, read_json, write_json
 from .services.taxonomy import reset_taxonomy
 
 
@@ -1062,6 +1069,194 @@ class DownloadQueueTests(StudioTestBase):
             self.assertEqual(listed["jobs"][0]["status"], "done")
             self.assertTrue(listed["jobs"][0]["asset_id"])
             self.assertEqual(listed["jobs"][0]["url"], "https://example.test/api_download.safetensors")
+
+
+class DownloadQueueWorkerModeTests(StudioTestBase):
+    """STUDIO_QUEUE_MODE=worker: the web side manages state, a separate worker
+    process performs the downloads via the persisted ``control`` signals."""
+
+    def _web_manager(self) -> DownloadManager:
+        manager = DownloadManager(str(settings.STUDIO_DATA_DIR), threaded=False, external_controls=True)
+        self.addCleanup(manager.shutdown)
+        return manager
+
+    def _worker_manager(self) -> DownloadManager:
+        worker = DownloadManager(str(settings.STUDIO_DATA_DIR), threaded=True, external_controls=True)
+        self.addCleanup(worker.shutdown)
+        return worker
+
+    def _enqueue_via_web(self, web: DownloadManager, url: str, store) -> dict:
+        with patch("studio.services.download_manager._validate_download_url", return_value=None), patch(
+            "studio.services.download_manager._open_download", side_effect=store.open
+        ):
+            return web.enqueue(url, asset_type="lora")
+
+    def test_web_mode_manages_state_without_downloading(self):
+        store = _FakeDownloadStore(b"payload" * 1024)
+        manager = self._web_manager()
+        with patch("studio.services.download_manager._validate_download_url", return_value=None), patch(
+            "studio.services.download_manager._open_download", side_effect=store.open
+        ):
+            job = manager.enqueue("https://example.test/queued.safetensors", asset_type="lora")
+            time.sleep(0.3)
+            snapshot = manager.get_job(job["id"])
+            self.assertEqual(snapshot["status"], "queued", snapshot)
+            self.assertEqual(store.requests, [])
+            manager.pause(job["id"])
+            self.assertEqual(manager.get_job(job["id"])["status"], "paused")
+            manager.resume(job["id"])
+            self.assertEqual(manager.get_job(job["id"])["status"], "queued")
+            manager.cancel(job["id"])
+            self.assertEqual(manager.get_job(job["id"])["status"], "canceled")
+            self.assertEqual(store.requests, [])
+
+    def test_worker_processes_jobs_enqueued_by_web(self):
+        data = b"w" * (64 * 1024)
+        store = _FakeDownloadStore(data, filename="worker_dl.safetensors")
+        web = self._web_manager()
+        worker = self._worker_manager()
+        with patch("studio.services.download_manager._validate_download_url", return_value=None), patch(
+            "studio.services.download_manager._open_download", side_effect=store.open
+        ):
+            job = web.enqueue("https://example.test/worker_dl.safetensors", asset_type="lora")
+            worker.refresh_external_state()
+            finished = worker.wait_for_job(job["id"], timeout=15)
+        self.assertEqual(finished["status"], "done", finished)
+        self.assertTrue(finished["asset_name"])
+        self.assertTrue(finished["asset_id"])
+        asset = get_asset(finished["asset_id"])
+        self.assertEqual(asset_path(asset).read_bytes(), data)
+        listed = web.list_jobs()
+        self.assertEqual(listed[0]["status"], "done")
+        self.assertEqual(listed[0]["asset_id"], finished["asset_id"])
+
+    def test_web_pause_cancel_and_resume_reach_the_worker(self):
+        data = b"0123456789abcdef" * 65536  # 1 MiB
+        store = _FakeDownloadStore(data, delay=0.01)
+        web = self._web_manager()
+        worker = self._worker_manager()
+        with patch("studio.services.download_manager._validate_download_url", return_value=None), patch(
+            "studio.services.download_manager._open_download", side_effect=store.open
+        ):
+            job = web.enqueue("https://example.test/ctrl.safetensors", asset_type="lora")
+            deadline = time.monotonic() + 5
+            snapshot = None
+            while time.monotonic() < deadline:
+                worker.refresh_external_state()
+                snapshot = worker.get_job(job["id"])
+                if snapshot["status"] in {"done", "error"}:
+                    break
+                if snapshot["status"] == "downloading" and snapshot["bytes_done"] >= 16 * 1024:
+                    break
+                time.sleep(0.01)
+            self.assertEqual(snapshot["status"], "downloading", snapshot)
+            paused = web.pause(job["id"])
+            self.assertEqual(paused["status"], "downloading", paused)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                worker.refresh_external_state()
+                snapshot = worker.get_job(job["id"])
+                if snapshot["status"] == "paused":
+                    break
+                time.sleep(0.01)
+            self.assertEqual(snapshot["status"], "paused", snapshot)
+            self.assertGreater(snapshot["bytes_done"], 0)
+            web.resume(job["id"])
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                worker.refresh_external_state()
+                snapshot = worker.get_job(job["id"])
+                if snapshot["status"] in {"done", "error"}:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(snapshot["status"], "done", snapshot)
+
+            store2 = _FakeDownloadStore(b"y" * (512 * 1024), delay=0.01)
+            with patch("studio.services.download_manager._open_download", side_effect=store2.open):
+                job2 = web.enqueue("https://example.test/ctrl2.safetensors", asset_type="lora")
+                deadline = time.monotonic() + 5
+                snapshot2 = None
+                while time.monotonic() < deadline:
+                    worker.refresh_external_state()
+                    snapshot2 = worker.get_job(job2["id"])
+                    if snapshot2["status"] in {"done", "error"}:
+                        break
+                    if snapshot2["bytes_done"] > 0:
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(snapshot2["status"], "downloading", snapshot2)
+                web.cancel(job2["id"])
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    worker.refresh_external_state()
+                    snapshot2 = worker.get_job(job2["id"])
+                    if snapshot2["status"] == "canceled":
+                        break
+                    time.sleep(0.01)
+            self.assertEqual(snapshot2["status"], "canceled", snapshot2)
+            self.assertEqual(snapshot2["bytes_done"], 0)
+
+    def _write_stale_job_state(self, job_id: str, *, status: str, control: str, age_seconds: int) -> None:
+        queue_path = settings.STUDIO_DOWNLOADS_DIR / "queue.json"
+        raw = read_json(queue_path, {"jobs": []})
+        for item in raw["jobs"]:
+            if item["id"] == job_id:
+                item["status"] = status
+                item["control"] = control
+                item["updated_at"] = (
+                    datetime.now(timezone.utc) - timedelta(seconds=age_seconds)
+                ).isoformat(timespec="seconds")
+        write_json(queue_path, raw)
+
+    def test_stale_downloading_job_recovers_as_interrupted(self):
+        web = self._web_manager()
+        store = _FakeDownloadStore(b"stale" * 1024)
+        job = self._enqueue_via_web(web, "https://example.test/stale.safetensors", store)
+        self._write_stale_job_state(
+            job["id"], status="downloading", control="", age_seconds=STALE_DOWNLOAD_SECONDS + 60
+        )
+        listed = web.list_jobs()
+        self.assertEqual(listed[0]["status"], "interrupted", listed)
+        self.assertIn("worker", listed[0]["error"].lower())
+
+    def test_stale_cancel_request_recovers_as_canceled(self):
+        web = self._web_manager()
+        store = _FakeDownloadStore(b"cancel" * 1024)
+        job = self._enqueue_via_web(web, "https://example.test/stale-cancel.safetensors", store)
+        self._write_stale_job_state(
+            job["id"], status="cancelling", control="cancel", age_seconds=STALE_CANCEL_SECONDS + 60
+        )
+        listed = web.list_jobs()
+        self.assertEqual(listed[0]["status"], "canceled", listed)
+        self.assertEqual(listed[0]["bytes_done"], 0)
+
+    def test_queue_mode_setting_selects_manager(self):
+        with override_settings(STUDIO_QUEUE_MODE="worker"):
+            reset_download_manager()
+            manager = get_download_manager()
+            self.addCleanup(manager.shutdown)
+            self.assertFalse(manager.threaded)
+            self.assertTrue(manager.external_controls)
+        reset_download_manager()
+        manager = get_download_manager()
+        self.addCleanup(manager.shutdown)
+        self.assertTrue(manager.threaded)
+        self.assertFalse(manager.external_controls)
+
+    def test_queue_worker_command_once_processes_jobs(self):
+        data = b"z" * (32 * 1024)
+        store = _FakeDownloadStore(data, filename="cmd_dl.safetensors")
+        web = self._web_manager()
+        with patch("studio.services.download_manager._validate_download_url", return_value=None), patch(
+            "studio.services.download_manager._open_download", side_effect=store.open
+        ):
+            job = web.enqueue("https://example.test/cmd_dl.safetensors", asset_type="lora")
+            call_command("studio_queue_worker", "--once", poll=0.05)
+        listed = web.list_jobs()
+        self.assertEqual(listed[0]["id"], job["id"])
+        self.assertEqual(listed[0]["status"], "done", listed)
+        asset = get_asset(listed[0]["asset_id"])
+        self.assertEqual(asset_path(asset).read_bytes(), data)
 
 
 class TaxonomyTests(StudioTestBase):

@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -79,12 +80,31 @@ def write_json(path: Path, data: Any) -> None:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             json.dump(data, handle, ensure_ascii=False, indent=2)
             handle.write("\n")
-        os.replace(temp_name, path)
+        _replace_with_retry(temp_name, path)
     finally:
         try:
             os.unlink(temp_name)
         except FileNotFoundError:
             pass
+
+
+def _replace_with_retry(source: str, destination: Path, attempts: int = 5) -> None:
+    """Atomically move ``source`` over ``destination``.
+
+    On Windows, ``os.replace`` can fail transiently with a permission error
+    while another process (for example the download queue worker) has the
+    destination open for reading.  Retry briefly before giving up.
+    """
+    delay = 0.05
+    for attempt in range(attempts):
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(delay)
+            delay *= 2
 
 
 def safe_project_id(project_id: str) -> str:
