@@ -67,12 +67,14 @@ from .services.safety import (
     nsfw_ack_valid,
 )
 from .services.settings_store import (
+    SECRET_KEYS,
     clear_provider_secret,
     load_secrets,
     load_settings,
     masked_secrets,
     save_provider_secrets,
     save_settings,
+    token_definitions,
 )
 from .services.storage import (
     delete_project,
@@ -428,6 +430,7 @@ def api_settings(request):
                 "ok": True,
                 "settings": prefs,
                 "secret_presence": masked_secrets(),
+                "token_defs": token_definitions(),
                 "languages": available_languages(),
                 "low_memory_active": low_memory_active(prefs),
                 "disclaimer_version": DISCLAIMER_VERSION,
@@ -498,25 +501,7 @@ def api_settings(request):
 @json_api(("POST",))
 def api_provider_secrets(request):
     data = parse_json(request)
-    allowed = {
-        p
-        for p in (
-            "civitai_api_key",
-            "huggingface_token",
-            "github_token",
-            "gitlab_token",
-            "bitbucket_token",
-            "patreon_token",
-            "gumroad_token",
-            "google_drive_token",
-            "dropbox_token",
-            "discord_token",
-            "twitter_token",
-            "vision_api_key",
-            "danbooru_user",
-            "danbooru_api_key",
-        )
-    }
+    allowed = set(SECRET_KEYS.values())
     patch = {key: value for key, value in data.items() if key in allowed}
     save_provider_secrets(patch)
     return JsonResponse({"ok": True, "secret_presence": masked_secrets()})

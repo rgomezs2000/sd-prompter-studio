@@ -37,6 +37,155 @@ SECRET_KEYS = {
     "danbooru_api_key": "danbooru_api_key",
 }
 
+# Metadata for the Settings token manager.  Labels and usage hints are shown
+# next to each password field; the key list stays in sync with SECRET_KEYS.
+TOKEN_DEFINITIONS = [
+    {
+        "provider": "civitai",
+        "key": "civitai_api_key",
+        "label": {"es": "Clave API de CivitAI", "en": "CivitAI API key"},
+        "group": "hub",
+        "usage": {
+            "es": "Hub: búsqueda de modelos y descargas por API (cabecera Bearer).",
+            "en": "Hub: model search and API downloads (Bearer header).",
+        },
+    },
+    {
+        "provider": "huggingface",
+        "key": "huggingface_token",
+        "label": {"es": "Token de Hugging Face", "en": "Hugging Face token"},
+        "group": "hub",
+        "usage": {
+            "es": "Hub: búsqueda y descargas, incluidos repos privados o con acceso condicionado.",
+            "en": "Hub: search and downloads, including private or gated repositories.",
+        },
+    },
+    {
+        "provider": "github",
+        "key": "github_token",
+        "label": {"es": "Token de GitHub", "en": "GitHub token"},
+        "group": "hub",
+        "usage": {
+            "es": "Hub: búsqueda, releases y descargas con mayor cuota.",
+            "en": "Hub: search, releases and downloads with a higher rate limit.",
+        },
+    },
+    {
+        "provider": "gitlab",
+        "key": "gitlab_token",
+        "label": {"es": "Token de GitLab", "en": "GitLab token"},
+        "group": "hub",
+        "usage": {
+            "es": "Guardado para el adaptador de GitLab (repositorios/archivos; sin uso automático todavía).",
+            "en": "Stored for the GitLab adapter (repositories/files; no automatic use yet).",
+        },
+    },
+    {
+        "provider": "bitbucket",
+        "key": "bitbucket_token",
+        "label": {"es": "Token de Bitbucket", "en": "Bitbucket token"},
+        "group": "hub",
+        "usage": {
+            "es": "Guardado para el adaptador de Bitbucket (repositorios/archivos; sin uso automático todavía).",
+            "en": "Stored for the Bitbucket adapter (repositories/files; no automatic use yet).",
+        },
+    },
+    {
+        "provider": "patreon",
+        "key": "patreon_token",
+        "label": {"es": "Token de Patreon", "en": "Patreon token"},
+        "group": "hub",
+        "usage": {
+            "es": "Guardado para API/OAuth autorizado cuando esté disponible; el Hub usa enlaces autorizados o archivo local.",
+            "en": "Stored for an authorized API/OAuth when available; the Hub uses authorized links or local files.",
+        },
+    },
+    {
+        "provider": "gumroad",
+        "key": "gumroad_token",
+        "label": {"es": "Token de Gumroad", "en": "Gumroad token"},
+        "group": "hub",
+        "usage": {
+            "es": "Guardado para la API de Gumroad cuando esté disponible; sin acceso a contenido de pago no autorizado.",
+            "en": "Stored for the Gumroad API when available; no access to unauthorized paid content.",
+        },
+    },
+    {
+        "provider": "google_drive",
+        "key": "google_drive_token",
+        "label": {"es": "Token de Google Drive", "en": "Google Drive token"},
+        "group": "hub",
+        "usage": {
+            "es": "Guardado para la API de Drive; los enlaces públicos ya se convierten y descargan sin token.",
+            "en": "Stored for the Drive API; public links are already converted and downloaded without a token.",
+        },
+    },
+    {
+        "provider": "dropbox",
+        "key": "dropbox_token",
+        "label": {"es": "Token de Dropbox", "en": "Dropbox token"},
+        "group": "hub",
+        "usage": {
+            "es": "Guardado para la API de Dropbox; los enlaces públicos ya se convierten y descargan sin token.",
+            "en": "Stored for the Dropbox API; public links are already converted and downloaded without a token.",
+        },
+    },
+    {
+        "provider": "discord",
+        "key": "discord_token",
+        "label": {"es": "Token de Discord", "en": "Discord token"},
+        "group": "hub",
+        "usage": {
+            "es": "Guardado para la API oficial cuando esté disponible; el Hub usa enlaces adjuntos autorizados.",
+            "en": "Stored for the official API when available; the Hub uses authorized attachment links.",
+        },
+    },
+    {
+        "provider": "twitter",
+        "key": "twitter_token",
+        "label": {"es": "Token de Twitter / X", "en": "Twitter / X token"},
+        "group": "hub",
+        "usage": {
+            "es": "Guardado para la API oficial cuando esté disponible; el Hub usa enlaces autorizados.",
+            "en": "Stored for the official API when available; the Hub uses authorized links.",
+        },
+    },
+    {
+        "provider": "vision",
+        "key": "vision_api_key",
+        "label": {"es": "Clave API de visión (compatible con OpenAI)", "en": "Vision API key (OpenAI-compatible)"},
+        "group": "vision",
+        "usage": {
+            "es": "Visión externa en la página Referencia (endpoint y modelo se configuran en Configuración).",
+            "en": "External vision on the Reference page (endpoint and model are configured in Settings).",
+        },
+    },
+    {
+        "provider": "danbooru_user",
+        "key": "danbooru_user",
+        "label": {"es": "Login de Danbooru", "en": "Danbooru login"},
+        "group": "tags",
+        "usage": {
+            "es": "Banco de tags de Danbooru del editor (se envía junto a la API key).",
+            "en": "Editor Danbooru tag bank (sent together with the API key).",
+        },
+    },
+    {
+        "provider": "danbooru_api_key",
+        "key": "danbooru_api_key",
+        "label": {"es": "Clave API de Danbooru", "en": "Danbooru API key"},
+        "group": "tags",
+        "usage": {
+            "es": "Banco de tags de Danbooru del editor; se guarda junto al login.",
+            "en": "Editor Danbooru tag bank; stored together with the login.",
+        },
+    },
+]
+
+
+def token_definitions() -> list[dict]:
+    return copy.deepcopy(TOKEN_DEFINITIONS)
+
 
 def _deep_merge(base: dict, patch: dict) -> dict:
     result = copy.deepcopy(base)

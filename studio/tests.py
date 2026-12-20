@@ -2279,6 +2279,70 @@ class HardwareMatrixTests(StudioTestBase):
         self.assertContains(page, "hardware-matrix")
 
 
+class SettingsTokenManagerTests(StudioTestBase):
+    def test_settings_api_exposes_all_token_definitions(self):
+        from .services.settings_store import SECRET_KEYS, TOKEN_DEFINITIONS
+
+        data = self.client.get("/api/settings/").json()
+        defs = data["token_defs"]
+        keys = {item["key"] for item in defs}
+        self.assertEqual(keys, set(SECRET_KEYS.values()))
+        self.assertEqual(len(defs), len(TOKEN_DEFINITIONS))
+        providers = {item["provider"] for item in defs}
+        for provider in ("civitai", "huggingface", "github", "vision", "danbooru_user", "danbooru_api_key"):
+            self.assertIn(provider, providers)
+        for item in defs:
+            self.assertIn("label", item)
+            self.assertIn("usage", item)
+            self.assertIn("group", item)
+            self.assertTrue(item["key"])
+
+    def test_all_tokens_saved_once_and_used_by_services(self):
+        payload = {
+            "civitai_api_key": "civ-token",
+            "huggingface_token": "hf-token",
+            "github_token": "gh-token",
+            "gitlab_token": "gl-token",
+            "bitbucket_token": "bb-token",
+            "patreon_token": "pat-token",
+            "gumroad_token": "gum-token",
+            "google_drive_token": "drive-token",
+            "dropbox_token": "dbx-token",
+            "discord_token": "dc-token",
+            "twitter_token": "tw-token",
+            "vision_api_key": "vision-token",
+            "danbooru_user": "duser",
+            "danbooru_api_key": "dkey",
+        }
+        response = self.post_json("/api/settings/secrets/", payload)
+        self.assertEqual(response.status_code, 200, response.content)
+        presence = response.json()["secret_presence"]
+        for provider in ("civitai", "huggingface", "github", "vision", "danbooru_user", "danbooru_api_key"):
+            self.assertTrue(presence[provider], provider)
+        credentials = provider_credentials()
+        self.assertEqual(credentials["civitai_api_key"], "civ-token")
+        self.assertEqual(credentials["huggingface_token"], "hf-token")
+        self.assertEqual(credentials["vision_api_key"], "vision-token")
+        from .services.hub import _api_headers
+
+        self.assertEqual(_api_headers("civitai")["Authorization"], "Bearer civ-token")
+        self.assertEqual(_api_headers("huggingface")["Authorization"], "Bearer hf-token")
+        self.assertEqual(_api_headers("github")["Authorization"], "Bearer gh-token")
+        cleared = self.post_json("/api/settings/secrets/clear/", {"provider": "civitai"})
+        self.assertEqual(cleared.status_code, 200)
+        self.assertFalse(cleared.json()["secret_presence"]["civitai"])
+        self.assertTrue(cleared.json()["secret_presence"]["huggingface"])
+        self.assertEqual(provider_credentials()["civitai_api_key"], "")
+
+    def test_settings_page_renders_token_manager_and_js_markers(self):
+        page = self.client.get("/settings/")
+        self.assertEqual(page.status_code, 200, page.content)
+        self.assertContains(page, 'id="provider-token-fields"')
+        settings_js = Path(settings.BASE_DIR, "studio", "static", "studio", "settings.js").read_text(encoding="utf-8")
+        for marker in ("token_defs", "data-token-clear", "data-token-toggle", "providerSecretClear", "settings.token_group_"):
+            self.assertIn(marker, settings_js)
+
+
 class AccessibilityShortcutTests(StudioTestBase):
     def test_pages_have_skip_link_main_landmark_and_shortcuts(self):
         response = self.client.get("/")

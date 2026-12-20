@@ -35,14 +35,76 @@
     else element.value = value === undefined || value === null ? "" : value;
   }
 
+  function localized(value) {
+    if (!value) return "";
+    if (typeof value === "string") return value;
+    var lang = (window.STUDIO && window.STUDIO.language) || "es";
+    return value[lang] || value.es || value.en || "";
+  }
+
+  function tokenGroupLabel(group) {
+    var fallback = { hub: "Hub and downloads", tags: "Booru tag bank", vision: "External vision" }[group] || group;
+    return T("settings.token_group_" + group, fallback);
+  }
+
+  var TOKEN_GROUPS = ["hub", "tags", "vision"];
+
   function renderTokenFields(presence) {
     var target = byId("provider-token-fields");
     if (!target) return;
-    target.innerHTML = TOKEN_DEFS.map(function (item) {
-      var saved = presence && presence[item.provider];
-      return '<div class="col-12 col-md-6"><label class="form-label" for="token-' + ESC(item.key) + '">' + ESC(item.label) + '</label>' +
-        '<input class="form-control" id="token-' + ESC(item.key) + '" data-token-key="' + ESC(item.key) + '" type="password" autocomplete="off" placeholder="' + (saved ? ESC(T("settings.token_saved", "saved — leave empty to keep")) : ESC(T("settings.token_empty", "not configured"))) + '"></div>';
-    }).join("");
+    var groups = {};
+    TOKEN_DEFS.forEach(function (item) {
+      var group = item.group || "hub";
+      (groups[group] = groups[group] || []).push(item);
+    });
+    var order = TOKEN_GROUPS.filter(function (group) { return groups[group]; });
+    Object.keys(groups).forEach(function (group) {
+      if (order.indexOf(group) === -1) order.push(group);
+    });
+    var html = "";
+    order.forEach(function (groupId) {
+      html += '<div class="col-12"><h6 class="mb-1 mt-1">' + ESC(tokenGroupLabel(groupId)) + "</h6></div>";
+      (groups[groupId] || []).forEach(function (item) {
+        var saved = presence && presence[item.provider];
+        html += '<div class="col-12 col-md-6"><div class="d-flex flex-wrap justify-content-between align-items-center gap-2">' +
+          '<label class="form-label mb-1" for="token-' + ESC(item.key) + '">' + ESC(localized(item.label)) + "</label>" +
+          '<span class="badge ' + (saved ? "text-bg-success" : "text-bg-secondary") + '">' +
+          ESC(saved ? T("settings.token_badge_saved", "Saved") : T("settings.token_badge_empty", "Not configured")) + "</span></div>" +
+          '<div class="input-group"><input class="form-control" id="token-' + ESC(item.key) + '" data-token-key="' + ESC(item.key) + '" type="password" autocomplete="off" placeholder="' +
+          (saved ? ESC(T("settings.token_saved", "saved — leave empty to keep")) : ESC(T("settings.token_empty", "not configured"))) + '">' +
+          '<button class="btn btn-outline-secondary provider-token-toggle" type="button" data-token-toggle="' + ESC(item.key) +
+          '" aria-label="' + ESC(T("settings.token_reveal", "Show or hide token")) + '"><i class="bi bi-eye"></i></button>' +
+          (saved ? '<button class="btn btn-outline-danger" type="button" data-token-clear="' + ESC(item.provider) +
+            '" aria-label="' + ESC(T("settings.token_clear", "Delete saved token")) + '" title="' + ESC(T("settings.token_clear", "Delete saved token")) +
+            '"><i class="bi bi-trash"></i></button>' : "") +
+          '</div><p class="small text-body-secondary mt-1 mb-0">' + ESC(localized(item.usage)) + "</p></div>";
+      });
+    });
+    target.innerHTML = html;
+    target.querySelectorAll("[data-token-toggle]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        var input = byId("token-" + button.getAttribute("data-token-toggle"));
+        if (!input) return;
+        input.type = input.type === "password" ? "text" : "password";
+        var icon = button.querySelector("i");
+        if (icon) icon.className = input.type === "password" ? "bi bi-eye" : "bi bi-eye-slash";
+      });
+    });
+    target.querySelectorAll("[data-token-clear]").forEach(function (button) {
+      button.addEventListener("click", async function () {
+        var provider = button.getAttribute("data-token-clear");
+        button.disabled = true;
+        try {
+          var result = await window.Studio.apiFetch("POST", window.STUDIO.urls.providerSecretClear, { provider: provider });
+          if (loaded) loaded.secret_presence = result.secret_presence || {};
+          renderTokenFields((loaded && loaded.secret_presence) || {});
+          window.Studio.toast("success", T("settings.token_cleared_one", "Token deleted."));
+        } catch (error) {
+          button.disabled = false;
+          alertBox(ESC(error.message), "danger");
+        }
+      });
+    });
   }
 
   function updateNsfwBadge(ack) {
@@ -64,6 +126,7 @@
     try {
       var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.settings);
       loaded = data;
+      if (Array.isArray(data.token_defs) && data.token_defs.length) TOKEN_DEFS = data.token_defs;
       var prefs = data.settings || {};
       fill("settings-language", prefs.language);
       fill("settings-theme", prefs.theme);
