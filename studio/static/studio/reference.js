@@ -176,6 +176,8 @@
       var form = new FormData();
       form.append("image", file);
       form.append("use_external", useExternal ? "1" : "0");
+      var crop = cropString();
+      if (crop) form.append("crop", crop);
       var data = await window.Studio.apiFetch("POST", window.STUDIO.urls.referenceAnalyze, form);
       renderAnalysis(data, file);
     } catch (error) {
@@ -278,6 +280,7 @@
 
   function clearAnalysis() {
     resetResultState();
+    clearCropRect();
     var input = byId("reference-file");
     if (input) input.value = "";
     var preview = byId("reference-preview-img");
@@ -297,6 +300,7 @@
       previewUrl = null;
     }
     resetResultState();
+    clearCropRect();
     if (!file) {
       var oldPreview = byId("reference-preview-img");
       var oldWrap = byId("reference-preview-wrap");
@@ -311,6 +315,143 @@
     if (wrap) wrap.classList.remove("d-none");
   }
 
+  // ---------------------------------------------------------------------
+  // Guided crop (create / move / resize) over the reference preview
+  // ---------------------------------------------------------------------
+
+  var cropRect = null;
+  var cropDrag = null;
+  var suppressGalleryClick = false;
+
+  function imageDisplayRect() {
+    var img = byId("reference-preview-img");
+    if (!img) return null;
+    return img.getBoundingClientRect();
+  }
+
+  function cropPosition(event) {
+    var rect = imageDisplayRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+    var clientX = event.clientX;
+    var clientY = event.clientY;
+    if (event.touches && event.touches.length) {
+      clientX = event.touches[0].clientX;
+      clientY = event.touches[0].clientY;
+    }
+    var nx = (clientX - rect.left) / rect.width;
+    var ny = (clientY - rect.top) / rect.height;
+    if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return null;
+    return { nx: nx, ny: ny };
+  }
+
+  function clampCropRect(rect) {
+    var result = { x: rect.x, y: rect.y, w: rect.w, h: rect.h };
+    result.x = Math.max(0, Math.min(result.x, 0.98));
+    result.y = Math.max(0, Math.min(result.y, 0.98));
+    result.w = Math.max(0.02, Math.min(result.w, 1 - result.x));
+    result.h = Math.max(0.02, Math.min(result.h, 1 - result.y));
+    return result;
+  }
+
+  function updateCropBox() {
+    var box = byId("reference-crop-box");
+    var info = byId("reference-crop-info");
+    var analyzeCrop = byId("analyze-crop");
+    var clearCrop = byId("clear-crop");
+    if (!cropRect) {
+      if (box) box.classList.add("d-none");
+      if (info) info.classList.add("d-none");
+      if (analyzeCrop) analyzeCrop.classList.add("d-none");
+      if (clearCrop) clearCrop.classList.add("d-none");
+      return;
+    }
+    var rect = imageDisplayRect();
+    if (!rect) return;
+    var r = cropRect;
+    if (box) {
+      box.classList.remove("d-none");
+      box.style.left = Math.round(r.x * rect.width) + "px";
+      box.style.top = Math.round(r.y * rect.height) + "px";
+      box.style.width = Math.round(r.w * rect.width) + "px";
+      box.style.height = Math.round(r.h * rect.height) + "px";
+    }
+    if (info) {
+      info.classList.remove("d-none");
+      info.textContent = Math.round(r.x * 100) + "," + Math.round(r.y * 100) + "% · " + Math.round(r.w * 100) + "×" + Math.round(r.h * 100) + "%";
+    }
+    if (analyzeCrop) analyzeCrop.classList.remove("d-none");
+    if (clearCrop) clearCrop.classList.remove("d-none");
+  }
+
+  function clearCropRect() {
+    cropRect = null;
+    cropDrag = null;
+    updateCropBox();
+  }
+
+  function cropString() {
+    if (!cropRect) return "";
+    return [cropRect.x, cropRect.y, cropRect.w, cropRect.h]
+      .map(function (value) { return Math.round(value * 10000) / 10000; })
+      .join(",");
+  }
+
+  function onStagePointerDown(event) {
+    var stage = byId("reference-preview-stage");
+    if (!stage) return;
+    var pos = cropPosition(event);
+    if (!pos) return;
+    var rect = imageDisplayRect();
+    var mode = "create";
+    if (cropRect && rect) {
+      var px = pos.nx * rect.width;
+      var py = pos.ny * rect.height;
+      var handleX = (cropRect.x + cropRect.w) * rect.width;
+      var handleY = (cropRect.y + cropRect.h) * rect.height;
+      if (Math.abs(px - handleX) <= 16 && Math.abs(py - handleY) <= 16) {
+        mode = "resize";
+      } else if (pos.nx >= cropRect.x && pos.nx <= cropRect.x + cropRect.w && pos.ny >= cropRect.y && pos.ny <= cropRect.y + cropRect.h) {
+        mode = "move";
+      }
+    }
+    cropDrag = { mode: mode, startX: pos.nx, startY: pos.ny, rect0: cropRect ? { x: cropRect.x, y: cropRect.y, w: cropRect.w, h: cropRect.h } : null };
+    if (stage.setPointerCapture && event.pointerId !== undefined) {
+      try { stage.setPointerCapture(event.pointerId); } catch (error) { /* ignored */ }
+    }
+    suppressGalleryClick = true;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  function onStagePointerMove(event) {
+    if (!cropDrag) return;
+    var pos = cropPosition(event);
+    if (!pos) return;
+    if (cropDrag.mode === "create") {
+      var x = Math.min(cropDrag.startX, pos.nx);
+      var y = Math.min(cropDrag.startY, pos.ny);
+      cropRect = clampCropRect({ x: x, y: y, w: Math.abs(pos.nx - cropDrag.startX), h: Math.abs(pos.ny - cropDrag.startY) });
+    } else if (cropDrag.mode === "move") {
+      cropRect = clampCropRect({
+        x: cropDrag.rect0.x + (pos.nx - cropDrag.startX),
+        y: cropDrag.rect0.y + (pos.ny - cropDrag.startY),
+        w: cropDrag.rect0.w,
+        h: cropDrag.rect0.h
+      });
+    } else {
+      cropRect = clampCropRect({ x: cropDrag.rect0.x, y: cropDrag.rect0.y, w: pos.nx - cropDrag.rect0.x, h: pos.ny - cropDrag.rect0.y });
+    }
+    updateCropBox();
+    event.preventDefault();
+  }
+
+  function onStagePointerUp(event) {
+    if (!cropDrag) return;
+    cropDrag = null;
+    updateCropBox();
+    event.preventDefault();
+  }
+
   function setup() {
     var fileInput = byId("reference-file");
     if (fileInput) fileInput.addEventListener("change", onFileChange);
@@ -318,12 +459,29 @@
     if (local) local.addEventListener("click", function () { analyze(false); });
     var external = byId("analyze-external");
     if (external) external.addEventListener("click", function () { analyze(true); });
+    var analyzeCrop = byId("analyze-crop");
+    if (analyzeCrop) analyzeCrop.addEventListener("click", function () { analyze(false); });
+    var clearCrop = byId("clear-crop");
+    if (clearCrop) clearCrop.addEventListener("click", clearCropRect);
+    var stage = byId("reference-preview-stage");
+    if (stage) {
+      stage.addEventListener("pointerdown", onStagePointerDown);
+      stage.addEventListener("pointermove", onStagePointerMove);
+      stage.addEventListener("pointerup", onStagePointerUp);
+      stage.addEventListener("pointercancel", onStagePointerUp);
+    }
+    window.addEventListener("resize", updateCropBox);
     var applyButton = byId("apply-reference");
     if (applyButton) applyButton.addEventListener("click", applySuggestions);
     var clearButton = byId("clear-reference");
     if (clearButton) clearButton.addEventListener("click", clearAnalysis);
     var preview = byId("reference-preview-img");
     if (preview) preview.addEventListener("click", function () {
+      if (suppressGalleryClick) {
+        suppressGalleryClick = false;
+        return;
+      }
+      if (cropRect) return;
       if (preview.src) window.Studio.openGallery([{ src: preview.src, caption: preview.alt || "" }], 0);
     });
     var toggle = byId("reference-toggle-controls");

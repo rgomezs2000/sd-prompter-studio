@@ -23,6 +23,66 @@ img.studio-zoomable {
   cursor: zoom-in;
 }
 
+/* Password field with an embedded reveal toggle (Hub provider tokens). */
+.provider-token-input-wrap {
+  position: relative;
+}
+
+.provider-token-input-wrap .form-control {
+  padding-right: 2.75rem;
+}
+
+.provider-token-toggle {
+  position: absolute;
+  top: 50%;
+  right: 0.4rem;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--bs-secondary-color);
+}
+
+.provider-token-toggle:hover,
+.provider-token-toggle:focus-visible {
+  background: var(--bs-tertiary-bg);
+  color: var(--bs-body-color);
+}
+
+/* Guided crop on the Reference page. */
+.reference-stage {
+  position: relative;
+  width: 100%;
+  user-select: none;
+  touch-action: none;
+}
+
+.reference-crop-box {
+  position: absolute;
+  border: 2px dashed var(--studio-accent);
+  background: rgba(110, 168, 254, 0.12);
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.35);
+  cursor: move;
+}
+
+.reference-crop-handle {
+  position: absolute;
+  right: -7px;
+  bottom: -7px;
+  width: 14px;
+  height: 14px;
+  background: var(--studio-accent);
+  border: 2px solid var(--bs-body-bg);
+  border-radius: 2px;
+  cursor: nwse-resize;
+}
+
 .studio-body[data-density="compact"] {
   --studio-gap: 0.55rem;
 }

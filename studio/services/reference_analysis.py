@@ -229,6 +229,24 @@ def analysis_configured() -> bool:
     return bool(str(prefs.get("vision_endpoint") or "").strip() and str(prefs.get("vision_model") or "").strip())
 
 
+def parse_crop(raw: str | None) -> tuple[float, float, float, float] | None:
+    """Parse a normalized crop ``x,y,w,h`` string (all values in [0,1])."""
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    parts = raw.split(",")
+    if len(parts) != 4:
+        raise ValueError("El recorte debe tener el formato x,y,ancho,alto.")
+    try:
+        values = [float(part) for part in parts]
+    except ValueError as exc:
+        raise ValueError("El recorte debe tener valores numéricos x,y,ancho,alto.") from exc
+    x, y, w, h = values
+    if not (0 <= x < 1 and 0 <= y < 1 and 0 < w <= 1 and 0 < h <= 1 and x + w <= 1.0001 and y + h <= 1.0001):
+        raise ValueError("Recorte fuera de rango: x,y en [0,1) y ancho,alto en (0,1], con x+ancho ≤ 1 e y+alto ≤ 1.")
+    return x, y, w, h
+
+
 def _external_analysis(
     image_bytes: bytes,
     image_format: str,
@@ -317,8 +335,28 @@ def _external_analysis(
     return {"caption": caption, "tags": tags, "suggestions": suggestions, "error": ""}
 
 
-def analyze_image_bytes(image_bytes: bytes, *, content_type: str = "image/png", use_external: bool = False, language: str = "es") -> dict:
+def analyze_image_bytes(
+    image_bytes: bytes,
+    *,
+    content_type: str = "image/png",
+    use_external: bool = False,
+    language: str = "es",
+    crop: tuple[float, float, float, float] | None = None,
+) -> dict:
     image, image_format = _open_image(image_bytes)
+    crop_info: dict | None = None
+    if crop:
+        x, y, w, h = crop
+        box = (
+            max(0, int(round(x * image.width))),
+            max(0, int(round(y * image.height))),
+            min(image.width, int(round((x + w) * image.width))),
+            min(image.height, int(round((y + h) * image.height))),
+        )
+        if box[2] <= box[0] or box[3] <= box[1]:
+            raise ValueError("El recorte resultante no tiene píxeles; usa un área mayor.")
+        image = image.crop(box)
+        crop_info = {"x": round(x, 4), "y": round(y, 4), "w": round(w, 4), "h": round(h, 4), "pixel_box": list(box)}
     metrics = _metrics(image)
     heuristic = _heuristic_analysis(metrics, language)
     semantic = {
@@ -345,5 +383,6 @@ def analyze_image_bytes(image_bytes: bytes, *, content_type: str = "image/png", 
             "metrics": metrics,
         },
         "semantic": semantic,
+        "crop": crop_info,
         "source_ui": content_type,
     }

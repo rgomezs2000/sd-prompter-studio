@@ -66,6 +66,20 @@
               <div class="col-12 col-md-5"><label class="form-label" for="provider-query">{% tr "hub.query" %}</label><input class="form-control" id="provider-query"></div>
               <div class="col-12 col-md-2 d-grid"><button class="btn btn-accent" id="provider-search-run" type="button"><i class="bi bi-search"></i></button></div>
             </div>
+            <div class="row g-2 align-items-end mt-2 d-none" id="provider-token-row">
+              <div class="col-12 col-md-7">
+                <label class="form-label" for="provider-token-input"><span id="provider-token-label">{% tr "hub.provider_token" %}</span> <span class="badge text-bg-secondary d-none" id="provider-token-status">{% tr "hub.token_saved" %}</span></label>
+                <div class="provider-token-input-wrap">
+                  <input class="form-control" id="provider-token-input" type="password" autocomplete="off" spellcheck="false" placeholder="{% tr "hub.token_placeholder" %}">
+                  <button class="provider-token-toggle" id="provider-token-toggle" type="button" tabindex="-1" aria-label="{% tr "hub.token_show" %}" title="{% tr "hub.token_show" %}"><i class="bi bi-eye"></i></button>
+                </div>
+                <div class="small text-body-secondary mt-1">{% tr "hub.token_hint" %}</div>
+              </div>
+              <div class="col-12 col-md-5 d-flex gap-2">
+                <button class="btn btn-accent flex-grow-1" id="provider-token-save" type="button"><i class="bi bi-save me-1"></i>{% tr "common.save" %}</button>
+                <button class="btn btn-outline-danger" id="provider-token-clear" type="button" title="{% tr "hub.token_clear" %}" aria-label="{% tr "hub.token_clear" %}"><i class="bi bi-trash"></i></button>
+              </div>
+            </div>
             <div id="provider-search-message" class="mt-3"></div>
             <div id="provider-search-results" class="mt-2"></div>
           </div>

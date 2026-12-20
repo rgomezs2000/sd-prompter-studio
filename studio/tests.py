@@ -42,7 +42,7 @@ from .services.repositories import (
     repository_tool_status,
 )
 from .services.safety import DISCLAIMER_VERSION, NSFW_COOKIE, validate_safety
-from .services.settings_store import save_provider_secrets, save_settings
+from .services.settings_store import provider_credentials, save_provider_secrets, save_settings
 from .services.storage import ensure_dirs, new_project, read_json, write_json
 from .services.taxonomy import reset_taxonomy
 
@@ -1581,6 +1581,25 @@ class HubProviderDownloadTests(StudioTestBase):
         self.assertEqual(blocked.status_code, 403)
         self.assertEqual(blocked.json()["code"], "nsfw_gate_required")
 
+    def test_hub_page_renders_provider_token_field(self):
+        page = self.client.get("/hub/")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "provider-token-input")
+        self.assertContains(page, "provider-token-toggle")
+        self.assertContains(page, 'type="password"', count=1)
+
+    def test_civitai_token_roundtrip_via_secrets_api(self):
+        saved = self.post_json("/api/settings/secrets/", {"civitai_api_key": "civ_123"})
+        self.assertEqual(saved.status_code, 200, saved.content)
+        self.assertTrue(saved.json()["secret_presence"]["civitai"])
+        self.assertEqual(provider_credentials().get("civitai_api_key"), "civ_123")
+        presence = self.client.get("/api/settings/").json()
+        self.assertTrue(presence["secret_presence"]["civitai"])
+        cleared = self.post_json("/api/settings/secrets/clear/", {"provider": "civitai"})
+        self.assertEqual(cleared.status_code, 200, cleared.content)
+        self.assertFalse(cleared.json()["secret_presence"]["civitai"])
+        self.assertEqual(provider_credentials().get("civitai_api_key"), "")
+
 
 class AssetsServerSideTests(StudioTestBase):
     def _upload(self, filename: str, name: str = "", content: bytes = b"x") -> dict:
@@ -1728,6 +1747,7 @@ class ReferenceAnalysisTests(StudioTestBase):
         page = self.client.get("/reference/")
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "reference-file")
+        self.assertContains(page, "reference-preview-stage")
         uploaded = SimpleUploadedFile("reference.png", self._gradient_image(), content_type="image/png")
         response = self.client.post("/api/reference/analyze/", {"image": uploaded, "use_external": "0"})
         self.assertEqual(response.status_code, 200, response.content)
@@ -1737,6 +1757,38 @@ class ReferenceAnalysisTests(StudioTestBase):
         self.assertEqual(data["heuristics"]["metrics"]["width"], 240)
         self.assertEqual(data["heuristics"]["metrics"]["orientation"], "portrait")
         self.assertIn("pal_warm", {item["option_id"] for item in data["heuristics"]["suggestions"]})
+
+    def test_reference_analyze_crop_changes_metrics(self):
+        image = Image.new("RGB", (200, 100))
+        pixels = image.load()
+        for y in range(100):
+            for x in range(200):
+                pixels[x, y] = (255, 0, 0) if x < 150 else (0, 0, 255)
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        payload = buffer.getvalue()
+        full_upload = SimpleUploadedFile("half.png", payload, content_type="image/png")
+        full = self.client.post("/api/reference/analyze/", {"image": full_upload, "use_external": "0"}).json()
+        self.assertGreater(full["heuristics"]["metrics"]["warmth"], 0)
+        self.assertIsNone(full["crop"])
+        crop_upload = SimpleUploadedFile("half.png", payload, content_type="image/png")
+        cropped = self.client.post(
+            "/api/reference/analyze/",
+            {"image": crop_upload, "use_external": "0", "crop": "0.75,0,0.25,1"},
+        )
+        self.assertEqual(cropped.status_code, 200, cropped.content)
+        data = cropped.json()
+        self.assertEqual(data["crop"]["pixel_box"], [150, 0, 200, 100])
+        self.assertEqual(data["heuristics"]["metrics"]["width"], 50)
+        self.assertLess(data["heuristics"]["metrics"]["warmth"], 0)
+
+    def test_reference_analyze_invalid_crop_rejected(self):
+        uploaded = SimpleUploadedFile("reference.png", self._gradient_image(), content_type="image/png")
+        bad = self.client.post("/api/reference/analyze/", {"image": uploaded, "crop": "0.9,0,0.5,0.5"})
+        self.assertEqual(bad.status_code, 400, bad.content)
+        uploaded2 = SimpleUploadedFile("reference.png", self._gradient_image(), content_type="image/png")
+        bad2 = self.client.post("/api/reference/analyze/", {"image": uploaded2, "crop": "a,b,c,d"})
+        self.assertEqual(bad2.status_code, 400, bad2.content)
 
     def test_reference_external_adapter_and_taxonomy_mapping(self):
         save_settings(

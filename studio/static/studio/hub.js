@@ -468,6 +468,150 @@
     }
   }
 
+  // ---------------------------------------------------------------------
+  // Provider tokens (password field with embedded reveal toggle)
+  // ---------------------------------------------------------------------
+
+  var PROVIDER_TOKEN_KEYS = {
+    civitai: "civitai_api_key",
+    huggingface: "huggingface_token",
+    github: "github_token"
+  };
+  var PROVIDER_TOKEN_LABELS = {
+    civitai: "CivitAI API key",
+    huggingface: "Hugging Face token",
+    github: "GitHub token"
+  };
+  var secretPresence = {};
+
+  function currentProviderId() {
+    var select = byId("provider-search");
+    return select ? select.value : "";
+  }
+
+  function resetTokenVisibility() {
+    var input = byId("provider-token-input");
+    var toggle = byId("provider-token-toggle");
+    if (input) input.type = "password";
+    if (toggle) toggle.innerHTML = '<i class="bi bi-eye"></i>';
+  }
+
+  function refreshProviderTokenRow() {
+    var provider = currentProviderId();
+    var key = PROVIDER_TOKEN_KEYS[provider];
+    var row = byId("provider-token-row");
+    var label = byId("provider-token-label");
+    var status = byId("provider-token-status");
+    var input = byId("provider-token-input");
+    if (!key) {
+      if (row) row.classList.add("d-none");
+      return;
+    }
+    if (row) row.classList.remove("d-none");
+    if (label) label.textContent = PROVIDER_TOKEN_LABELS[provider] || T("hub.provider_token", "Provider token");
+    var saved = !!secretPresence[key];
+    if (status) status.classList.toggle("d-none", !saved);
+    if (input) {
+      input.value = "";
+      input.placeholder = saved
+        ? T("hub.token_saved_placeholder", "saved — paste a new token to replace it")
+        : T("hub.token_placeholder", "Paste the token; it is never shown complete");
+    }
+    resetTokenVisibility();
+  }
+
+  async function loadSecretPresence() {
+    try {
+      var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.settings);
+      secretPresence = data.secret_presence || {};
+      refreshProviderTokenRow();
+    } catch (error) {
+      // The token row simply stays in its default (unsaved) state.
+    }
+  }
+
+  async function saveProviderToken() {
+    var provider = currentProviderId();
+    var key = PROVIDER_TOKEN_KEYS[provider];
+    var input = byId("provider-token-input");
+    var value = input ? input.value.trim() : "";
+    if (!key) return;
+    if (!value) {
+      message(ESC(T("hub.token_required", "Paste a token first.")), "warning");
+      return;
+    }
+    var button = byId("provider-token-save");
+    setBusy(button, true);
+    try {
+      var payload = {};
+      payload[key] = value;
+      var result = await window.Studio.apiFetch("POST", window.STUDIO.urls.providerSecrets, payload);
+      secretPresence = result.secret_presence || {};
+      input.value = "";
+      refreshProviderTokenRow();
+      if (window.Swal) {
+        Swal.fire({ toast: true, position: "top-end", icon: "success", title: T("hub.token_save_done", "Provider token saved."), showConfirmButton: false, timer: 2200 });
+      }
+    } catch (error) {
+      message(ESC(error.message), "danger");
+    } finally {
+      setBusy(button, false);
+    }
+  }
+
+  async function clearProviderToken() {
+    var provider = currentProviderId();
+    var key = PROVIDER_TOKEN_KEYS[provider];
+    if (!key || !secretPresence[key]) return;
+    var result = await Swal.fire({
+      icon: "warning",
+      title: T("hub.token_clear_title", "Remove provider token?"),
+      text: T("hub.token_confirm_clear", "Remove the saved token for this provider?"),
+      showCancelButton: true,
+      confirmButtonText: T("common.yes", "Yes"),
+      cancelButtonText: T("common.cancel", "Cancel"),
+      confirmButtonColor: "#dc3545"
+    });
+    if (!result.isConfirmed) return;
+    try {
+      var response = await window.Studio.apiFetch("POST", window.STUDIO.urls.providerSecretClear, { provider: provider });
+      secretPresence = response.secret_presence || {};
+      refreshProviderTokenRow();
+      window.Studio.toast("success", T("hub.token_cleared", "Provider token removed."));
+    } catch (error) {
+      message(ESC(error.message), "danger");
+    }
+  }
+
+  function bindProviderTokenControls() {
+    var select = byId("provider-search");
+    if (select) select.addEventListener("change", refreshProviderTokenRow);
+    var input = byId("provider-token-input");
+    var toggle = byId("provider-token-toggle");
+    if (toggle && input) {
+      toggle.addEventListener("click", function () {
+        if (!input.value) return;
+        if (input.type === "password") {
+          input.type = "text";
+          toggle.innerHTML = '<i class="bi bi-eye-slash"></i>';
+          toggle.setAttribute("aria-label", T("hub.token_hide", "Hide token"));
+          toggle.setAttribute("title", T("hub.token_hide", "Hide token"));
+        } else {
+          input.type = "password";
+          toggle.innerHTML = '<i class="bi bi-eye"></i>';
+          toggle.setAttribute("aria-label", T("hub.token_show", "Show token"));
+          toggle.setAttribute("title", T("hub.token_show", "Show token"));
+        }
+        input.focus({ preventScroll: true });
+      });
+      input.addEventListener("blur", resetTokenVisibility);
+    }
+    var save = byId("provider-token-save");
+    if (save) save.addEventListener("click", saveProviderToken);
+    var clear = byId("provider-token-clear");
+    if (clear) clear.addEventListener("click", clearProviderToken);
+  }
+
   async function previewAsset(assetId) {
     if (!assetId) return;
     var asset = assetMap[assetId];
@@ -697,6 +841,8 @@
     if (local) local.addEventListener("click", registerLocalPath);
     var search = byId("provider-search-run");
     if (search) search.addEventListener("click", runProviderSearch);
+    bindProviderTokenControls();
+    loadSecretPresence();
     var searchResults = byId("provider-search-results");
     if (searchResults) searchResults.addEventListener("click", function (event) {
       var button = event.target.closest ? event.target.closest("[data-provider-download]") : null;

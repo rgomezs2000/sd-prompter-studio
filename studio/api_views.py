@@ -47,7 +47,7 @@ from .services.pages import normalize_pages
 from .services.parser import estimate_tokens
 from .services.profile_overrides import apply_profile_overrides, normalize_profile_overrides
 from .services.profiles import PROFILE_MAP, interface_list, profile_list
-from .services.reference_analysis import analysis_configured, analyze_image_bytes
+from .services.reference_analysis import analysis_configured, analyze_image_bytes, parse_crop
 from .services.regions import normalize_regions
 from .services.repositories import fetch_repository, repository_tool_status
 from .services.safety import (
@@ -704,12 +704,14 @@ def api_reference_analyze(request):
     if uploaded.size and uploaded.size > 64 * 1024 * 1024:
         raise ValueError("La imagen supera el límite de 64 MB para descifrado.")
     use_external = str(request.POST.get("use_external") or "").strip().lower() in {"1", "true", "yes", "on"}
+    crop = parse_crop(request.POST.get("crop") or "")
     language = load_settings().get("language", "es")
     result = analyze_image_bytes(
         uploaded.read(),
         content_type=uploaded.content_type or "image/png",
         use_external=use_external,
         language=language,
+        crop=crop,
     )
     return JsonResponse({"ok": True, **result, "vision_configured": analysis_configured()})
 
