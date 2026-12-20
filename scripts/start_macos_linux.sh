@@ -13,6 +13,9 @@ PYTHON=".venv/bin/python"
 if [ "${STUDIO_SKIP_INSTALL:-0}" != "1" ]; then
   echo "Instalando dependencias..."
   "$PYTHON" -m pip install -r requirements.txt
+  if [ "${STUDIO_EXTRAS:-0}" = "1" ]; then
+    "$PYTHON" -m pip install -r requirements-extra.txt
+  fi
 fi
 
 "$PYTHON" manage.py check

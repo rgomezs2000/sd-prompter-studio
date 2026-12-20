@@ -18,6 +18,10 @@ if ($env:STUDIO_SKIP_INSTALL -ne "1") {
     Write-Host "Instalando dependencias..."
     & $Python -m pip install -r requirements.txt
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($env:STUDIO_EXTRAS -eq "1") {
+        & $Python -m pip install -r requirements-extra.txt
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
 }
 
 & $Python manage.py check

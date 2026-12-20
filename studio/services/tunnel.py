@@ -27,12 +27,27 @@ import shutil
 import subprocess
 import threading
 import time
+import urllib.request
 import webbrowser
 from typing import Any
 
 CLOUDFLARED_URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 NGROK_URL_RE = re.compile(r"https://[a-z0-9-]+\.(?:ngrok\.io|ngrok-free\.app|ngrok\.app)")
 TUNNEL_START_TIMEOUT = 45.0
+
+
+def wait_until_ready(port: int, timeout: float = 45.0) -> bool:
+    """Poll the local server until it answers HTTP (or the timeout passes)."""
+    deadline = time.monotonic() + timeout
+    url = f"http://127.0.0.1:{port}/"
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=1.0) as response:
+                if response.status in {200, 301, 302, 403, 404}:
+                    return True
+        except Exception:
+            time.sleep(0.3)
+    return False
 
 
 def detect_environment() -> str:
@@ -133,9 +148,17 @@ def start_tunnel(kind: str, port: int) -> tuple[str, subprocess.Popen | None]:
     return "", None
 
 
-def open_in_browser(url: str) -> bool:
-    """Open ``url`` in a new window of the system browser (local desktops)."""
-    if not url or detect_environment() != "local":
+def open_in_browser(url: str, *, force: bool = False) -> bool:
+    """Open ``url`` in a new window of the system browser.
+
+    Local desktops open by default (``STUDIO_OPEN_BROWSER=0`` disables it).
+    Cloud environments only open when ``force=True`` (useful in Jupyter/Lightning
+    environments that do have a browser); headless hosts simply get ``False``
+    and the URL is printed instead.
+    """
+    if not url:
+        return False
+    if not force and detect_environment() != "local":
         return False
     if os.environ.get("STUDIO_OPEN_BROWSER", "1").lower() in {"0", "false", "no"}:
         return False
@@ -146,7 +169,9 @@ def open_in_browser(url: str) -> bool:
         return False
 
 
-def exposure_report(port: int, *, tunnel_kind: str = "", open_browser: bool = True) -> dict[str, Any]:
+def exposure_report(
+    port: int, *, tunnel_kind: str = "", open_browser: bool = True, force_open: bool = False
+) -> dict[str, Any]:
     """Resolve the URLs for this environment and optionally open them."""
     environment = detect_environment()
     local_url = f"http://127.0.0.1:{port}/"
@@ -165,7 +190,7 @@ def exposure_report(port: int, *, tunnel_kind: str = "", open_browser: bool = Tr
         target = tunnel_url
     else:
         target = ""
-    opened = bool(open_browser and target and open_in_browser(target))
+    opened = bool(open_browser and target and open_in_browser(target, force=force_open))
     return {
         "environment": environment,
         "local_url": local_url,

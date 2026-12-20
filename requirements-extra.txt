@@ -1,0 +1,26 @@
+# Dependencias ADICIONALES y recomendadas del Studio (opcionales).
+#
+# Por defecto todas las líneas están comentadas: el núcleo + UI funcionan en
+# CPU con 4 GB usando solo requirements.txt. Descomenta (quita el '#') lo que
+# quieras instalar y ejecuta el instalador con extras:
+#   Windows:     powershell -File scripts\install_windows.ps1 -Extras
+#   macOS/Linux: bash scripts/install_macos_linux.sh --extras
+#   (o define STUDIO_EXTRAS=1 en los scripts de arranque)
+#
+# --- Aceleración por GPU (elige solo la de tu equipo) ----------------------
+# torch      # NVIDIA/CUDA: pip install torch (usa la build que coincida con
+#            # tu driver CUDA; por defecto PyPI trae CUDA para Linux/Windows)
+# torch      # AMD/ROCm en Linux: instálalo con
+#            #   pip install torch --index-url https://download.pytorch.org/whl/rocm6.1
+# torch      # Intel/XPU en Windows/Linux:
+#            #   pip install torch --index-url https://download.pytorch.org/whl/xpu
+#            # Apple MPS (macOS): PyTorch estándar ya trae MPS; no hace falta nada.
+#            # TPU (Cloud TPU VM): consulta la matriz de la release (TorchTPU o JAX).
+
+# --- Analizadores opcionales de imagen (necesitan 8 GB+ recomendados) ------
+# tagger (WD14), describer, pose, profundidad, bordes o VLM local se añadirán
+# aquí cuando su worker esté integrado en una fase posterior.
+
+# --- Herramientas auxiliares ----------------------------------------------
+# pyngrok      # túnel alternativo vía ngrok (requiere tu authtoken)
+# ruff         # lint local del código

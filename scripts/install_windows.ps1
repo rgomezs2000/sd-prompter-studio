@@ -1,5 +1,6 @@
 param(
-    [switch]$SkipDeps
+    [switch]$SkipDeps,
+    [switch]$Extras
 )
 # SD Prompter Studio — instalador local (Windows)
 # Crea/usa .venv, instala dependencias y verifica la instalación.
@@ -33,6 +34,11 @@ if (-not $SkipDeps) {
     & $VenvPython -m pip install --upgrade pip
     & $VenvPython -m pip install -r requirements.txt
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($Extras -or $env:STUDIO_EXTRAS -eq "1") {
+        Write-Host "Instalando dependencias adicionales (requirements-extra.txt)..."
+        & $VenvPython -m pip install -r requirements-extra.txt
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
 }
 
 & $VenvPython manage.py check

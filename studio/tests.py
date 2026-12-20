@@ -1708,8 +1708,49 @@ class LauncherAndUpdateTests(StudioTestBase):
         command = load_command_class("studio", "studio_start")
         parser = command.create_parser("manage.py", "studio_start")
         destinations = {action.dest for action in parser._actions}
-        for expected in ("bind", "port", "no_browser", "tunnel"):
+        for expected in ("bind", "port", "no_browser", "open_browser", "tunnel"):
             self.assertIn(expected, destinations)
+
+    def test_studio_serve_registers_parent_watchdog_option(self):
+        command = load_command_class("studio", "studio_serve")
+        parser = command.create_parser("manage.py", "studio_serve")
+        destinations = {action.dest for action in parser._actions}
+        for expected in ("bind", "port", "parent_pid", "tunnel", "open_browser", "no_browser"):
+            self.assertIn(expected, destinations)
+
+    def test_studio_secrets_saves_from_environment(self):
+        with patch.dict(os.environ, {"STUDIO_CIVITAI_KEY": "civ-key", "STUDIO_HUGGINGFACE_TOKEN": "hf-key"}, clear=False):
+            output = io.StringIO()
+            call_command("studio_secrets", stdout=output)
+            self.assertIn("civitai: guardado", output.getvalue())
+        credentials = provider_credentials()
+        self.assertEqual(credentials["civitai_api_key"], "civ-key")
+        self.assertEqual(credentials["huggingface_token"], "hf-key")
+        self.assertNotIn("civ-key", output.getvalue())
+
+    def test_studio_fetch_downloads_and_registers(self):
+        fake_result = {"asset": {"id": "asset-1", "type": "checkpoint", "name": "model.safetensors"}, "created": True}
+        with patch("studio.services.hub.download_url", return_value=fake_result) as download:
+            output = io.StringIO()
+            call_command("studio_fetch", "--url", "https://example.test/models/model.safetensors", stdout=output)
+            self.assertEqual(download.call_args.args[0], "https://example.test/models/model.safetensors")
+            self.assertEqual(download.call_args.kwargs["asset_type"], "checkpoint")
+            self.assertIn("Componente incorporado", output.getvalue())
+
+    def test_requirements_extra_file_exists(self):
+        path = settings.BASE_DIR / "requirements-extra.txt"
+        self.assertTrue(path.is_file())
+        content = path.read_text(encoding="utf-8")
+        self.assertIn("torch", content)
+
+    def test_open_in_browser_force_in_cloud(self):
+        with patch.dict(os.environ, {"KAGGLE_KERNEL_RUN_TYPE": "x", "STUDIO_OPEN_BROWSER": "1"}, clear=False), patch(
+            "studio.services.tunnel.webbrowser.open", return_value=True
+        ) as opener:
+            self.assertTrue(open_in_browser("https://abc.trycloudflare.com", force=True))
+            self.assertTrue(opener.called)
+            self.assertFalse(open_in_browser("https://abc.trycloudflare.com"))
+            self.assertEqual(opener.call_count, 1)
 
     def test_notebooks_present_and_valid(self):
         for name in ("colab", "kaggle", "lightning"):
@@ -1722,7 +1763,12 @@ class LauncherAndUpdateTests(StudioTestBase):
                 "".join(cell.get("source", [])) for cell in notebook["cells"] if cell.get("cell_type") == "code"
             )
             self.assertIn("studio_start", sources)
+            self.assertIn("--open-browser", code_sources)
             self.assertIn("requirements.txt", code_sources)
+            self.assertIn("getpass", code_sources)
+            self.assertIn("studio_secrets", code_sources)
+            self.assertIn("studio_fetch", code_sources)
+            self.assertIn("COMPONENT_URLS", code_sources)
             self.assertNotIn("gradio", code_sources.lower())
 
 

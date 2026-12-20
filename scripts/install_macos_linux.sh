@@ -28,6 +28,10 @@ if [ "${STUDIO_SKIP_INSTALL:-0}" != "1" ]; then
   echo "Instalando dependencias (CPU) en .venv..."
   "$PYTHON" -m pip install --upgrade pip
   "$PYTHON" -m pip install -r requirements.txt
+  if [ "${STUDIO_EXTRAS:-0}" = "1" ] || [ "${1:-}" = "--extras" ]; then
+    echo "Instalando dependencias adicionales (requirements-extra.txt)..."
+    "$PYTHON" -m pip install -r requirements-extra.txt
+  fi
 fi
 
 "$PYTHON" manage.py check

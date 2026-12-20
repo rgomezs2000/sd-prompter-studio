@@ -39,6 +39,17 @@ def _run(command: list[str], cwd: str) -> subprocess.CompletedProcess:
     )
 
 
+def _has_requirements(path: Path) -> bool:
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped and not stripped.startswith("#"):
+                return True
+    except OSError:
+        return False
+    return False
+
+
 def _git_state(root: str) -> dict:
     git = _find_git()
     if not git:
@@ -122,6 +133,11 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING(f"  pip terminó con errores:\n{result.stdout[-800:]}{result.stderr[-800:]}"))
         else:
             self.stdout.write(self.style.SUCCESS("  Dependencias actualizadas."))
+        extras = Path(root) / "requirements-extra.txt"
+        if extras.exists() and _has_requirements(extras):
+            result = _run([sys.executable, "-m", "pip", "install", "--upgrade", "-r", str(extras)], root)
+            if result.returncode == 0:
+                self.stdout.write(self.style.SUCCESS("  Dependencias adicionales (requirements-extra.txt) actualizadas."))
         prod = Path(root) / "requirements-prod.txt"
         if prod.exists():
             result = _run([sys.executable, "-m", "pip", "install", "--upgrade", "-r", str(prod)], root)

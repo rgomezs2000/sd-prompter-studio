@@ -28,7 +28,7 @@ La versión de desarrollo **0.1.0** ya es ejecutable. Incluye:
 - **Arranque y producción**: instaladores y actualizadores por OS (Windows/macOS/Linux con `.venv` y dependencias), launchers de doble clic, `manage.py studio_start` (arranque con apertura del navegador en local, proxy de puertos en Colab/Lightning.ai y túnel opcional cloudflared/ngrok en Kaggle), cuadernos para Colab/Kaggle/Lightning.ai, `manage.py studio_update`, `manage.py studio_doctor` (diálogo/JSON) para diagnosticar el entorno, estáticos con WhiteNoise, `Procfile`, `requirements-prod.txt`, `Dockerfile` y `.env.example`.
 - UI con Bootstrap 5, CSS3, jQuery 3, AJAX, SweetAlert2, DataTables, **PhotoSwipe 5** (galería con zoom para previsualizaciones), portapapeles, descargas TXT/JSON y paquete ZIP A1111/Forge.
 
-Las pruebas actuales son 85 y cubren ausencia de base de datos/login, render de páginas, compilación, overrides de perfil y de checkpoint, defaults de receta y detección NoobAI (nombre y metadatos SAFETENSORS), planificador de páginas, prompting regional, seguridad de contenido, conversión, importación, catálogo (incluida la paginación server-side), tokens, NSFW, previsualizaciones adultas, diagnóstico, cola de descargas con pausa/reanudación Range, modo worker de la cola (`studio_queue_worker`, control cross-process y recuperación de trabajos huérfanos), descargas por API de CivitAI/Hugging Face/GitHub/Internet Archive con tokens y puerta de edad, guardado/borrado de tokens de proveedor y el campo de token del Hub, recorte guiado de referencia, integración PhotoSwipe, detección de entorno y exposición local/túnel, `studio_start`, `studio_update --dry-run`, validez de los cuadernos Colab/Kaggle/Lightning.ai, taxonomía editable, descifrado por imagen (heurística local y adaptador VLM simulado), diagnóstico de entorno, WhiteNoise en modo producción y clonado real de un repositorio Mercurial local.
+Las pruebas actuales son 90 y cubren ausencia de base de datos/login, render de páginas, compilación, overrides de perfil y de checkpoint, defaults de receta y detección NoobAI (nombre y metadatos SAFETENSORS), planificador de páginas, prompting regional, seguridad de contenido, conversión, importación, catálogo (incluida la paginación server-side), tokens, NSFW, previsualizaciones adultas, diagnóstico, cola de descargas con pausa/reanudación Range, modo worker de la cola (`studio_queue_worker`, control cross-process y recuperación de trabajos huérfanos), descargas por API de CivitAI/Hugging Face/GitHub/Internet Archive con tokens y puerta de edad, guardado/borrado de tokens de proveedor y el campo de token del Hub, recorte guiado de referencia, integración PhotoSwipe, detección de entorno y exposición local/túnel, `studio_start`/`studio_serve` con vigilante de padre, `studio_secrets` y `studio_fetch`, `studio_update --dry-run`, `requirements-extra.txt`, validez de los cuadernos Colab/Kaggle/Lightning.ai, taxonomía editable, descifrado por imagen (heurística local y adaptador VLM simulado), diagnóstico de entorno, WhiteNoise en modo producción y clonado real de un repositorio Mercurial local.
 
 ## Stack
 
@@ -81,16 +81,16 @@ powershell -ExecutionPolicy Bypass -File scripts\start_windows.ps1
 bash scripts/start_macos_linux.sh
 ```
 
-**Instaladores y actualizadores** (misma base de código, pasos por OS):
+**Instaladores y actualizadores** (misma base de código, pasos por OS). El instalador admite **dependencias adicionales**: el archivo editable [requirements-extra.txt](requirements-extra.txt) (ejemplos comentados de GPU, analizadores y auxiliares) se instala con `-Extras`/`--extras` o `STUDIO_EXTRAS=1`:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1   # instala .venv + dependencias
-powershell -ExecutionPolicy Bypass -File scripts\update_windows.ps1    # git pull + pip --upgrade + verificación
+powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1 -Extras   # instala .venv + dependencias (+ extras)
+powershell -ExecutionPolicy Bypass -File scripts\update_windows.ps1            # git pull + pip --upgrade + verificación
 ```
 
 ```bash
-bash scripts/install_macos_linux.sh   # instala .venv + dependencias
-bash scripts/update_macos_linux.sh    # git pull + pip --upgrade + verificación
+bash scripts/install_macos_linux.sh --extras   # instala .venv + dependencias (+ extras)
+bash scripts/update_macos_linux.sh             # git pull + pip --upgrade + verificación
 ```
 
 Launchers de doble clic: `start-sd-prompter.bat` (Windows), `start-sd-prompter.command` (macOS) y `scripts/sd-prompter-studio.desktop` (Linux). El actualizador (`manage.py studio_update`, con `--dry-run` y `--skip-deps`) actualiza código y dependencias y se verifica solo con `collectstatic` + `check` + `studio_doctor`; nunca sobrescribe cambios locales sin commitear.
@@ -110,13 +110,19 @@ Los repositorios privados usan las credenciales que estén configuradas en `hg`/
 
 ## Cuadernos en la nube: Colab, Kaggle y Lightning.ai
 
-Los cuadernos `notebooks/colab.ipynb`, `notebooks/kaggle.ipynb` y `notebooks/lightning.ipynb` traen celdas de clonado, instalación, configuración y arranque con `python manage.py studio_start`. **No usan Gradio** (el stack es Django): la exposición del backend es:
+Los cuadernos `notebooks/colab.ipynb`, `notebooks/kaggle.ipynb` y `notebooks/lightning.ipynb` traen celdas de clonado, **celda INSTALADOR**, configuración y arranque con `python manage.py studio_start`. La celda instaladora incluye:
+
+- dependencias base + [requirements-extra.txt](requirements-extra.txt) + una **lista editable de paquetes pip adicionales**;
+- **campos ocultos para los tokens de CivitAI y Hugging Face** (guardados con `manage.py studio_secrets`; los valores nunca se muestran ni quedan en variables del kernel);
+- **campos de texto múltiples** `COMPONENT_URLS` (una URL por línea) para descargar opcionalmente checkpoints, LoRA, VAE… al catálogo con `manage.py studio_fetch` (misma validación del Hub, sin ejecutar nada).
+
+**No usan Gradio** (el stack es Django): la celda de arranque (`studio_start --open-browser`) conecta el backend con el proxy/túnel e intenta abrir la ventana por defecto:
 
 - **Colab:** el proxy de puertos del propio Colab (`google.colab.kernel.proxyPort(8000)`, activarlo en Environment/Ports); el cuaderno fija `STUDIO_CSRF_TRUSTED_ORIGINS` con el origen del proxy.
 - **Lightning.ai:** la URL del Studio (`LIGHTNING_APP_STATE_URL`), que ya lleva el control de acceso de tu cuenta.
-- **Kaggle y hosts sin proxy:** `studio_start` levanta un **túnel desde el backend** con los binarios `cloudflared`/`ngrok` del operador (`STUDIO_TUNNEL`, `STUDIO_CLOUDFLARED_BIN`, `STUDIO_NGROK_BIN`); el cuaderno de Kaggle descarga `cloudflared` a `/tmp` y el arranque imprime la URL `*.trycloudflare.com`. Nunca se instala un binario automáticamente y el túnel se detiene con el proceso.
+- **Kaggle y hosts sin proxy:** el backend levanta un **túnel cloudflared** (binario descargado por el cuaderno a `/tmp`; `STUDIO_TUNNEL`, `STUDIO_CLOUDFLARED_BIN`, `STUDIO_NGROK_BIN`) y el arranque imprime/abre la URL `*.trycloudflare.com`. Nunca se instala un binario automáticamente y el túnel se detiene con el proceso.
 
-En **local** no hay túnel: se imprime `http://127.0.0.1:8000/` y se abre en una ventana del navegador del sistema. El túnel en local solo se crea si se pide explícitamente (`studio_start --tunnel cloudflared`), porque la app no tiene login.
+**Cierre:** en los cuadernos, detener la celda de arranque (■) detiene el servidor y el túnel; en local, cerrar la ventana del lanzador detiene la ejecución — `studio_start` lanza `studio_serve`, un proceso vigilado que posee servidor y túnel y **se auto-detiene si el lanzador muere** (sin huérfanos; PID en `data/.server.pid`). En local se imprime `http://127.0.0.1:8000/` y se abre en una ventana del navegador del sistema.
 
 En todos los casos la puerta de edad NSFW y la regla dura de menores siguen activas, y el disco efímero de la nube hace recomendable exportar los proyectos como ZIP.
 
