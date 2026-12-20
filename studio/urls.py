@@ -19,6 +19,7 @@ urlpatterns = [
     path("api/health/", api_views.health, name="api_health"),
     path("api/meta/", api_views.api_meta, name="api_meta"),
     path("api/hardware/", api_views.api_hardware, name="api_hardware"),
+    path("api/hardware/matrix/", api_views.api_hardware_matrix, name="api_hardware_matrix"),
     path("api/taxonomy/", api_views.api_taxonomy, name="api_taxonomy"),
     path("api/taxonomy/reset/", api_views.api_taxonomy_reset, name="api_taxonomy_reset"),
     path("api/taxonomy/history/", api_views.api_taxonomy_history, name="api_taxonomy_history"),

@@ -2218,6 +2218,57 @@ class BodyShapeTests(StudioTestBase):
         self.assertIn('id="body-fit"', content)
 
 
+class HardwareMatrixTests(StudioTestBase):
+    def test_matrix_report_marks_support_by_os_and_device(self):
+        from .services.hardware_matrix import matrix_report
+
+        mac = matrix_report(
+            {
+                "os": "Darwin",
+                "machine": "arm64",
+                "ram": {},
+                "torch": {"available": False, "cuda": False, "rocm": False, "xpu": False, "mps": False},
+                "tpu": {"detected": False},
+            }
+        )
+        by_id = {row["id"]: row for row in mac["devices"]}
+        self.assertTrue(by_id["cpu"]["available"])
+        self.assertTrue(by_id["mps"]["supported_on_this_os"])
+        self.assertFalse(by_id["mps"]["available"])
+        self.assertFalse(by_id["cuda"]["supported_on_this_os"])
+        self.assertFalse(by_id["tpu"]["supported_on_this_os"])
+        self.assertIn("TPU", by_id["tpu"]["reason"])
+
+        windows = matrix_report(
+            {
+                "os": "Windows",
+                "machine": "AMD64",
+                "ram": {},
+                "torch": {"available": True, "cuda": True, "rocm": False, "xpu": False, "mps": False},
+                "tpu": {"detected": False},
+            }
+        )
+        by_id = {row["id"]: row for row in windows["devices"]}
+        self.assertTrue(by_id["cuda"]["supported_on_this_os"])
+        self.assertTrue(by_id["cuda"]["available"])
+        self.assertFalse(by_id["mps"]["supported_on_this_os"])
+        self.assertFalse(by_id["rocm"]["supported_on_this_os"])
+        self.assertFalse(by_id["tpu"]["supported_on_this_os"])
+        analyzers = {item["id"]: item for item in windows["analyzers"]}
+        self.assertEqual(analyzers["core"]["ram_gb"], 4)
+        self.assertEqual(analyzers["depth_pose"]["ram_gb"], 8)
+
+    def test_hardware_matrix_api_and_settings(self):
+        response = self.client.get("/api/hardware/matrix/")
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertTrue(data["ok"])
+        self.assertTrue(any(row["id"] == "cpu" and row["available"] for row in data["devices"]))
+        self.assertTrue(any(item["id"] == "core" for item in data["analyzers"]))
+        page = self.client.get("/settings/")
+        self.assertContains(page, "hardware-matrix")
+
+
 class TaxonomyTests(StudioTestBase):
     def _taxonomy_from_api(self) -> dict:
         response = self.client.get("/api/taxonomy/")

@@ -41,6 +41,7 @@ from .services.download_manager import get_download_manager
 from .services.exporter import ExportBlockedError, export_project_zip
 from .services.guides import build_guide, guide_availability
 from .services.hardware import hardware_report, low_memory_active
+from .services.hardware_matrix import matrix_report
 from .services.hub import download_url, provider_list, register_local_path, resolve_provider_download, search_provider
 from .services.i18n import available_languages
 from .services.importers import extract_image_metadata, import_analysis
@@ -256,6 +257,12 @@ def api_meta(request):
 @require_GET
 def api_hardware(request):
     return JsonResponse({"ok": True, "hardware": hardware_report()})
+
+
+@require_GET
+@json_api(("GET",))
+def api_hardware_matrix(request):
+    return JsonResponse({"ok": True, **matrix_report()})
 
 
 @require_http_methods(["GET", "PUT"])

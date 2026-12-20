@@ -644,9 +644,41 @@
     window.Studio.downloadText("sd-prompter-taxonomy.json", editor.value || "{}", "application/json;charset=utf-8");
   }
 
+  async function loadHardwareMatrix() {
+    var target = byId("hardware-matrix");
+    if (!target) return;
+    try {
+      var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.hardwareMatrix);
+      var html = '<div class="table-responsive"><table class="table table-sm align-middle mb-2"><thead><tr><th>' +
+        ESC(T("settings.matrix_device", "Device")) + "</th><th>OS</th><th>" + ESC(T("settings.matrix_runtime", "Runtime")) +
+        "</th><th>" + ESC(T("settings.matrix_status", "Status")) + "</th></tr></thead><tbody>";
+      (data.devices || []).forEach(function (device) {
+        var badge = device.available
+          ? '<span class="badge text-bg-success">' + ESC(T("settings.matrix_available", "Available")) + "</span>"
+          : (device.supported_on_this_os
+            ? '<span class="badge text-bg-warning">' + ESC(T("settings.matrix_not_detected", "Not detected")) + "</span>"
+            : '<span class="badge text-bg-secondary">' + ESC(T("settings.matrix_unsupported", "Not supported")) + "</span>");
+        html += "<tr><td>" + ESC(device.label) + '<div class="small text-body-secondary">' + ESC(device.reason || "") + "</div></td><td>" +
+          ESC((device.os || []).join(", ")) + "</td><td>" + ESC(device.runtime) + "</td><td>" + badge + "</td></tr>";
+      });
+      html += "</tbody></table></div>";
+      html += '<div class="fw-semibold mb-1">' + ESC(T("settings.matrix_analyzers", "Analyzer memory tiers")) + '</div><ul class="mb-0 ps-3">';
+      (data.analyzers || []).forEach(function (item) {
+        var ram = item.ram_gb === null || item.ram_gb === undefined ? "" : " · " + item.ram_gb + " GB";
+        html += "<li>" + ESC(item.label) + ' <span class="badge text-bg-secondary">' + ESC(item.tier || "") + "</span>" + ESC(ram) +
+          (item.note ? " — " + ESC(item.note) : "") + "</li>";
+      });
+      html += "</ul>";
+      target.innerHTML = html;
+    } catch (error) {
+      target.innerHTML = '<span class="text-danger">' + ESC(error.message) + "</span>";
+    }
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     loadSettings();
     loadTaxonomy();
+    loadHardwareMatrix();
     document.querySelectorAll(".save-settings-button").forEach(function (button) {
       button.addEventListener("click", saveAll);
     });

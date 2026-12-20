@@ -13,6 +13,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 
 from studio.services.hardware import hardware_report, low_memory_active
+from studio.services.hardware_matrix import matrix_report
 from studio.services.reference_analysis import analysis_configured
 from studio.services.repositories import repository_tool_status
 from studio.services.settings_store import load_settings
@@ -72,6 +73,7 @@ class Command(BaseCommand):
             "optional_modules": optional,
             "repository_clients": repository_tool_status(),
             "hardware": hardware_report(),
+            "hardware_matrix": matrix_report(),
         }
 
     def handle(self, *args, **options):
@@ -101,4 +103,11 @@ class Command(BaseCommand):
             lines.append(
                 f"RAM: {ram.get('total_gb')} GB total · {ram.get('available_gb')} GB disponibles · {ram.get('percent')}% en uso"
             )
+        matrix = report.get("hardware_matrix") or {}
+        if matrix.get("devices"):
+            states = ", ".join(
+                f"{item['id']}=" + ("disponible" if item["available"] else ("no detectado" if item["supported_on_this_os"] else "no soportado"))
+                for item in matrix["devices"]
+            )
+            lines.append(f"Matriz de hardware ({matrix.get('matrix_version', '')}): {states}")
         self.stdout.write("\n".join(lines))
