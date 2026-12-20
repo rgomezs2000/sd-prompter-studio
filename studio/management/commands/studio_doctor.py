@@ -130,7 +130,7 @@ class Command(BaseCommand):
             lines.append(
                 "ONNX Runtime (dispositivo=" + str(onnx_info.get("requested_device", "auto")) + "): "
                 + (", ".join(onnx_info.get("available_providers") or []) or "no instalado")
-                + " → " + ", ".join(onnx_info.get("resolved_providers") or [])
+                + " -> " + ", ".join(onnx_info.get("resolved_providers") or [])
             )
         tools = report.get("download_tools") or {}
         if tools:
