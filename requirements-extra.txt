@@ -18,8 +18,13 @@
 #            # TPU (Cloud TPU VM): consulta la matriz de la release (TorchTPU o JAX).
 
 # --- Analizadores opcionales de imagen (necesitan 8 GB+ recomendados) ------
-# tagger (WD14), describer, pose, profundidad, bordes o VLM local se añadirán
-# aquí cuando su worker esté integrado en una fase posterior.
+# Tagger local (WD14) en worker separado (`manage.py studio_tagger`):
+# onnxruntime  # CPU; usa onnxruntime-gpu si instalas torch CUDA (ver arriba)
+# numpy        # se instala con onnxruntime; se lista para claridad
+#   Modelo ONNX: define STUDIO_TAGGER_MODEL o coloca data/config/tagger_model.onnx
+#   Etiquetas: data/config/tagger_labels.csv (formato WD14 selected_tags.csv) o .json/.txt
+# Profundidad, pose y describer: pendientes de su worker/modelo opcional; el
+# núcleo sigue funcionando con el mapa de bordes Sobel y el VLM externo.
 
 # --- Herramientas auxiliares ----------------------------------------------
 # pyngrok      # túnel alternativo vía ngrok (requiere tu authtoken)

@@ -1,12 +1,16 @@
 """Local image tagger (optional heavy extra).
 
 The brief's assisted image deciphering accepts a dedicated local tagger as an
-optional analyzer.  Like the depth/pose guides, the **availability is declared
-before running**: it requires the optional ``onnxruntime`` package and a tagger
-model file (``STUDIO_TAGGER_MODEL`` or ``data/config/tagger_model.onnx``, an
-ONNX WD14-style tagger).  When those exist, the backend integration is still a
-later worker phase; until then the endpoint answers with a clear,
-actionable error instead of pretending the tags exist.
+optional analyzer.  Availability is declared before running: it requires the
+optional ``onnxruntime`` + ``numpy`` packages (see requirements-extra.txt), an
+ONNX WD14-style tagger model (``STUDIO_TAGGER_MODEL`` or
+``data/config/tagger_model.onnx``) and a labels file (``STUDIO_TAGGER_LABELS``
+or ``data/config/tagger_labels.csv|.json|.txt``).
+
+The model is **never loaded by the web process**: ``analyze_tags`` writes the
+uploaded image to a temporary file and runs the optional worker
+(``manage.py studio_tagger``) in a subprocess, so the Django process stays
+light on low-memory hosts.  Labels map the model output to tag names.
 
 The tagger never validates identity or age (the brief's hard rule: age is a
 declaration of the author, not an inference).
@@ -14,10 +18,33 @@ declaration of the author, not an inference).
 
 from __future__ import annotations
 
+import csv
+import io
+import json
 import os
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 from django.conf import settings
+from PIL import Image
+
+DEFAULT_SIZE = 448
+DEFAULT_THRESHOLD = 0.35
+DEFAULT_LIMIT = 50
+WORKER_TIMEOUT_SECONDS = 180
+IMAGE_MEAN = (0.485, 0.456, 0.406)
+IMAGE_STD = (0.229, 0.224, 0.225)
+
+
+def _onnx_available() -> bool:
+    try:
+        import importlib.util
+
+        return importlib.util.find_spec("onnxruntime") is not None
+    except Exception:  # noqa: BLE001 - optional dependency detection
+        return False
 
 
 def _model_path() -> Path:
@@ -27,46 +54,262 @@ def _model_path() -> Path:
     return Path(settings.STUDIO_CONFIG_DIR) / "tagger_model.onnx"
 
 
+def _labels_path() -> Path:
+    configured = str(os.environ.get("STUDIO_TAGGER_LABELS") or "").strip()
+    if configured:
+        return Path(configured)
+    base = Path(settings.STUDIO_CONFIG_DIR)
+    for name in ("tagger_labels.csv", "tagger_labels.json", "tagger_labels.txt"):
+        candidate = base / name
+        if candidate.is_file():
+            return candidate
+    return base / "tagger_labels.csv"
+
+
 def tagger_availability() -> dict:
-    try:
-        __import__("onnxruntime")
-        onnx_available = True
-    except ImportError:
-        onnx_available = False
+    onnx_available = _onnx_available()
     model_path = _model_path()
+    labels_path = _labels_path()
     model_present = model_path.is_file()
-    available = onnx_available and model_present
+    labels_present = labels_path.is_file()
+    available = onnx_available and model_present and labels_present
     if available:
         reason = ""
     elif not onnx_available and not model_present:
         reason = (
-            "El tagger local requiere los extras opcionales (onnxruntime) y un modelo ONNX "
+            "El tagger local requiere los extras opcionales (onnxruntime + numpy) y un modelo ONNX "
             "de tagger (define STUDIO_TAGGER_MODEL o coloca tagger_model.onnx en data/config). "
             "Consulta requirements-extra.txt; hasta entonces usa el VLM externo o los tags candidatos manuales."
         )
     elif not onnx_available:
         reason = (
-            "El tagger local requiere el extra opcional onnxruntime (ver requirements-extra.txt); "
+            "El tagger local requiere el extra opcional onnxruntime (y numpy; ver requirements-extra.txt); "
             "el VLM externo o los tags manuales siguen disponibles."
         )
-    else:
+    elif not model_present:
         reason = (
             "Falta el modelo ONNX del tagger: define STUDIO_TAGGER_MODEL o coloca "
             "tagger_model.onnx en data/config."
         )
+    else:
+        reason = (
+            "Falta el archivo de etiquetas del tagger: define STUDIO_TAGGER_LABELS o coloca "
+            "tagger_labels.csv, tagger_labels.json o tagger_labels.txt en data/config."
+        )
     return {
         "available": available,
         "reason": reason,
-        "packages": ["onnxruntime"],
+        "packages": ["onnxruntime", "numpy"],
         "model": str(model_path),
+        "labels": str(labels_path),
+        "labels_present": labels_present,
         "ram": "8 GB+ recomendados",
-        "device": "cpu/gpu (extras)",
+        "device": "cpu en worker separado (gpu opcional con onnxruntime-gpu)",
+        "worker": "python manage.py studio_tagger --image <ruta>",
     }
 
 
-def analyze_tags(image_bytes: bytes) -> dict:
-    """Run the local tagger; returns ``{"tags": [...], "suggestions": [...]}``."""
+def load_labels(path: Path) -> list[dict]:
+    """Load tagger labels from CSV (WD14-style), JSON or a one-tag-per-line TXT."""
+    path = Path(path)
+    if not path.is_file():
+        raise ValueError("No se encontró el archivo de etiquetas del tagger.")
+    suffix = path.suffix.lower()
+    if suffix == ".json":
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        except ValueError as exc:
+            raise ValueError("El archivo de etiquetas JSON del tagger no es válido.") from exc
+        if isinstance(data, dict):
+            data = data.get("labels") or data.get("tags") or []
+        labels: list[dict] = []
+        for item in data if isinstance(data, list) else []:
+            if isinstance(item, str) and item.strip():
+                labels.append({"name": item.strip(), "category": ""})
+            elif isinstance(item, dict) and str(item.get("name") or "").strip():
+                labels.append({"name": str(item["name"]).strip(), "category": str(item.get("category", ""))})
+        if not labels:
+            raise ValueError("El archivo de etiquetas JSON del tagger no contiene etiquetas.")
+        return labels
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.reader(handle))
+    except OSError as exc:
+        raise ValueError("No se pudo leer el archivo de etiquetas del tagger.") from exc
+    if not rows:
+        raise ValueError("El archivo de etiquetas del tagger está vacío.")
+    header = [cell.strip().lower() for cell in rows[0]]
+    name_index = 0
+    category_index: int | None = None
+    body = rows
+    if "name" in header:
+        name_index = header.index("name")
+        if "category" in header:
+            category_index = header.index("category")
+        body = rows[1:]
+    labels = []
+    for row in body:
+        if len(row) <= name_index:
+            continue
+        name = row[name_index].strip()
+        if not name or name.startswith("#"):
+            continue
+        category = ""
+        if category_index is not None and len(row) > category_index:
+            category = row[category_index].strip()
+        labels.append({"name": name, "category": category})
+    if not labels:
+        raise ValueError("El archivo de etiquetas del tagger no contiene etiquetas.")
+    return labels
+
+
+def image_input_values(image_bytes: bytes, size: int = DEFAULT_SIZE) -> list[float]:
+    """Return normalized CHW float values (ImageNet stats) for WD14-style models."""
+    size = max(8, int(size or DEFAULT_SIZE))
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as raw:
+            image = raw.convert("RGB").resize((size, size), Image.Resampling.BICUBIC)
+    except Exception as exc:  # noqa: BLE001 - PIL raises several error types
+        raise ValueError("La imagen no se pudo leer para el tagger local.") from exc
+    pixels = image.tobytes()
+    channels: list[list[float]] = [[], [], []]
+    per_channel = size * size
+    for channel in range(3):
+        mean = IMAGE_MEAN[channel]
+        std = IMAGE_STD[channel]
+        values = channels[channel]
+        offset = channel
+        for _ in range(per_channel):
+            values.append((pixels[offset] / 255.0 - mean) / std)
+            offset += 3
+    return channels[0] + channels[1] + channels[2]
+
+
+def run_onnx_inference(
+    image_bytes: bytes,
+    *,
+    threshold: float = DEFAULT_THRESHOLD,
+    limit: int = DEFAULT_LIMIT,
+    size: int = DEFAULT_SIZE,
+) -> dict:
+    """Run the optional ONNX tagger in this process (used by the worker command)."""
     availability = tagger_availability()
     if not availability["available"]:
         raise ValueError(availability["reason"])
-    raise ValueError("El backend del tagger local aún no está integrado en esta fase.")
+    try:
+        threshold_value = max(0.0, min(1.0, float(threshold)))
+    except (TypeError, ValueError):
+        threshold_value = DEFAULT_THRESHOLD
+    try:
+        limit_value = max(1, min(200, int(limit)))
+    except (TypeError, ValueError):
+        limit_value = DEFAULT_LIMIT
+    labels = load_labels(_labels_path())
+    values = image_input_values(image_bytes, size=size)
+    try:
+        import numpy as np
+        import onnxruntime as ort
+    except ImportError as exc:
+        raise ValueError("El tagger local requiere onnxruntime y numpy (ver requirements-extra.txt).") from exc
+    try:
+        session = ort.InferenceSession(str(_model_path()), providers=["CPUExecutionProvider"])
+        input_name = session.get_inputs()[0].name
+        tensor = np.asarray(values, dtype=np.float32).reshape(1, 3, size, size)
+        outputs = session.run(None, {input_name: tensor})
+    except Exception as exc:  # noqa: BLE001 - runtime/model errors must reach the operator
+        raise ValueError(f"No se pudo ejecutar el modelo del tagger local: {exc}") from exc
+    if not outputs or outputs[0] is None:
+        raise ValueError("El modelo del tagger no devolvió salidas.")
+    scores = np.asarray(outputs[0]).reshape(-1)
+    if int(scores.size) != len(labels):
+        raise ValueError(
+            f"El modelo del tagger devolvió {int(scores.size)} valores pero hay {len(labels)} etiquetas; "
+            "revisa el archivo de etiquetas."
+        )
+    ranked = sorted(((float(scores[index]), labels[index]) for index in range(len(labels))), key=lambda pair: pair[0], reverse=True)
+    details: list[dict] = []
+    for score, label in ranked:
+        if score < threshold_value:
+            break
+        details.append({"name": label["name"], "score": round(score, 4), "category": label.get("category", "")})
+        if len(details) >= limit_value:
+            break
+    return {
+        "tags": [item["name"] for item in details],
+        "details": details,
+        "threshold": threshold_value,
+        "limit": limit_value,
+        "labels": len(labels),
+        "model": str(_model_path()),
+    }
+
+
+def _parse_worker_output(stdout: str) -> dict:
+    raw = (stdout or "").strip()
+    payload = None
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        for line in reversed(raw.splitlines()):
+            line = line.strip()
+            if line.startswith("{") and line.endswith("}"):
+                try:
+                    payload = json.loads(line)
+                    break
+                except ValueError:
+                    continue
+    if not isinstance(payload, dict) or "tags" not in payload:
+        raise ValueError("El worker del tagger devolvió una salida inesperada.")
+    return payload
+
+
+def analyze_tags(image_bytes: bytes, *, threshold: float = DEFAULT_THRESHOLD, limit: int = DEFAULT_LIMIT) -> dict:
+    """Run the local tagger in the optional worker; returns ``{"tags": [...], ...}``."""
+    availability = tagger_availability()
+    if not availability["available"]:
+        raise ValueError(availability["reason"])
+    temp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as handle:
+            handle.write(image_bytes)
+            temp_path = handle.name
+        base_dir = str(settings.BASE_DIR)
+        command = [
+            sys.executable,
+            str(Path(base_dir) / "manage.py"),
+            "studio_tagger",
+            "--image",
+            temp_path,
+            "--threshold",
+            str(threshold),
+            "--limit",
+            str(limit),
+        ]
+        env = dict(os.environ)
+        env.setdefault("DJANGO_SETTINGS_MODULE", str(settings.SETTINGS_MODULE))
+        try:
+            completed = subprocess.run(
+                command,
+                cwd=base_dir,
+                capture_output=True,
+                text=True,
+                timeout=WORKER_TIMEOUT_SECONDS,
+                env=env,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError("El tagger local tardó demasiado; inténtalo de nuevo o usa un modelo más ligero.") from exc
+        except OSError as exc:
+            raise ValueError("No se pudo lanzar el worker del tagger local.") from exc
+        if completed.returncode != 0:
+            lines = (completed.stderr or completed.stdout or "").strip().splitlines()
+            message = lines[-1] if lines else "El worker del tagger falló."
+            if message.startswith("CommandError: "):
+                message = message[len("CommandError: ") :]
+            raise ValueError(message)
+        return _parse_worker_output(completed.stdout or "")
+    finally:
+        if temp_path:
+            try:
+                Path(temp_path).unlink()
+            except OSError:
+                pass

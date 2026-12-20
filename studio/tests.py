@@ -7,8 +7,10 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import time
+import types
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -3105,6 +3107,175 @@ class TaxonomyTests(StudioTestBase):
         rejected = self.post_json("/api/taxonomy/preview/", bad)
         self.assertEqual(rejected.status_code, 400)
         self.assertIn("age_child", rejected.json()["error"])
+
+
+class TaggerBackendTests(StudioTestBase):
+    def _install_fake_model(self):
+        base = Path(settings.STUDIO_CONFIG_DIR)
+        (base / "tagger_model.onnx").write_bytes(b"fake-onnx-model")
+        (base / "tagger_labels.txt").write_text("smile\nblue_sky\n", encoding="utf-8")
+
+    def test_label_file_formats(self):
+        from .services.tagger import load_labels
+
+        base = Path(settings.STUDIO_CONFIG_DIR)
+        csv_path = base / "labels.csv"
+        csv_path.write_text("tag_id,name,category,count\n0,1girl,0,5000\n1,long_hair,0,3000\n", encoding="utf-8")
+        self.assertEqual([item["name"] for item in load_labels(csv_path)], ["1girl", "long_hair"])
+        json_path = base / "labels.json"
+        json_path.write_text(json.dumps([{"name": "smile", "category": "0"}, "blue_sky"]), encoding="utf-8")
+        labels = load_labels(json_path)
+        self.assertEqual([item["name"] for item in labels], ["smile", "blue_sky"])
+        self.assertEqual(labels[0]["category"], "0")
+        txt_path = base / "labels.txt"
+        txt_path.write_text("# comment\nsolo\nblue_sky\n", encoding="utf-8")
+        self.assertEqual([item["name"] for item in load_labels(txt_path)], ["solo", "blue_sky"])
+        with self.assertRaises(ValueError):
+            load_labels(base / "missing.csv")
+
+    def test_image_input_values_shape_and_normalization(self):
+        from .services.tagger import image_input_values
+
+        buffer = io.BytesIO()
+        Image.new("RGB", (4, 4), (128, 128, 128)).save(buffer, format="PNG")
+        values = image_input_values(buffer.getvalue(), size=8)
+        self.assertEqual(len(values), 3 * 8 * 8)
+        expected_r = ((128 / 255.0) - 0.485) / 0.229
+        expected_g = ((128 / 255.0) - 0.456) / 0.224
+        expected_b = ((128 / 255.0) - 0.406) / 0.225
+        self.assertAlmostEqual(values[0], expected_r, places=5)
+        self.assertAlmostEqual(values[64], expected_g, places=5)
+        self.assertAlmostEqual(values[128], expected_b, places=5)
+        self.assertEqual(values[:64], [expected_r] * 64)
+
+    def test_availability_requires_model_labels_and_onnxruntime(self):
+        from .services import tagger
+
+        base = Path(settings.STUDIO_CONFIG_DIR)
+        (base / "tagger_model.onnx").write_bytes(b"fake")
+        with patch("studio.services.tagger._onnx_available", return_value=True):
+            missing = tagger.tagger_availability()
+        self.assertFalse(missing["available"])
+        self.assertIn("etiquetas", missing["reason"])
+        self.assertFalse(missing["labels_present"])
+        self._install_fake_model()
+        with patch("studio.services.tagger._onnx_available", return_value=False):
+            unavailable = tagger.tagger_availability()
+        self.assertFalse(unavailable["available"])
+        self.assertIn("onnxruntime", unavailable["reason"])
+        self.assertTrue(unavailable["labels_present"])
+        with patch("studio.services.tagger._onnx_available", return_value=True):
+            available = tagger.tagger_availability()
+        self.assertTrue(available["available"])
+        self.assertEqual(available["reason"], "")
+
+    def test_analyze_tags_runs_worker_subprocess(self):
+        from .services import tagger
+
+        self._install_fake_model()
+        with patch("studio.services.tagger._onnx_available", return_value=True), patch(
+            "studio.services.tagger.subprocess.run"
+        ) as fake_run:
+            fake_run.return_value = Mock(
+                returncode=0,
+                stdout='{"tags": ["smile"], "details": [{"name": "smile", "score": 0.9}]}',
+                stderr="",
+            )
+            result = tagger.analyze_tags(b"image-bytes", threshold=0.4, limit=10)
+        self.assertEqual(result["tags"], ["smile"])
+        command = fake_run.call_args.args[0]
+        self.assertEqual(command[1], str(Path(settings.BASE_DIR) / "manage.py"))
+        self.assertEqual(command[2], "studio_tagger")
+        self.assertEqual(command[command.index("--threshold") + 1], "0.4")
+        self.assertEqual(command[command.index("--limit") + 1], "10")
+        image_path = command[command.index("--image") + 1]
+        self.assertFalse(Path(image_path).exists())
+
+    def test_analyze_tags_reports_worker_failures(self):
+        from .services import tagger
+
+        self._install_fake_model()
+        with patch("studio.services.tagger._onnx_available", return_value=True), patch(
+            "studio.services.tagger.subprocess.run"
+        ) as fake_run:
+            fake_run.return_value = Mock(returncode=1, stdout="", stderr="CommandError: Falta el modelo\n")
+            with self.assertRaises(ValueError) as context:
+                tagger.analyze_tags(b"image")
+            self.assertIn("Falta el modelo", str(context.exception))
+            fake_run.side_effect = subprocess.TimeoutExpired(cmd="studio_tagger", timeout=180)
+            with self.assertRaises(ValueError) as timeout_context:
+                tagger.analyze_tags(b"image")
+            self.assertIn("demasiado", str(timeout_context.exception))
+
+    def test_run_onnx_inference_maps_scores_and_threshold(self):
+        from .services import tagger
+
+        self._install_fake_model()
+        buffer = io.BytesIO()
+        Image.new("RGB", (4, 4), (128, 128, 128)).save(buffer, format="PNG")
+
+        class FakeArray:
+            def __init__(self, data):
+                self._data = list(data)
+                self.size = len(self._data)
+
+            def reshape(self, *shape):
+                self.size = len(self._data)
+                return self
+
+            def __len__(self):
+                return len(self._data)
+
+            def __getitem__(self, index):
+                return self._data[index]
+
+        class FakeNumpy:
+            float32 = float
+
+            def asarray(self, value, dtype=None):
+                return FakeArray(value)
+
+        class FakeSession:
+            def __init__(self, path, providers=None):
+                self.path = path
+
+            def get_inputs(self):
+                return [Mock(name="pixels")]
+
+            def run(self, output_names, feed):
+                return [[0.9, 0.2]]
+
+        fake_ort = types.SimpleNamespace(InferenceSession=FakeSession)
+        with patch("studio.services.tagger._onnx_available", return_value=True), patch.dict(
+            sys.modules, {"numpy": FakeNumpy(), "onnxruntime": fake_ort}
+        ):
+            result = tagger.run_onnx_inference(buffer.getvalue(), threshold=0.5)
+        self.assertEqual(result["tags"], ["smile"])
+        self.assertEqual(result["details"][0]["score"], 0.9)
+        self.assertEqual(result["labels"], 2)
+
+    def test_studio_tagger_check_command(self):
+        from io import StringIO
+
+        self._install_fake_model()
+        output = StringIO()
+        with patch("studio.services.tagger._onnx_available", return_value=True):
+            call_command("studio_tagger", "--check", stdout=output)
+        payload = json.loads(output.getvalue())
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["available"])
+
+    def test_tagger_endpoint_uses_worker_result(self):
+        self._install_fake_model()
+        buffer = io.BytesIO()
+        Image.new("RGB", (8, 8), (120, 100, 80)).save(buffer, format="PNG")
+        uploaded = SimpleUploadedFile("reference.png", buffer.getvalue(), content_type="image/png")
+        with patch("studio.services.tagger._onnx_available", return_value=True), patch(
+            "studio.api_views.analyze_tags", return_value={"tags": ["smile"], "details": []}
+        ):
+            response = self.client.post("/api/reference/tagger/", {"image": uploaded})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["tags"], ["smile"])
 
 
 class ReferenceAnalysisTests(StudioTestBase):
