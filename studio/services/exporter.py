@@ -228,9 +228,11 @@ def export_project_zip(project: dict, interfaces: tuple[str, ...] = ("a1111",)) 
     if region_export:
         manifest["regional_prompting"] = {
             "plan": "regions.json",
+            "backend": region_export["plan"].get("backend", "regional_prompter"),
             "mask": region_export["plan"]["mask_file"],
             "adapter": region_export["plan"]["adapter"]["file"],
             "matrix": region_export["plan"]["adapter"].get("matrix_file", ""),
+            "prompt_file": region_export["plan"]["adapter"].get("prompt_file", ""),
             "adapter_status": region_export["plan"]["adapter"]["status"],
             "regions": len(region_export["plan"]["regions"]),
         }

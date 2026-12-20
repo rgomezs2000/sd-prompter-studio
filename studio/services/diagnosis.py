@@ -22,6 +22,8 @@ import requests
 from django.conf import settings
 from PIL import Image, ImageChops, ImageFile, ImageFilter, ImageStat, UnidentifiedImageError
 
+from .anatomy import analyze_anatomy, anatomy_availability, anatomy_findings
+from .hands import analyze_hands, hand_findings, hands_availability
 from .parser import parse_infotext
 from .settings_store import load_secrets, load_settings
 from .storage import ensure_dirs, sanitize_filename, write_json
@@ -409,6 +411,88 @@ def analyze_semantics(image_bytes: bytes, image_format: str = "", *, language: s
     return result
 
 
+def analyze_local_hands(image_bytes: bytes, *, language: str = "es") -> dict:
+    """Run the local MediaPipe hand worker and turn it into diagnosis data."""
+    spanish = str(language or "es").lower().startswith("es")
+    availability = hands_availability()
+    notes = [
+        (
+            "Analizador local estructural con MediaPipe HandLandmarker (hasta 4 manos): detecta cantidad, "
+            "lateralidad, 21 landmarks y confianza; no confirma por sí solo anatomía correcta o incorrecta."
+            if spanish
+            else "Local structural MediaPipe HandLandmarker analyzer (up to 4 hands): reports count, handedness, "
+            "21 landmarks and confidence; it does not prove correct or incorrect anatomy by itself."
+        )
+    ]
+    if not availability["available"]:
+        return {
+            "available": False,
+            "requested": True,
+            "reason": availability["reason"],
+            "findings": [],
+            "notes": notes,
+        }
+    try:
+        observation = analyze_hands(image_bytes, max_hands=4, min_confidence=0.5)
+    except ValueError as exc:
+        return {
+            "available": True,
+            "requested": True,
+            "error": str(exc),
+            "findings": [],
+            "notes": notes,
+        }
+    report = dict(observation)
+    report["available"] = True
+    report["requested"] = True
+    report["findings"] = hand_findings(observation, language)
+    report["notes"] = notes
+    return report
+
+
+def analyze_local_anatomy(image_bytes: bytes, *, language: str = "es") -> dict:
+    """Run the local ONNX anatomy anomaly worker and turn it into diagnosis data."""
+    spanish = str(language or "es").lower().startswith("es")
+    notes = [
+        (
+            "Modelo local de anomalías (DINOv3/PixlVault) en worker separado: etiquetas documentadas como bad anatomy, "
+            "malformed hand/foot/eyes/teeth, waxy skin, etc. Se ejecuta una sola pasada sobre la imagen completa (sin "
+            "recorte de rostro); no está validado en fotografías y sus etiquetas son indicios, no veredictos. "
+            "'bad anatomy' es una etiqueta genérica de umbral alto y puede omitir defectos."
+            if spanish
+            else "Local anomaly model (DINOv3/PixlVault) in a separate worker: documented tags such as bad anatomy, "
+            "malformed hand/foot/eyes/teeth, waxy skin, etc. Runs a single whole-image pass (no face crop); not "
+            "validated on photographs, and its tags are hints, not verdicts. 'bad anatomy' is a catch-all with a "
+            "high threshold and may miss defects."
+        )
+    ]
+    availability = anatomy_availability()
+    if not availability["available"]:
+        return {
+            "available": False,
+            "requested": True,
+            "reason": availability["reason"],
+            "findings": [],
+            "notes": notes,
+        }
+    try:
+        observation = analyze_anatomy(image_bytes)
+    except ValueError as exc:
+        return {
+            "available": True,
+            "requested": True,
+            "error": str(exc),
+            "findings": [],
+            "notes": notes,
+        }
+    report = dict(observation)
+    report["available"] = True
+    report["requested"] = True
+    report["findings"] = anatomy_findings(observation, language)
+    report["notes"] = notes
+    return report
+
+
 def diagnose_image_file(
     path: Path,
     *,
@@ -416,6 +500,8 @@ def diagnose_image_file(
     language: str = "es",
     recipe_hint: str = "",
     semantic: bool = False,
+    hands: bool = False,
+    anatomy: bool = False,
 ) -> dict:
     ensure_dirs()
     image_id = image_id or uuid.uuid4().hex[:12]
@@ -447,6 +533,10 @@ def diagnose_image_file(
             str((report.get("technical") or {}).get("format") or ""),
             language=language,
         )
+    if hands:
+        report["hands"] = analyze_local_hands(path.read_bytes(), language=language)
+    if anatomy:
+        report["anatomy"] = analyze_local_anatomy(path.read_bytes(), language=language)
     write_json(settings.STUDIO_DIAGNOSTICS_DIR / f"{image_id}.json", report)
     return report
 
@@ -462,9 +552,25 @@ def save_uploaded_image(uploaded_file) -> tuple[str, Path]:
     return image_id, target
 
 
-def diagnose_upload(uploaded_file, *, language: str = "es", recipe_hint: str = "", semantic: bool = False) -> dict:
+def diagnose_upload(
+    uploaded_file,
+    *,
+    language: str = "es",
+    recipe_hint: str = "",
+    semantic: bool = False,
+    hands: bool = False,
+    anatomy: bool = False,
+) -> dict:
     image_id, path = save_uploaded_image(uploaded_file)
-    report = diagnose_image_file(path, image_id=image_id, language=language, recipe_hint=recipe_hint, semantic=semantic)
+    report = diagnose_image_file(
+        path,
+        image_id=image_id,
+        language=language,
+        recipe_hint=recipe_hint,
+        semantic=semantic,
+        hands=hands,
+        anatomy=anatomy,
+    )
     report["filename"] = sanitize_filename(uploaded_file.name or path.name)
     report["saved_path"] = path.name
     report["image_url"] = f"/api/diagnostics/{image_id}/image/"

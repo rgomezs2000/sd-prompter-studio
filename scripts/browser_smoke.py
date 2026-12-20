@@ -10,7 +10,8 @@ Requires Selenium and a Chromium-based browser (Microsoft Edge by default):
 It emulates a 390x844 mobile viewport through CDP and checks every main page
 for horizontal overflow, the skip link/main landmark, severe console errors and
 (optionally) the modal focus flow and the pasted-prompt reader on the project
-page (analyze, detection chips, clean prompts and apply-to-project). Screenshots
+page (analyze, detection chips, clean prompts and apply-to-project), the new recipe selectors and,
+with --diagnose-image, the real local Diagnosis flow (hands and anatomy workers). Screenshots
 and a JSON report are written to ``data/browser-smoke/``. This is not part of
 the base test suite because it needs Selenium/Edge and a running server.
 """
@@ -69,6 +70,7 @@ def main() -> int:
     parser.add_argument("--project-id", default="", help="Proyecto para probar su página y el foco de modales.")
     parser.add_argument("--browser", choices=("edge", "chrome"), default="edge")
     parser.add_argument("--out", default=str(Path("data") / "browser-smoke"))
+    parser.add_argument("--diagnose-image", default="", help="Imagen para probar el flujo real de Diagnóstico (manos/anatomía locales).")
     parser.add_argument("--no-screenshots", action="store_true")
     args = parser.parse_args()
     base_url = args.base_url.rstrip("/")
@@ -199,11 +201,68 @@ def main() -> int:
             results["prompt_reader"]["applied_negative"] = applied_negative
             if "anime style" not in applied_positive or "lowres" not in applied_negative:
                 failures.append("Aplicar el prompt detectado no actualizó los campos extra")
+            recipe_ui = driver.execute_script(
+                "var t=document.getElementById('recipe-workflow-template'),"
+                " b=document.getElementById('recipe-regional-backend');"
+                " return {templates:t?Array.from(t.options).map(function(o){return o.value;}):[],"
+                " backends:b?Array.from(b.options).map(function(o){return o.value;}):[],"
+                " has_mask:!!document.getElementById('recipe-init-mask'),"
+                " has_grow:!!document.getElementById('recipe-mask-grow'),"
+                " has_factor:!!document.getElementById('recipe-upscale-factor')};"
+            )
+            results["recipe_ui"] = recipe_ui
+            if not {"regional_mask", "inpaint", "upscale"}.issubset(set(recipe_ui["templates"])):
+                failures.append("Faltan plantillas ComfyUI nuevas en Receta")
+            if not {"forge_couple", "forge_couple_mask"}.issubset(set(recipe_ui["backends"])):
+                failures.append("Faltan backends Forge Couple en Receta")
+            if not (recipe_ui["has_mask"] and recipe_ui["has_grow"] and recipe_ui["has_factor"]):
+                failures.append("Faltan campos de receta para máscara/inpaint/upscale")
             for log in driver.get_log("browser"):
                 if log.get("level") == "SEVERE":
                     message = log.get("message", "")[:300]
                     results["console_severe"].append({"page": "project-prompt-reader", "message": message})
                     failures.append(f"project-prompt-reader: error de consola: {message}")
+        if args.diagnose_image:
+            image_path = Path(args.diagnose_image).expanduser()
+            if not image_path.is_file():
+                failures.append(f"La imagen de diagnóstico no existe: {image_path}")
+            else:
+                driver.get(base_url + "/diagnose/")
+                WebDriverWait(driver, 20).until(lambda current: current.execute_script("return document.readyState") == "complete")
+                hands_box = driver.find_element(By.ID, "diagnose-hands")
+                anatomy_box = driver.find_element(By.ID, "diagnose-anatomy")
+                driver.find_element(By.ID, "diagnose-file").send_keys(str(image_path.resolve()))
+                driver.execute_script(
+                    "var b=document.getElementById('run-diagnosis');"
+                    " b.scrollIntoView({block:'center'}); b.click();"
+                )
+                WebDriverWait(driver, 300).until(EC.visibility_of_element_located((By.ID, "diagnose-result")))
+                time.sleep(0.6)
+                hands_text = driver.find_element(By.ID, "diagnose-hands-result").text
+                anatomy_text = driver.find_element(By.ID, "diagnose-anatomy-result").text
+                recipe_result = {
+                    "image": image_path.name,
+                    "hands_enabled": hands_box.is_selected(),
+                    "anatomy_enabled": anatomy_box.is_selected(),
+                    "hands_text": hands_text[:1500],
+                    "anatomy_text": anatomy_text[:1500],
+                }
+                results["diagnosis_ui"] = recipe_result
+                if not (hands_box.is_selected() or anatomy_box.is_selected()):
+                    failures.append("Ningún analizador local está habilitado en Diagnóstico")
+                if not hands_text.strip() or not anatomy_text.strip():
+                    failures.append("Diagnóstico no mostró las secciones locales de manos/anatomía")
+                if "d-none" in (driver.find_element(By.ID, "diagnose-hands-wrap").get_attribute("class") or ""):
+                    failures.append("La sección de manos no se hizo visible")
+                if "d-none" in (driver.find_element(By.ID, "diagnose-anatomy-wrap").get_attribute("class") or ""):
+                    failures.append("La sección de anatomía no se hizo visible")
+                if not args.no_screenshots:
+                    driver.save_screenshot(str(out_dir / "diagnose-local-mobile.png"))
+                for log in driver.get_log("browser"):
+                    if log.get("level") == "SEVERE":
+                        message = log.get("message", "")[:300]
+                        results["console_severe"].append({"page": "diagnose-local", "message": message})
+                        failures.append(f"diagnose-local: error de consola: {message}")
     except Exception as error:  # noqa: BLE001 - report and fail
         results["error"] = f"{type(error).__name__}: {error}"
         failures.append(results["error"])

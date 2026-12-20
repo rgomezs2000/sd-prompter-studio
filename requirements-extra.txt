@@ -34,6 +34,20 @@
 #              # solutions.pose también funciona)
 #              # alternativa: modelo ONNX de pose (STUDIO_POSE_MODEL o
 #              # data/config/pose_model.onnx) con onnxruntime + numpy
+# Analizador local de manos (worker separado `manage.py studio_hands`):
+# mediapipe    # HandLandmarker Tasks (paquete 1.5+); numpy
+#              # modelo: STUDIO_HAND_LANDMARKER_MODEL o
+#              # data/config/hand_landmarker.task
+#              # (https://storage.googleapis.com/mediapipe-models/hand_landmarker/
+#              #  hand_landmarker/float16/1/hand_landmarker.task)
+# Analizador local de anomalías anatómicas (`manage.py studio_anatomy`):
+# onnxruntime  # ONNX DINOv3 ViT-B/16 (PixlVault/PixlStash anomaly tagger) + numpy
+#              # archivos: anomaly_tagger.onnx, anomaly_labels.json y
+#              # anomaly_meta.json (label_thresholds) en data/config
+#              # (rutas alternativas: STUDIO_ANATOMY_MODEL/LABELS/META)
+#              # conversión: scripts/convert_anatomy_tagger.py (requiere torch,
+#              # torchvision, transformers, safetensors y onnx SOLO para convertir;
+#              # el worker final usa onnxruntime + numpy)
 # El mapa de bordes Sobel y el VLM externo siguen disponibles sin extras.
 
 # --- Pruebas reales de navegador móvil (opcional) --------------------------

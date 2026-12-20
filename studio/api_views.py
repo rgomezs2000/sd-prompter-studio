@@ -970,11 +970,15 @@ def api_diagnose(request):
         raise ValueError("La imagen supera el límite de 256 MB.")
     language = load_settings().get("language", "es")
     semantic = str(request.POST.get("semantic") or "").strip().lower() in {"1", "true", "yes", "on"}
+    hands = str(request.POST.get("hands") or "").strip().lower() in {"1", "true", "yes", "on"}
+    anatomy = str(request.POST.get("anatomy") or "").strip().lower() in {"1", "true", "yes", "on"}
     report = diagnose_upload(
         uploaded,
         language=language,
         recipe_hint=str(request.POST.get("recipe") or ""),
         semantic=semantic,
+        hands=hands,
+        anatomy=anatomy,
     )
     return JsonResponse({"ok": True, "diagnosis": report})
 

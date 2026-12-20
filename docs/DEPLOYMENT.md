@@ -83,6 +83,8 @@ Se instalaron los extras (`pip install numpy onnxruntime mediapipe`) y se copiar
 | Tagger WD14 | `wd-v1-4-moat-tagger-v2` (`model.onnx`, 9083 etiquetas) | Hugging Face `SmilingWolf/wd-v1-4-moat-tagger-v2` → `data/config/tagger_model.onnx` + `tagger_labels.csv` |
 | Profundidad | Depth Anything V2 small cuantizado (27 MB) | Hugging Face `onnx-community/depth-anything-v2-small` → `onnx/model_quantized.onnx` → `data/config/depth_model.onnx` |
 | Pose | MediaPipe 1.5.0 Tasks PoseLandmarker lite (5,8 MB) | `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task` → `data/config/pose_landmarker.task` |
+| Manos | MediaPipe HandLandmarker float16 (7,8 MB) | `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task` → `data/config/hand_landmarker.task` |
+| Anatomía | PixlVault/PixlStash anomaly tagger (DINOv3 ViT-B/16; safetensors de 354 MB → ONNX de 576×576, 1876 etiquetas) | Hugging Face `PersonalJeebus/pixlvault-anomaly-tagger` → `scripts/convert_anatomy_tagger.py` → `data/config/anomaly_tagger.onnx` + `anomaly_labels.json` + `anomaly_meta.json` |
 
 Resultados verificados con una fotografía real y los workers:
 
@@ -95,30 +97,42 @@ Resultados verificados con una fotografía real y los workers:
   `mediapipe_legacy=false`. **MediaPipe 1.5 eliminó `mp.solutions`**: se añadió el backend MediaPipe Tasks
   (PoseLandmarker) y la detección de modelo `.task`; si el paquete instalado trae `solutions.pose` se usa
   esa API legacy.
-- `studio_smoke` → `tagger_optional available=True`, `guides_optional depth=True pose=True`.
-- También se validaron modelos ONNX sintéticos (tagger/profundidad/pose ONNX) y `studio_doctor` informa los
-  tres analizadores disponibles.
+- `studio_smoke` → `tagger_optional available=True`, `guides_optional depth=True pose=True`, `hands_optional available=True` y `anatomy_optional available=True`.
+- `studio_hands --image <muestra>` (imagen pública de MediaPipe con dos manos) → `count=2`, `confidence=0.9491`, 21 landmarks por mano y lateralidad `Left 0.936` / `Right 0.9622`.
+- `studio_anatomy --image` sobre una muestra generada con manos defectuosas → `malformed hand` 0.9998 (umbral 0.75) y `waxy skin` 0.6021 (umbral 0.55); sobre otras dos muestras de la misma serie no superó ningún umbral, coherente con los falsos negativos que advierte la model card. La salida ONNX se comparó con el modelo PyTorch original: diferencia absoluta máxima de logits `1.7e-5`.
+- La foto de manos (no generada) no activó etiquetas documentadas (`malformed eyes` 0.8252 < 0.9, `bad anatomy` 0.6006 < 0.9); el modelo no está validado en fotografías. `studio_doctor` informa los cinco analizadores (tagger, guías, manos y anatomía).
+- También se validaron modelos ONNX sintéticos (tagger/profundidad/pose).
 
 Cada instalación debe revalidar con sus modelos/versiones; los extras y modelos no forman parte del repo.
 `requirements-extra.txt` documenta las dependencias opcionales. La pose por MediaPipe **Tasks** exige
 `STUDIO_MEDIAPIPE_POSE_MODEL` o `data/config/pose_landmarker.task`; la pose ONNX alternativa usa
-`STUDIO_POSE_MODEL` o `data/config/pose_model.onnx` con `onnxruntime`+`numpy`.
+`STUDIO_POSE_MODEL` o `data/config/pose_model.onnx` con `onnxruntime`+`numpy`. Las manos usan
+`STUDIO_HAND_LANDMARKER_MODEL` o `data/config/hand_landmarker.task`; la anatomía usa
+`STUDIO_ANATOMY_MODEL`/`STUDIO_ANATOMY_LABELS`/`STUDIO_ANATOMY_META` o los tres archivos `anomaly_*` de
+`data/config`. Los pesos de anatomía derivan de DINOv3 (licencia DINOv3 incluida en el repo de origen);
+no se versionan en este repositorio.
 
 ## 2.3 Smoke real de navegador móvil (opcional, hecho aquí)
 
 ```powershell
 python -m pip install selenium
 python manage.py runserver 127.0.0.1:8000
-python scripts/browser_smoke.py --base-url http://127.0.0.1:8000 --project-id <id>
+python scripts/browser_smoke.py --base-url http://127.0.0.1:8000 --project-id <id> --diagnose-image <muestra.jpg>
 ```
 
 Usa Selenium con Microsoft Edge (o `--browser chrome`) headless y emula 390×844 por CDP. Verifica 8
 páginas, ausencia de desbordes horizontales, enlace "Saltar al contenido", `<main>`, errores severos de
 consola, botón de navegación móvil, foco del modal del banco de tags (apertura y retorno al botón al
-cerrar) y el lector de prompts pegados (detecta BREAK/LoRA/embedding/taxonomía y aplica positivo y
-negativo al proyecto). En este equipo pasó con 0 fallos, `console_severe=[]`,
-`restored_to_trigger=true` y el bloque `prompt_reader` con el positivo/negativo limpio aplicado; capturas y
-`results.json` en `data/browser-smoke/` (ignorado). No requiere Selenium para la app ni la suite base.
+cerrar), el lector de prompts pegados (detecta BREAK/LoRA/embedding/taxonomía y aplica positivo y
+negativo al proyecto), los selects nuevos de Receta (plantillas ComfyUI y backend regional Forge Couple)
+y, con `--diagnose-image`, el flujo real de Diagnóstico con las casillas locales de manos y anatomía
+(true/counts/tags y ambas secciones visibles). En este equipo pasó con 0 fallos en dos imágenes
+(`woman_hands.jpg`: 2 manos y confianza 0.95; una muestra AI defectuosa: 0 manos y `malformed hand` 1.00 +
+`waxy skin` 0.60), `console_severe=[]`, `restored_to_trigger=true` y el bloque `prompt_reader` con el
+positivo/negativo limpio aplicado; capturas y `results.json` en `data/browser-smoke/` (ignorado). La
+prueba real detectó y permitió corregir que los checkboxes y contenedores de resultado de Diagnóstico
+compartían `id`, por lo que el JS escribía los informes dentro de los checkboxes. No requiere Selenium
+para la app ni la suite base.
 
 ## 3. Linux sin Docker
 
@@ -187,9 +201,25 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
   `mediapipe.solutions.pose` se usa la API legacy. Alternativa: **modelo ONNX de mapa de pose**
   (`STUDIO_POSE_MODEL` o `data/config/pose_model.onnx` con `onnxruntime` + `numpy`; salida de 1 o 3
   canales del tamaño de entrada). `studio_guide --check` indica `backend` (`onnx`/`mediapipe`).
-- Comprueba la disponibilidad: `python manage.py studio_guide --check`.
-- **Validado aquí con extras y modelos reales** (WD14 moat, Depth Anything V2 small y MediaPipe 1.5 Tasks)
-  y con modelos sintéticos; revalida con los modelos/versiones de tu host.
+- **Manos**: `mediapipe` + `numpy` y `STUDIO_HAND_LANDMARKER_MODEL` o `data/config/hand_landmarker.task`;
+  el worker `studio_hands --check` informa disponibilidad y `studio_hands --image … --max-hands 4` devuelve
+  conteo, lateralidad, 21 landmarks normalizados y confianza. La página Diagnóstico muestra la casilla
+  «Analizar manos localmente» solo habilitada si el modelo está presente; el proceso web no carga MediaPipe.
+- **Anatomía (anomalías)**: `onnxruntime` + `numpy` y `data/config/anomaly_tagger.onnx`,
+  `anomaly_labels.json` y `anomaly_meta.json` (o `STUDIO_ANATOMY_MODEL/LABELS/META`). El modelo es el
+  tagger de anomalías PixlVault/PixlStash (DINOv3 ViT-B/16, 576×576, 1876 etiquetas; se informan las 14
+  etiquetas documentadas de la model card y sus umbrales; el resto son etiquetas descriptivas auxiliares).
+  El worker `studio_anatomy --check` comprueba la disponibilidad y `studio_anatomy --image …` devuelve
+  etiquetas activadas y puntuaciones. Para obtener el ONNX: `scripts/convert_anatomy_tagger.py` (requiere
+  torch/torchvision/transformers/safetensors/onnx solo al convertir; descarga el checkpoint de Hugging Face
+  y escribe los tres archivos en `data/config`). El modelo no está validado en fotografías, usa una sola
+  pasada de imagen completa (sin recorte de rostro) y sus etiquetas son indicios, no veredictos; revisa la
+  licencia DINOv3 del repositorio de origen antes de redistribuir pesos.
+- Comprueba la disponibilidad: `python manage.py studio_guide --check`, `studio_hands --check`,
+  `studio_anatomy --check` y `studio_doctor --json`.
+- **Validado aquí con extras y modelos reales** (WD14 moat, Depth Anything V2 small, MediaPipe 1.5 Tasks,
+  HandLandmarker y el ONNX DINOv3 de anomalías) y con modelos sintéticos; revalida con los modelos/versiones
+  de tu host.
 
 ## 7. Checklist de publicación
 
@@ -204,7 +234,9 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
 - [ ] Diagnóstico semántico: si se usa, endpoint/modelo/clave de visión configurados (la imagen solo se envía con la casilla marcada).
 - [ ] Límite de descarga (`max_download_mb`) acorde al disco si aplica.
 - [ ] Licencias y términos de proveedores revisados; tokens revocados si se compartieron.
-- [ ] Analizadores: `studio_tagger --check` y `studio_guide --check` disponibles con los modelos/versiones reales del host (validado aquí con WD14 moat, Depth Anything V2 small y MediaPipe 1.5 Tasks).
+- [ ] Analizadores: `studio_tagger --check`, `studio_guide --check`, `studio_hands --check` y
+      `studio_anatomy --check` disponibles con los modelos/versiones reales del host (validado aquí con WD14 moat,
+      Depth Anything V2 small, MediaPipe 1.5 Tasks, HandLandmarker y el ONNX DINOv3 de anomalías).
 - [ ] `python scripts/browser_smoke.py --base-url … --project-id …` en verde (validado aquí en Edge móvil 390×844).
 
 ## 8. Pendientes honestos
@@ -222,3 +254,6 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
 - OAuth (Patreon/Gumroad/Drive/Dropbox), verificación automática de ToS, credenciales integradas/SSH en
   hg/svn (las URL con usuario/contraseña funcionan), y pruebas en Firefox/Safari/lectores de pantalla.
 - MediaPipe legacy real (`solutions.pose`), otros modelos/versiones WD14 y backends de pose.
+- Anatomía: el tagger DINOv3 (ONNX) está validado con una muestra defectuosa y comparado con PyTorch, pero
+  no se han validado GPU/TPU, el pase de recorte de rostro de la model card ni un conjunto amplio de imágenes;
+  sus etiquetas son indicios y pueden aparecer falsos positivos/negativos. Manos/anatomía no infieren identidad ni edad.

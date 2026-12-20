@@ -660,9 +660,13 @@
     ["adetailer", "recipe-adetailer", "text"],
     ["init_image", "recipe-init-image", "text"],
     ["denoise", "recipe-denoise", "number"],
+    ["init_mask", "recipe-init-mask", "text"],
+    ["mask_grow", "recipe-mask-grow", "number"],
+    ["upscale_factor", "recipe-upscale-factor", "number"],
     ["controlnet", "recipe-controlnet", "text"],
     ["prediction", "recipe-prediction", "text"],
-    ["workflow_template", "recipe-workflow-template", "text"]
+    ["workflow_template", "recipe-workflow-template", "text"],
+    ["regional_backend", "recipe-regional-backend", "text"]
   ];
 
   function renderRecipeFields() {

@@ -30,6 +30,16 @@
           <label class="form-check-label" for="diagnose-semantic">{% tr "diagnose.semantic" %}</label>
           <div class="small text-body-secondary">{% tr "diagnose.semantic_hint" %}</div>
         </div>
+        <div class="form-check mb-3">
+          <input class="form-check-input" type="checkbox" id="diagnose-hands"{% if hands_available %} checked{% else %} disabled{% endif %}>
+          <label class="form-check-label" for="diagnose-hands">{% tr "diagnose.hands" %}</label>
+          <div class="small text-body-secondary">{% tr "diagnose.hands_hint" %}{% if not hands_available %} {{ hands_reason }}{% endif %}</div>
+        </div>
+        <div class="form-check mb-3">
+          <input class="form-check-input" type="checkbox" id="diagnose-anatomy"{% if anatomy_available %} checked{% else %} disabled{% endif %}>
+          <label class="form-check-label" for="diagnose-anatomy">{% tr "diagnose.anatomy" %}</label>
+          <div class="small text-body-secondary">{% tr "diagnose.anatomy_hint" %}{% if not anatomy_available %} {{ anatomy_reason }}{% endif %}</div>
+        </div>
         <button class="btn btn-accent" type="button" id="run-diagnosis"><i class="bi bi-activity me-1"></i>{% tr "diagnose.run" %}</button>
         <div id="diagnose-message" class="mt-3"></div>
       </div>
@@ -44,9 +54,17 @@
         <div id="diagnose-result" class="d-none">
           <div class="d-flex flex-wrap gap-2 mb-3" id="diagnose-badges"></div>
           <div id="diagnose-findings"></div>
+          <div id="diagnose-hands-wrap" class="d-none mt-3">
+            <div class="studio-section-title">{% tr "diagnose.hands_title" %}</div>
+            <div id="diagnose-hands-result"></div>
+          </div>
+          <div id="diagnose-anatomy-wrap" class="d-none mt-3">
+            <div class="studio-section-title">{% tr "diagnose.anatomy_title" %}</div>
+            <div id="diagnose-anatomy-result"></div>
+          </div>
           <div id="diagnose-semantic-wrap" class="d-none mt-3">
             <div class="studio-section-title">{% tr "diagnose.semantic_title" %}</div>
-            <div id="diagnose-semantic"></div>
+            <div id="diagnose-semantic-result"></div>
           </div>
           <div class="accordion mt-3" id="diagnose-details">
             <div class="accordion-item">

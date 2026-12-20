@@ -725,6 +725,59 @@ class RegionalPromptingTests(StudioTestBase):
         manifest = json.loads(archive.read("manifest.json"))
         self.assertEqual(manifest["regional_prompting"]["matrix"], "regions/a1111_matrix.json")
 
+    def test_forge_couple_export_advanced_and_mask(self):
+        project, saved = self._project_with_regions()
+        saved.setdefault("recipe", {})["regional_backend"] = "forge_couple"
+        updated = self.put_json(f"/api/projects/{project['id']}/", saved)
+        self.assertEqual(updated.status_code, 200, updated.content)
+        response = self.client.get(f"/api/projects/{project['id']}/export/")
+        self.assertEqual(response.status_code, 200, response.content)
+        archive = zipfile.ZipFile(io.BytesIO(response.content))
+        names = set(archive.namelist())
+        self.assertIn("regions/forge_couple.json", names)
+        self.assertIn("regions/forge_couple_mask.json", names)
+        self.assertIn("regions/forge_couple_prompt.txt", names)
+        self.assertIn("regions/forge_couple_mask_01.png", names)
+        plan = json.loads(archive.read("regions.json"))
+        self.assertEqual(plan["backend"], "forge_couple")
+        self.assertEqual(plan["adapter"]["file"], "regions/forge_couple.json")
+        manifest = json.loads(archive.read("manifest.json"))
+        self.assertEqual(manifest["regional_prompting"]["backend"], "forge_couple")
+        self.assertEqual(manifest["regional_prompting"]["adapter"], "regions/forge_couple.json")
+        self.assertEqual(manifest["regional_prompting"]["prompt_file"], "regions/forge_couple_prompt.txt")
+        forge = json.loads(archive.read("regions/forge_couple.json"))
+        self.assertEqual(forge["adapter"], "a1111-forge-couple")
+        self.assertEqual(forge["mode"], "Advanced")
+        self.assertEqual(forge["args"][:3], [True, True, "Advanced"])
+        self.assertEqual(forge["alwayson_scripts"]["forge couple"]["args"], forge["args"])
+        self.assertEqual(len(forge["prompt_lines"]), 3)
+        self.assertEqual(len(forge["mapping"]), 3)
+        self.assertEqual(forge["mapping"][0], [0.0, 1.0, 0.0, 1.0, 1.0])
+        self.assertEqual(forge["mapping"][1][4], 1.2)
+        self.assertEqual(forge["mapping"][2][4], 1.0)
+        prompt_txt = archive.read("regions/forge_couple_prompt.txt").decode("utf-8").strip().splitlines()
+        self.assertEqual(prompt_txt, forge["prompt_lines"])
+        forge_mask = json.loads(archive.read("regions/forge_couple_mask.json"))
+        self.assertEqual(forge_mask["mode"], "Mask")
+        self.assertEqual(forge_mask["args"][:3], [True, True, "Mask"])
+        self.assertEqual(forge_mask["args"][5], "First Line")
+        self.assertEqual(len(forge_mask["args"][7]), 2)
+        self.assertEqual(forge_mask["alwayson_scripts"]["forge couple"]["args"], forge_mask["args"])
+        mask = Image.open(io.BytesIO(archive.read("regions/forge_couple_mask_01.png"))).convert("L")
+        self.assertEqual(mask.size, (plan["mask_dimensions"]["width"], plan["mask_dimensions"]["height"]))
+        self.assertEqual(mask.getpixel((int(mask.width * 0.25), int(mask.height * 0.25))), 255)
+        self.assertEqual(mask.getpixel((int(mask.width * 0.75), int(mask.height * 0.75))), 0)
+        saved["recipe"]["regional_backend"] = "forge_couple_mask"
+        updated_mask = self.put_json(f"/api/projects/{project['id']}/", saved)
+        self.assertEqual(updated_mask.status_code, 200, updated_mask.content)
+        mask_response = self.client.get(f"/api/projects/{project['id']}/export/")
+        mask_archive = zipfile.ZipFile(io.BytesIO(mask_response.content))
+        mask_plan = json.loads(mask_archive.read("regions.json"))
+        mask_manifest = json.loads(mask_archive.read("manifest.json"))
+        self.assertEqual(mask_plan["adapter"]["file"], "regions/forge_couple_mask.json")
+        self.assertEqual(mask_manifest["regional_prompting"]["adapter"], "regions/forge_couple_mask.json")
+        self.assertEqual(mask_manifest["regional_prompting"]["backend"], "forge_couple_mask")
+
     def test_matrix_layout_clusters_columns_and_rows(self):
         from .services.regions import _matrix_layout, _matrix_prompt
 
@@ -2134,7 +2187,7 @@ class ComfyTemplateAndFeaturesTests(StudioTestBase):
         features = {item["feature"]: item for item in built["features"]}
         self.assertFalse(features["adetailer"]["supported"])
         self.assertTrue(features["regional_prompts"]["supported"])
-        self.assertFalse(features["regional_masks"]["supported"])
+        self.assertTrue(features["regional_masks"]["supported"])
         self.assertFalse(features["upscaler_models"]["supported"])
         self.assertFalse(features["pages"]["supported"])
         self.assertTrue(features["controlnet"]["supported"])
@@ -2150,7 +2203,82 @@ class ComfyTemplateAndFeaturesTests(StudioTestBase):
         page = self.client.get(f"/projects/{project['id']}/")
         self.assertContains(page, 'id="recipe-workflow-template"')
         self.assertContains(page, "workflow_template")
+        self.assertContains(page, "regional_mask")
+        self.assertContains(page, "inpaint")
+        self.assertContains(page, "upscale")
+        self.assertContains(page, 'id="recipe-regional-backend"')
+        self.assertContains(page, 'id="recipe-init-mask"')
+        self.assertContains(page, 'id="recipe-mask-grow"')
+        self.assertContains(page, 'id="recipe-upscale-factor"')
         self.assertContains(page, 'id="open-swarmui"')
+
+    def test_regional_mask_template_builds_native_mask_nodes(self):
+        from .services.comfy import build_comfyui_workflow
+
+        project = self._project(template="regional_mask")
+        project["characters"] = []
+        project["regions"] = [
+            {"id": "r1", "name": "Hero", "x": 0.0, "y": 0.0, "width": 0.5, "height": 1.0, "prompt": "1girl, smile", "weight": 1.0},
+            {"id": "r2", "name": "Background", "x": 0.5, "y": 0.0, "width": 0.5, "height": 1.0, "prompt": "forest background", "weight": 1.0},
+        ]
+        compiled = compile_project(project)
+        built = build_comfyui_workflow(project, compiled, resolve_recipe(project))
+        types = [node["type"] for node in built["workflow"]["nodes"]]
+        self.assertEqual(built["template"], "regional_mask")
+        self.assertEqual(types.count("SolidMask"), 4)
+        self.assertEqual(types.count("MaskComposite"), 2)
+        self.assertEqual(types.count("ConditioningSetMask"), 2)
+        self.assertNotIn("ConditioningSetArea", types)
+        api = built["api"]
+        self.assertEqual(api["41"]["class_type"], "SolidMask")
+        self.assertEqual(api["41"]["inputs"], {"value": 0.0, "width": 1024, "height": 1024})
+        self.assertEqual(api["42"]["inputs"], {"value": 1.0, "width": 512, "height": 1024})
+        self.assertEqual(api["43"]["inputs"]["destination"], ["41", 0])
+        self.assertEqual(api["43"]["inputs"]["source"], ["42", 0])
+        self.assertEqual(api["43"]["inputs"]["operation"], "or")
+        self.assertEqual(api["44"]["inputs"]["conditioning"], ["40", 0])
+        self.assertEqual(api["44"]["inputs"]["mask"], ["43", 0])
+        self.assertEqual(api["44"]["inputs"]["set_cond_area"], "default")
+        self.assertEqual(api["45"]["inputs"]["conditioning_2"], ["44", 0])
+        self.assertEqual(api["3"]["inputs"]["positive"], ["51", 0])
+        self.assertIn("regional_mask", "\n".join(built["notes"]))
+
+    def test_inpaint_and_upscale_templates_build_native_pipelines(self):
+        from .services.comfy import build_comfyui_workflow
+
+        project = self._project(template="inpaint")
+        project["recipe"].update({"init_image": "init.png", "init_mask": "mask.png", "mask_grow": 9, "denoise": 0.8})
+        recipe = resolve_recipe(project)
+        self.assertEqual(recipe.get("init_mask"), "mask.png")
+        self.assertEqual(recipe.get("mask_grow"), 9)
+        built = build_comfyui_workflow(project, compile_project(project), recipe)
+        types = {node["type"] for node in built["workflow"]["nodes"]}
+        self.assertEqual(built["template"], "inpaint")
+        self.assertIn("LoadImageMask", types)
+        self.assertIn("VAEEncodeForInpaint", types)
+        self.assertNotIn("EmptyLatentImage", types)
+        api = built["api"]
+        self.assertEqual(api["34"]["inputs"], {"image": "mask.png", "channel": "red"})
+        self.assertEqual(api["33"]["inputs"]["pixels"], ["32", 0])
+        self.assertEqual(api["33"]["inputs"]["mask"], ["34", 0])
+        self.assertEqual(api["33"]["inputs"]["grow_mask_by"], 9)
+        self.assertEqual(api["3"]["inputs"]["latent_image"], ["33", 0])
+        self.assertEqual(api["3"]["inputs"]["denoise"], 0.8)
+        upscale = self._project(template="upscale")
+        upscale["recipe"].update({"init_image": "init.png", "upscale_factor": 3.0, "denoise": 0.2})
+        built_up = build_comfyui_workflow(upscale, compile_project(upscale), resolve_recipe(upscale))
+        self.assertEqual(built_up["template"], "upscale")
+        upscale_types = {node["type"] for node in built_up["workflow"]["nodes"]}
+        self.assertIn("ImageScaleBy", upscale_types)
+        self.assertNotIn("EmptyLatentImage", upscale_types)
+        upscale_api = built_up["api"]
+        self.assertEqual(upscale_api["35"]["inputs"]["scale_by"], 3.0)
+        self.assertEqual(upscale_api["35"]["inputs"]["upscale_method"], "lanczos")
+        self.assertEqual(upscale_api["33"]["inputs"]["pixels"], ["35", 0])
+        self.assertEqual(upscale_api["3"]["inputs"]["denoise"], 0.2)
+        features = {item["feature"]: item for item in built_up["features"]}
+        self.assertTrue(features["inpaint"]["supported"])
+        self.assertTrue(features["image_upscale"]["supported"])
 
     def test_img2img_template_uses_init_image_and_denoise(self):
         from .services.comfy import build_comfyui_workflow
@@ -3016,6 +3144,181 @@ class PromptReaderTests(StudioTestBase):
             self.assertIn(marker, project_js)
         base_html = Path(settings.BASE_DIR, "studio", "templates", "studio", "base.html").read_text(encoding="utf-8")
         self.assertIn("promptAnalyze", base_html)
+
+
+class LocalAnalyzerTests(StudioTestBase):
+    def _hand_observation(self, count=2, confidence=0.95):
+        hands = [
+            {
+                "handedness": "Left" if index == 0 else "Right",
+                "score": confidence,
+                "landmarks": [[0.1, 0.2, 0.0]] * 21,
+                "landmark_count": 21,
+            }
+            for index in range(count)
+        ]
+        return {"ok": True, "kind": "hands", "count": count, "hands": hands, "confidence": confidence, "max_hands": 4, "min_confidence": 0.5}
+
+    def _anatomy_observation(self):
+        return {
+            "ok": True,
+            "kind": "anatomy",
+            "labels": 1876,
+            "tags": [{"tag": "bad anatomy", "score": 0.91, "threshold": 0.6}],
+            "scores": [{"tag": "bad anatomy", "score": 0.91, "threshold": 0.6}],
+            "model": "anomaly_tagger.onnx",
+        }
+
+    def test_local_availability_requires_models_and_packages(self):
+        from .services import anatomy, hands
+
+        self.assertFalse(hands.hands_availability()["available"])
+        self.assertFalse(anatomy.anatomy_availability()["available"])
+        base = Path(settings.STUDIO_CONFIG_DIR)
+        (base / "hand_landmarker.task").write_bytes(b"fake-hand-model")
+        (base / "anomaly_tagger.onnx").write_bytes(b"fake-anatomy-model")
+        (base / "anomaly_labels.json").write_text(json.dumps(["bad anatomy"]), encoding="utf-8")
+        (base / "anomaly_meta.json").write_text(json.dumps({"label_thresholds": {"bad anatomy": 0.6}}), encoding="utf-8")
+        with patch("studio.services.hands._module_available", side_effect=lambda name: name in {"mediapipe", "numpy"}), patch(
+            "studio.services.anatomy._module_available", side_effect=lambda name: name in {"onnxruntime", "numpy"}
+        ):
+            hand_info = hands.hands_availability()
+            anatomy_info = anatomy.anatomy_availability()
+        self.assertTrue(hand_info["available"])
+        self.assertTrue(anatomy_info["available"])
+        self.assertEqual(anatomy_info["image_size"], 576)
+        with patch("studio.services.anatomy._module_available", return_value=False):
+            self.assertIn("onnxruntime", anatomy.anatomy_availability()["reason"])
+
+    def test_worker_subprocesses_and_error_propagation(self):
+        from .services import anatomy, hands
+
+        with patch("studio.services.hands.hands_availability", return_value={"available": True}), patch(
+            "studio.services.hands.subprocess.run",
+            return_value=Mock(returncode=0, stdout=json.dumps(self._hand_observation()), stderr=""),
+        ) as fake_run:
+            hand_result = hands.analyze_hands(b"image", max_hands=4, min_confidence=0.4)
+        self.assertEqual(hand_result["count"], 2)
+        hand_command = fake_run.call_args.args[0]
+        self.assertEqual(hand_command[2], "studio_hands")
+        self.assertEqual(hand_command[hand_command.index("--max-hands") + 1], "4")
+        self.assertEqual(hand_command[hand_command.index("--confidence") + 1], "0.4")
+        with patch("studio.services.hands.hands_availability", return_value={"available": True}), patch(
+            "studio.services.hands.subprocess.run",
+            return_value=Mock(returncode=1, stdout="", stderr="CommandError: fallo de manos\n"),
+        ):
+            with self.assertRaises(ValueError) as context:
+                hands.analyze_hands(b"image")
+        self.assertIn("fallo de manos", str(context.exception))
+        with patch("studio.services.anatomy.anatomy_availability", return_value={"available": True}), patch(
+            "studio.services.anatomy.subprocess.run",
+            return_value=Mock(returncode=0, stdout=json.dumps(self._anatomy_observation()), stderr=""),
+        ) as fake_run:
+            anatomy_result = anatomy.analyze_anatomy(b"image")
+        self.assertEqual(anatomy_result["tags"][0]["tag"], "bad anatomy")
+        anatomy_command = fake_run.call_args.args[0]
+        self.assertEqual(anatomy_command[2], "studio_anatomy")
+        with patch("studio.services.anatomy.anatomy_availability", return_value={"available": True}), patch(
+            "studio.services.anatomy.subprocess.run",
+            return_value=Mock(returncode=1, stdout="", stderr="CommandError: fallo de anatomía\n"),
+        ):
+            with self.assertRaises(ValueError) as context:
+                anatomy.analyze_anatomy(b"image")
+        self.assertIn("fallo de anatomía", str(context.exception))
+
+    def test_local_analyzer_findings(self):
+        from .services import anatomy, hands
+
+        findings = hands.hand_findings(self._hand_observation(count=3), "es")
+        self.assertEqual(findings[0]["code"], "hands_multiple")
+        self.assertEqual(findings[0]["severity"], "warning")
+        two = hands.hand_findings(self._hand_observation(count=2), "es")
+        self.assertEqual(two[0]["code"], "hands_two")
+        incomplete = hands.hand_findings(
+            {"count": 2, "hands": [{"landmarks": [[0, 0, 0]] * 20}], "confidence": 0.9, "max_hands": 4}, "es"
+        )
+        self.assertEqual(incomplete[-1]["code"], "hands_incomplete_landmarks")
+        limited = hands.hand_findings(self._hand_observation(count=4), "es")
+        self.assertIn("hands_limit", {item["code"] for item in limited})
+        low = hands.hand_findings(self._hand_observation(count=2, confidence=0.5), "es")
+        self.assertIn("hands_low_confidence", {item["code"] for item in low})
+        anatomy_items = anatomy.anatomy_findings(self._anatomy_observation(), "es")
+        self.assertEqual(anatomy_items[0]["title"], "Anatomía incorrecta")
+        self.assertEqual(anatomy_items[0]["source"], "local_anomaly_tagger")
+        english = anatomy.anatomy_findings(self._anatomy_observation(), "en")
+        self.assertEqual(english[0]["title"], "Bad anatomy")
+
+    def test_anatomy_metadata_helpers(self):
+        from .services.anatomy_runtime import load_labels, load_thresholds, summarize_anatomy_scores
+
+        base = Path(settings.STUDIO_CONFIG_DIR)
+        labels_path = base / "labels.json"
+        labels_path.write_text(json.dumps({"labels": ["a", "b"]}), encoding="utf-8")
+        self.assertEqual(load_labels(labels_path), ["a", "b"])
+        labels_path.write_text(json.dumps(["x", "y"]), encoding="utf-8")
+        self.assertEqual(load_labels(labels_path), ["x", "y"])
+        meta_path = base / "meta.json"
+        meta_path.write_text(json.dumps({"label_thresholds": {"x": 0.5, "bad": "nope"}}), encoding="utf-8")
+        self.assertEqual(load_thresholds(meta_path), {"x": 0.5})
+        meta_path.write_text(json.dumps({"label_thresholds": {}}), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            load_thresholds(meta_path)
+        summary = summarize_anatomy_scores(
+            ["malformed hand", "1girl", "bad anatomy", "noise"],
+            [2.0, 3.0, 0.0, 1.0],
+            {"malformed hand": 0.6, "1girl": 0.5, "bad anatomy": 0.9, "noise": 0.5},
+        )
+        self.assertEqual(summary["labels"], 4)
+        self.assertEqual(summary["thresholds"], 3)
+        self.assertEqual({item["tag"] for item in summary["tags"]}, {"malformed hand", "noise"})
+        self.assertEqual({item["tag"] for item in summary["scores"]}, {"malformed hand", "bad anatomy", "noise"})
+        self.assertEqual(len(summary["documented_tags"]), 14)
+        with self.assertRaises(ValueError):
+            summarize_anatomy_scores(["malformed hand"], [0.0, 0.0], {"malformed hand": 0.5})
+
+    def test_diagnose_page_has_unique_ids_and_result_targets(self):
+        from collections import Counter
+        import re
+
+        page = self.client.get("/diagnose/").content.decode("utf-8")
+        ids = re.findall(r'\bid="([^"]+)"', page)
+        duplicates = [identifier for identifier, count in Counter(ids).items() if count > 1]
+        self.assertEqual(duplicates, [])
+        for target in ("diagnose-hands-result", "diagnose-anatomy-result", "diagnose-semantic-result"):
+            self.assertIn(f'id="{target}"', page)
+        diagnose_js = Path(settings.BASE_DIR, "studio", "static", "studio", "diagnose.js").read_text(encoding="utf-8")
+        for target in ("diagnose-hands-result", "diagnose-anatomy-result", "diagnose-semantic-result"):
+            self.assertIn(f'byId("{target}")', diagnose_js)
+        self.assertIn('form.append("hands"', diagnose_js)
+        self.assertIn('form.append("anatomy"', diagnose_js)
+
+    def test_diagnose_api_and_page_include_local_analyzers(self):
+        from .services import anatomy, hands
+
+        with patch("studio.services.hands.hands_availability", return_value={"available": True}), patch(
+            "studio.services.anatomy.anatomy_availability", return_value={"available": True}
+        ):
+            page = self.client.get("/diagnose/")
+        self.assertContains(page, 'id="diagnose-hands" checked')
+        self.assertContains(page, 'id="diagnose-anatomy" checked')
+        self.assertContains(page, 'id="diagnose-anatomy-wrap"')
+        buffer = io.BytesIO()
+        Image.new("RGB", (64, 64), (90, 110, 130)).save(buffer, format="PNG")
+        upload = SimpleUploadedFile("local.png", buffer.getvalue(), content_type="image/png")
+        with patch("studio.services.diagnosis.hands_availability", return_value={"available": True}), patch(
+            "studio.services.diagnosis.analyze_hands", return_value=self._hand_observation(count=2)
+        ), patch("studio.services.diagnosis.anatomy_availability", return_value={"available": True}), patch(
+            "studio.services.diagnosis.analyze_anatomy", return_value=self._anatomy_observation()
+        ):
+            response = self.client.post("/api/diagnose/", {"image": upload, "hands": "1", "anatomy": "1"})
+        self.assertEqual(response.status_code, 200, response.content)
+        report = response.json()["diagnosis"]
+        self.assertEqual(report["hands"]["count"], 2)
+        self.assertEqual(report["hands"]["findings"][0]["code"], "hands_two")
+        self.assertEqual(report["anatomy"]["findings"][0]["title"], "Anatomía incorrecta")
+        diagnose_js = Path(settings.BASE_DIR, "studio", "static", "studio", "diagnose.js").read_text(encoding="utf-8")
+        for marker in ("renderHands", "renderAnatomy", 'form.append("hands"', 'form.append("anatomy"'):
+            self.assertIn(marker, diagnose_js)
 
 
 class SwarmUIPresetTests(StudioTestBase):

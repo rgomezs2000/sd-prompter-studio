@@ -15,6 +15,8 @@ from django.core.management.base import BaseCommand
 from studio.services.guides import guide_availability
 from studio.services.hardware import hardware_report, low_memory_active
 from studio.services.hardware_matrix import matrix_report
+from studio.services.anatomy import anatomy_availability
+from studio.services.hands import hands_availability
 from studio.services.tagger import tagger_availability
 from studio.services.reference_analysis import analysis_configured
 from studio.services.repositories import repository_tool_status
@@ -76,7 +78,12 @@ class Command(BaseCommand):
             "repository_clients": repository_tool_status(),
             "hardware": hardware_report(),
             "hardware_matrix": matrix_report(),
-            "analyzers": {"tagger": tagger_availability(), "guides": guide_availability()},
+            "analyzers": {
+                "tagger": tagger_availability(),
+                "guides": guide_availability(),
+                "hands": hands_availability(),
+                "anatomy": anatomy_availability(),
+            },
         }
 
     def handle(self, *args, **options):
@@ -119,6 +126,12 @@ class Command(BaseCommand):
             "Tagger local: " + ("disponible" if tagger_info.get("available") else "no disponible")
             + (" · " + str(tagger_info.get("worker")) if tagger_info.get("worker") else "")
         )
+        for label, key in (("Manos (MediaPipe)", "hands"), ("Anatomía (ONNX)", "anatomy")):
+            info = analyzers.get(key) or {}
+            lines.append(
+                f"{label}: " + ("disponible" if info.get("available") else "no disponible")
+                + (" · " + str(info.get("worker")) if info.get("worker") else "")
+            )
         guide_info = {
             item.get("kind"): item
             for item in ((analyzers.get("guides") or {}).get("guides") or [])

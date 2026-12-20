@@ -8,6 +8,7 @@ party extension; the adapter is intentionally marked experimental.
 
 from __future__ import annotations
 
+import base64
 import colorsys
 import copy
 import io
@@ -157,6 +158,20 @@ def _region_mask_image(regions: list[dict], width: int, height: int) -> bytes:
     return buffer.getvalue()
 
 
+def _grayscale_region_mask(region: dict, width: int, height: int) -> bytes:
+    """Single-region grayscale mask (white = active) for Forge Couple Mask mode."""
+    image = Image.new("L", (width, height), 0)
+    draw = ImageDraw.Draw(image)
+    x0 = max(0, min(width - 1, int(round(region["x"] * width))))
+    y0 = max(0, min(height - 1, int(round(region["y"] * height))))
+    x1 = max(x0, min(width - 1, int(round((region["x"] + region["width"]) * width)) - 1))
+    y1 = max(y0, min(height - 1, int(round((region["y"] + region["height"]) * height)) - 1))
+    draw.rectangle([x0, y0, x1, y1], fill=255)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
 def _selected_characters(project: dict, region: dict) -> list[dict]:
     characters = [item for item in (project.get("characters") or []) if isinstance(item, dict)]
     by_id = {str(item.get("id") or ""): item for item in characters}
@@ -246,6 +261,7 @@ def build_region_export(project: dict, compiled: dict, recipe: dict | None = Non
     negative_prompt = _clean_prompt(compiled.get("negative") or "")
     warnings: list[str] = []
     region_prompt_texts: list[str] = []
+    region_prompt_plain: list[str] = []
     for region in regions:
         selected = _selected_characters(project, region)
         synthetic = copy.deepcopy(project)
@@ -257,6 +273,7 @@ def build_region_export(project: dict, compiled: dict, recipe: dict | None = Non
         prompt = _clean_prompt(region["prompt"]) or _clean_prompt(region["name"]) or f"región {len(region_prompt_texts) + 1}"
         if not _clean_prompt(region["prompt"]):
             warnings.append(f"La región '{region['name']}' no tiene prompt; se usa su nombre.")
+        region_prompt_plain.append(prompt)
         if abs(region["weight"] - 1.0) > 0.001:
             prompt = f"({prompt}:{region['weight']:g})"
         region_prompt_texts.append(prompt)
@@ -411,6 +428,199 @@ def build_region_export(project: dict, compiled: dict, recipe: dict | None = Non
             "alwayson_scripts": {"Regional Prompter": {"args": matrix_args}},
         },
     }
+    couple_notes = [
+        "Forge Couple es una extensión de terceros de Forge (Haoming02/sd-forge-couple); este adaptador es experimental y el Studio no lo ejecuta.",
+        "Usa regions/forge_couple_prompt.txt como prompt principal: una línea por región; si hay prompt base, la primera línea es el fondo.",
+        "El negativo por región no se aplica: Forge Couple usa solo el negativo global.",
+        "Separador vacío = salto de línea; common_parser '{ }' y def_in_prompt=true.",
+    ]
+    if base_prompt:
+        couple_notes.append(
+            "Advanced incluye una fila de fondo a imagen completa para que todos los píxeles tengan peso; "
+            "Mask usa background='First Line' con background_weight=1.0."
+        )
+    else:
+        couple_notes.append(
+            "Sin prompt base: las regiones deben cubrir toda la imagen o Forge Couple puede rechazar la generación "
+            "(todo píxel necesita peso)."
+        )
+    couple_lines = ([base_prompt] if base_prompt else []) + region_prompt_plain
+    couple_prompt = "\n".join(line for line in couple_lines if line)
+    advanced_mapping: list[list[float]] = []
+    if base_prompt:
+        advanced_mapping.append([0.0, 1.0, 0.0, 1.0, 1.0])
+    for region in regions:
+        x1 = max(0.0, min(1.0, float(region["x"])))
+        y1 = max(0.0, min(1.0, float(region["y"])))
+        x2 = max(x1, min(1.0, x1 + float(region["width"])))
+        y2 = max(y1, min(1.0, y1 + float(region["height"])))
+        advanced_mapping.append([round(x1, 6), round(x2, 6), round(y1, 6), round(y2, 6), round(float(region["weight"]), 4)])
+    advanced_args = [
+        True,
+        True,
+        "Advanced",
+        "",
+        None,
+        None,
+        None,
+        advanced_mapping,
+        "{ }",
+        False,
+        True,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    ]
+    mask_mapping: list[dict] = []
+    mask_files: dict[str, bytes] = {}
+    for index, region in enumerate(regions, start=1):
+        region_mask_bytes = _grayscale_region_mask(region, width, height)
+        mask_mapping.append(
+            {
+                "mask": base64.b64encode(region_mask_bytes).decode("ascii"),
+                "weight": round(float(region["weight"]), 4),
+            }
+        )
+        mask_files[f"regions/forge_couple_mask_{index:02d}.png"] = region_mask_bytes
+    background = "First Line" if base_prompt else "None"
+    mask_args = [
+        True,
+        True,
+        "Mask",
+        "",
+        None,
+        background,
+        1.0 if base_prompt else None,
+        mask_mapping,
+        "{ }",
+        False,
+        True,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    ]
+    forge_common = {
+        "adapter": "a1111-forge-couple",
+        "status": "experimental",
+        "notes": couple_notes,
+        "prompt": couple_prompt,
+        "prompt_lines": couple_lines,
+        "negative_prompt": negative_prompt,
+        "base_prompt": base_prompt,
+        "region_prompts": region_prompt_plain,
+        "region_negative_prompts": [_clean_prompt(region.get("negative")) for region in regions],
+        "separator": "",
+        "common_parser": "{ }",
+        "common_debug": False,
+        "def_in_prompt": True,
+        "disable_hr": True,
+        "background": background,
+        "width": width,
+        "height": height,
+    }
+    forge_advanced = {
+        **forge_common,
+        "mode": "Advanced",
+        "background": "None",
+        "mapping": advanced_mapping,
+        "args": advanced_args,
+        "settings": {
+            "mode": "Advanced",
+            "separator": "",
+            "background": None,
+            "background_weight": None,
+            "common_parser": "{ }",
+            "common_debug": False,
+            "def_in_prompt": True,
+            "disable_hr": True,
+        },
+        "alwayson_scripts": {"forge couple": {"args": advanced_args}},
+        "api_payload_example": {
+            "prompt": couple_prompt,
+            "negative_prompt": negative_prompt,
+            "width": width,
+            "height": height,
+            "steps": recipe.get("steps"),
+            "cfg_scale": recipe.get("cfg"),
+            "sampler_name": recipe.get("sampler"),
+            "scheduler": recipe.get("scheduler"),
+            "seed": recipe.get("seed"),
+            "alwayson_scripts": {"forge couple": {"args": advanced_args}},
+        },
+    }
+    forge_mask = {
+        **forge_common,
+        "mode": "Mask",
+        "mapping": mask_mapping,
+        "args": mask_args,
+        "settings": {
+            "mode": "Mask",
+            "separator": "",
+            "background": background,
+            "background_weight": 1.0 if base_prompt else None,
+            "common_parser": "{ }",
+            "common_debug": False,
+            "def_in_prompt": True,
+            "disable_hr": True,
+        },
+        "mask_files": sorted(mask_files),
+        "alwayson_scripts": {"forge couple": {"args": mask_args}},
+        "api_payload_example": {
+            "prompt": couple_prompt,
+            "negative_prompt": negative_prompt,
+            "width": width,
+            "height": height,
+            "steps": recipe.get("steps"),
+            "cfg_scale": recipe.get("cfg"),
+            "sampler_name": recipe.get("sampler"),
+            "scheduler": recipe.get("scheduler"),
+            "seed": recipe.get("seed"),
+            "alwayson_scripts": {"forge couple": {"args": mask_args}},
+        },
+    }
+    backend = str(recipe.get("regional_backend") or "regional_prompter").strip().lower()
+    if backend == "forge_couple_advanced":
+        backend = "forge_couple"
+    if backend not in {"regional_prompter", "forge_couple", "forge_couple_mask"}:
+        warnings.append(f"Backend regional desconocido '{backend}'; se usa Regional Prompter.")
+        backend = "regional_prompter"
+    regional_descriptor = plan["adapter"]
+    forge_descriptor = {
+        "file": "regions/forge_couple.json",
+        "type": "a1111-forge-couple",
+        "status": "experimental",
+        "mode": "Advanced",
+        "prompt_file": "regions/forge_couple_prompt.txt",
+        "negative_file": "regions/forge_couple_negative.txt",
+    }
+    forge_mask_descriptor = {
+        "file": "regions/forge_couple_mask.json",
+        "type": "a1111-forge-couple",
+        "status": "experimental",
+        "mode": "Mask",
+        "prompt_file": "regions/forge_couple_prompt.txt",
+        "negative_file": "regions/forge_couple_negative.txt",
+        "mask_files": sorted(mask_files),
+    }
+    plan["adapters"] = {
+        "regional_prompter": regional_descriptor,
+        "forge_couple": forge_descriptor,
+        "forge_couple_mask": forge_mask_descriptor,
+    }
+    if backend == "forge_couple":
+        plan["adapter"] = forge_descriptor
+        warnings.append("Backend regional seleccionado: Forge Couple (Advanced). Usa regions/forge_couple_prompt.txt como prompt principal.")
+    elif backend == "forge_couple_mask":
+        plan["adapter"] = forge_mask_descriptor
+        warnings.append("Backend regional seleccionado: Forge Couple (Mask). Usa regions/forge_couple_prompt.txt como prompt principal.")
+    plan["backend"] = backend
+    plan["warnings"] = warnings + reasoning
     files = {
         "regions.json": (json.dumps(plan, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
         "regions/regional_mask.png": mask_bytes,
@@ -418,5 +628,10 @@ def build_region_export(project: dict, compiled: dict, recipe: dict | None = Non
         "regions/a1111_prompt.txt": (combined_prompt + "\n\nNegative prompt:\n" + negative_prompt + "\n").encode("utf-8"),
         "regions/a1111_matrix.json": (json.dumps(matrix_adapter, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
         "regions/a1111_matrix_prompt.txt": (matrix_prompt + "\n\nNegative prompt:\n" + negative_prompt + "\n").encode("utf-8"),
+        "regions/forge_couple.json": (json.dumps(forge_advanced, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+        "regions/forge_couple_mask.json": (json.dumps(forge_mask, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+        "regions/forge_couple_prompt.txt": (couple_prompt + "\n").encode("utf-8"),
+        "regions/forge_couple_negative.txt": (negative_prompt + "\n").encode("utf-8"),
     }
+    files.update(mask_files)
     return {"plan": plan, "adapter": adapter, "matrix_adapter": matrix_adapter, "files": files, "warnings": warnings}

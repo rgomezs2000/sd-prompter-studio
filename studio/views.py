@@ -115,7 +115,19 @@ def import_page(request):
 @require_GET
 @ensure_csrf_cookie
 def diagnose_page(request):
-    return _render(request, "studio/diagnose.html")
+    from .services.anatomy import anatomy_availability
+    from .services.hands import hands_availability
+
+    hands_info = hands_availability()
+    anatomy_info = anatomy_availability()
+    return _render(
+        request,
+        "studio/diagnose.html",
+        hands_available=hands_info["available"],
+        hands_reason=hands_info.get("reason", ""),
+        anatomy_available=anatomy_info["available"],
+        anatomy_reason=anatomy_info.get("reason", ""),
+    )
 
 
 @require_GET

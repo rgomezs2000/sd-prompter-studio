@@ -27,7 +27,7 @@
 
   function renderSemantic(semantic) {
     var wrap = byId("diagnose-semantic-wrap");
-    var target = byId("diagnose-semantic");
+    var target = byId("diagnose-semantic-result");
     if (!wrap || !target) return;
     if (!semantic) {
       wrap.classList.add("d-none");
@@ -52,6 +52,99 @@
     target.innerHTML = html;
   }
 
+  function renderHands(hands) {
+    var wrap = byId("diagnose-hands-wrap");
+    var target = byId("diagnose-hands-result");
+    if (!wrap || !target) return;
+    if (!hands) {
+      wrap.classList.add("d-none");
+      target.innerHTML = "";
+      return;
+    }
+    wrap.classList.remove("d-none");
+    var html = "";
+    if (hands.available === false) {
+      html += '<div class="alert alert-warning py-2 mb-2">' + ESC(hands.reason || T("diagnose.hands_unavailable", "Local hand analyzer unavailable.")) + "</div>";
+    }
+    if (hands.error) {
+      html += '<div class="alert alert-warning py-2 mb-2">' + ESC(hands.error) + "</div>";
+    }
+    if (hands.available) {
+      html += '<div class="d-flex flex-wrap gap-2 mb-2">';
+      html += '<span class="badge text-bg-secondary">' + ESC(T("diagnose.hands_count", "Hands detected")) + ": " + ESC(hands.count || 0) + "</span>";
+      if (hands.confidence !== undefined) {
+        html += '<span class="badge text-bg-secondary">' + ESC(T("diagnose.hands_confidence", "Average confidence")) + ": " + ESC(Number(hands.confidence || 0).toFixed(2)) + "</span>";
+      }
+      html += "</div>";
+      (hands.findings || []).forEach(function (item) {
+        var severity = item.severity || "info";
+        html += '<div class="finding severity-' + ESC(severity) + '">' +
+          '<div class="finding-title"><span class="badge text-bg-secondary me-1">' + ESC(severity) + "</span>" + ESC(item.title || item.code || "") + "</div>" +
+          '<div class="finding-detail mt-1">' + ESC(item.detail || "") + "</div></div>";
+      });
+      (hands.hands || []).forEach(function (hand, index) {
+        html += '<details class="mb-2"><summary>' +
+          ESC(T("diagnose.hands_hand", "Hand")) + " " + (index + 1) + " — " +
+          ESC(hand.handedness || "?") + " · " + ESC(Number(hand.score || 0).toFixed(2)) + "</summary>" +
+          '<div class="small text-body-secondary mt-1">' + ESC(T("diagnose.hands_landmarks", "21 landmarks (x, y, z normalized)")) + ": " +
+          ESC((hand.landmarks || []).length) + "</div>" +
+          '<pre class="result-panel small mt-1">' + ESC(JSON.stringify(hand.landmarks || [])) + "</pre></details>";
+      });
+    }
+    (hands.notes || []).forEach(function (note) {
+      html += '<p class="small text-body-secondary mt-2 mb-0">' + ESC(note) + "</p>";
+    });
+    if (!html) html = '<span class="text-body-secondary">' + ESC(T("diagnose.hands_empty", "No hand result.")) + "</span>";
+    target.innerHTML = html;
+  }
+
+  function renderAnatomy(anatomy) {
+    var wrap = byId("diagnose-anatomy-wrap");
+    var target = byId("diagnose-anatomy-result");
+    if (!wrap || !target) return;
+    if (!anatomy) {
+      wrap.classList.add("d-none");
+      target.innerHTML = "";
+      return;
+    }
+    wrap.classList.remove("d-none");
+    var html = "";
+    if (anatomy.available === false) {
+      html += '<div class="alert alert-warning py-2 mb-2">' + ESC(anatomy.reason || T("diagnose.anatomy_empty", "No anatomy anomaly result.")) + "</div>";
+    }
+    if (anatomy.error) {
+      html += '<div class="alert alert-warning py-2 mb-2">' + ESC(anatomy.error) + "</div>";
+    }
+    if (anatomy.available) {
+      var tags = anatomy.tags || [];
+      html += '<div class="d-flex flex-wrap gap-2 mb-2">';
+      html += '<span class="badge text-bg-secondary">' + ESC(T("diagnose.anatomy_tags", "Anomaly tags fired")) + ": " + ESC(tags.length) + "</span>";
+      if (anatomy.labels) html += '<span class="badge text-bg-secondary">' + ESC(T("diagnose.anatomy_labels", "Labels")) + ": " + ESC(anatomy.labels) + "</span>";
+      html += "</div>";
+      (anatomy.findings || []).forEach(function (item) {
+        var severity = item.severity || "info";
+        html += '<div class="finding severity-' + ESC(severity) + '">' +
+          '<div class="finding-title"><span class="badge text-bg-secondary me-1">' + ESC(severity) + "</span>" + ESC(item.title || item.code || "") + "</div>" +
+          '<div class="finding-detail mt-1">' + ESC(item.detail || "") + "</div></div>";
+      });
+      if (!(anatomy.findings || []).length) {
+        html += '<div class="small text-body-secondary">' + ESC(T("diagnose.anatomy_none", "No anomaly tag exceeded its threshold.")) + "</div>";
+      }
+      if ((anatomy.scores || []).length) {
+        html += '<details class="small mt-2"><summary>' + ESC(T("diagnose.anatomy_scores", "Documented tag scores")) + "</summary><div class=\"table-responsive\"><table class=\"table table-sm small mt-2 mb-0\"><thead><tr><th>" + ESC(T("diagnose.anatomy_tag", "Tag")) + "</th><th>" + ESC(T("diagnose.anatomy_score", "Score")) + "</th><th>" + ESC(T("diagnose.anatomy_threshold", "Threshold")) + "</th></tr></thead><tbody>";
+        anatomy.scores.forEach(function (item) {
+          html += "<tr><td>" + ESC(item.tag || "") + "</td><td>" + ESC(Number(item.score || 0).toFixed(2)) + "</td><td>" + ESC(Number(item.threshold || 0).toFixed(2)) + "</td></tr>";
+        });
+        html += "</tbody></table></div></details>";
+      }
+    }
+    (anatomy.notes || []).forEach(function (note) {
+      html += '<p class="small text-body-secondary mt-2 mb-0">' + ESC(note) + "</p>";
+    });
+    if (!html) html = '<span class="text-body-secondary">' + ESC(T("diagnose.anatomy_empty", "No anatomy anomaly result.")) + "</span>";
+    target.innerHTML = html;
+  }
+
   function renderReport(report) {
     byId("diagnose-empty").classList.add("d-none");
     byId("diagnose-result").classList.remove("d-none");
@@ -71,6 +164,8 @@
     if (report.file_size) badges.push('<span class="badge text-bg-secondary">' + ESC(window.Studio.formatBytes(report.file_size)) + "</span>");
     byId("diagnose-badges").innerHTML = badges.join("");
     renderFindings(report);
+    renderHands(report.hands || null);
+    renderAnatomy(report.anatomy || null);
     renderSemantic(report.semantic || null);
     byId("diagnose-technical-pre").textContent = JSON.stringify(technical, null, 2);
     var settings = Object.assign({}, technical.a1111_settings || {}, technical.hint_settings || {});
@@ -106,6 +201,10 @@
     form.append("recipe", byId("diagnose-recipe").value || "");
     var semantic = byId("diagnose-semantic");
     if (semantic && semantic.checked) form.append("semantic", "1");
+    var hands = byId("diagnose-hands");
+    if (hands && hands.checked) form.append("hands", "1");
+    var anatomy = byId("diagnose-anatomy");
+    if (anatomy && anatomy.checked) form.append("anatomy", "1");
     var button = byId("run-diagnosis");
     button.disabled = true;
     message("");

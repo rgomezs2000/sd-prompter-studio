@@ -550,7 +550,14 @@ def resolve_recipe(project: dict, profile_id: str | None = None) -> dict:
     resolved = profile_defaults(profile["id"])
     if recipe.get("workflow_template"):
         resolved["workflow_template"] = str(recipe.get("workflow_template")).strip().lower()
-    for key in ("init_image", "denoise"):
+    for key in (
+        "init_image",
+        "denoise",
+        "init_mask",
+        "mask_grow",
+        "upscale_factor",
+        "regional_backend",
+    ):
         if recipe.get(key) not in (None, ""):
             resolved[key] = recipe[key]
     checkpoint_name = str(recipe.get("checkpoint") or "").strip()

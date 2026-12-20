@@ -23,7 +23,7 @@ import re
 from pathlib import Path
 
 LORA_TOKEN_RE = re.compile(r"<lora:[^>]+>", re.IGNORECASE)
-WORKFLOW_TEMPLATES = {"standard", "hires", "regional", "img2img"}
+WORKFLOW_TEMPLATES = {"standard", "hires", "regional", "regional_mask", "img2img", "inpaint", "upscale"}
 HIRES_SCALE = 1.5
 HIRES_DENOISE = 0.45
 
@@ -62,9 +62,11 @@ def comfyui_feature_matrix(project: dict | None = None, recipe: dict | None = No
         {"feature": "controlnet", "supported": True, "optional": True, "notes": "Se genera si la receta declara un modelo; el nodo LoadImage queda vacío para que cargues tu imagen de control."},
         {"feature": "hires_upscale", "supported": True, "optional": True, "notes": "Plantilla hires: LatentUpscaleBy ×1.5 (bilinear) + segundo KSampler (denoise 0.45)."},
         {"feature": "img2img", "supported": True, "optional": True, "notes": "Plantilla img2img: LoadImage (init_image) + VAEEncode + KSampler con denoise configurable."},
+        {"feature": "inpaint", "supported": True, "optional": True, "notes": "Plantilla inpaint: LoadImage + LoadImageMask (init_mask o canal alfa) + VAEEncodeForInpaint + KSampler (denoise 1.0 por defecto)."},
+        {"feature": "image_upscale", "supported": True, "optional": True, "notes": "Plantilla upscale: LoadImage + ImageScaleBy (upscale_factor) + VAEEncode + KSampler de bajo denoise (0.3 por defecto); no es un upscaler de modelo."},
         {"feature": "adetailer", "supported": False, "requires": "ComfyUI-Impact-Pack u otro pack de detalle facial", "notes": "El campo adetailer queda en recipe.json; no se generan nodos de terceros."},
         {"feature": "regional_prompts", "supported": True, "optional": True, "notes": "Plantilla regional: una caja ConditioningSetArea por región combinada con ConditioningCombine (nodos nativos; aproximación por rectángulos)."},
-        {"feature": "regional_masks", "supported": False, "requires": "nodos regionales personalizados (máscara)", "notes": "La máscara regional de A1111 se exporta en su archivo; ComfyUI no recibe máscaras en la plantilla actual."},
+        {"feature": "regional_masks", "supported": True, "optional": True, "notes": "Plantilla regional_mask: máscara blanca por caja con SolidMask + MaskComposite y ConditioningSetMask nativos por región (rectángulos); negativo global."},
         {"feature": "upscaler_models", "supported": False, "requires": "nodos de upscale (Ultimate SD Upscale, ESRGAN…)", "notes": "El campo upscaler queda en recipe.json; la plantilla hires usa LatentUpscaleBy nativo."},
         {"feature": "pages", "supported": False, "notes": "La ejecución/render de páginas no está integrada."},
         {"feature": "custom_extensions", "supported": True, "optional": True, "notes": "Hook de nodos de terceros (p. ej. ADetailer/Impact Pack) vía data/config/comfy_extensions.json cuando comfy_extensions_enabled=true; se aplica solo a workflow_api.json."},
@@ -215,7 +217,7 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
     if template not in WORKFLOW_TEMPLATES:
         notes.append(f"Plantilla de workflow desconocida '{template}'; se usa 'standard'.")
         template = "standard"
-    if template == "regional" and not project.get("regions"):
+    if template in {"regional", "regional_mask"} and not project.get("regions"):
         notes.append("Plantilla regional sin regiones: se usa el workflow estándar.")
         template = "standard"
     if template == "hires":
@@ -227,6 +229,22 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
         notes.append(
             "Plantilla img2img: LoadImage 32 (imagen inicial) → VAEEncode → KSampler con denoise de la receta "
             "(por defecto 0.6); carga tu imagen en el nodo LoadImage."
+        )
+    if template == "inpaint":
+        notes.append(
+            "Plantilla inpaint: LoadImage 32 (init_image) + LoadImageMask 34 (init_mask o canal alfa) → "
+            "VAEEncodeForInpaint con grow_mask_by de la receta (por defecto 6) → KSampler (denoise 1.0 por defecto, "
+            "ajustable en la receta)."
+        )
+    if template == "upscale":
+        notes.append(
+            "Plantilla upscale: LoadImage 32 → ImageScaleBy (upscale_factor, por defecto 2.0) → VAEEncode → "
+            "KSampler con denoise bajo (0.3 por defecto); es un reescalado de imagen + img2img, no un upscaler de modelo."
+        )
+    if template == "regional_mask":
+        notes.append(
+            "Plantilla regional_mask: por cada región se construye una máscara blanca con SolidMask + MaskComposite y "
+            "se aplica con ConditioningSetMask (nodos nativos); el negativo por región no se aplica (solo el negativo global)."
         )
     if recipe.get("prediction"):
         notes.append(f"Variante de predicción de la receta: {recipe.get('prediction')} (revisa que el checkpoint coincida).")
@@ -255,10 +273,15 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
                 "(nodos nativos de ComfyUI). Aproximación por rectángulos: las regiones pueden solaparse y el "
                 "negativo por región no se aplica (solo el negativo global)."
             )
+        elif template == "regional_mask":
+            notes.append(
+                "Plantilla regional con máscaras: una máscara por caja construida desde las regiones; "
+                "las regiones pueden solaparse y el negativo por región no se aplica."
+            )
         else:
             notes.append(
                 "Prompting regional: el proyecto tiene regiones; usa la plantilla regional de ComfyUI "
-                "(ConditioningSetArea) o el archivo regional exportado; este workflow no las conecta."
+                "(ConditioningSetArea) o regional_mask, o el archivo regional exportado; este workflow no las conecta."
             )
     if project.get("pages"):
         notes.append("Páginas: no se ejecutan ni se convierten en nodos en esta versión.")
@@ -350,18 +373,27 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
             "Ajusta strength/start/end en el nodo ControlNetApplyAdvanced."
         )
 
-    # Optional regional template: native ConditioningSetArea + ConditioningCombine
-    # rectangles (one per region) merged into the positive conditioning.
-    if template == "regional":
+    # Optional regional templates: ConditioningSetArea rectangles or native
+    # mask-based conditioning (SolidMask + MaskComposite + ConditioningSetMask).
+    if template in {"regional", "regional_mask"}:
         regions = _comfy_region_entries(project, width, height)
         if not regions:
             notes.append("Plantilla regional sin regiones: se usa el workflow estándar.")
             template = "standard"
         else:
             for index, region in enumerate(regions):
-                encode_id = 40 + index * 3
-                area_id = 41 + index * 3
-                combine_id = 42 + index * 3
+                mask_based = template == "regional_mask"
+                if mask_based:
+                    encode_id = 40 + index * 6
+                    base_mask_id = encode_id + 1
+                    rect_mask_id = encode_id + 2
+                    composite_id = encode_id + 3
+                    setmask_id = encode_id + 4
+                    combine_id = encode_id + 5
+                else:
+                    encode_id = 40 + index * 3
+                    area_id = encode_id + 1
+                    combine_id = encode_id + 2
                 region_text = region["text"]
                 if abs(region["weight"] - 1.0) > 0.001:
                     region_text = f"({region_text}:{region['weight']:g})"
@@ -375,38 +407,93 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
                 )
                 links.append(_link(next_link, current_clip[0], current_clip[1], encode_id, 0, "CLIP"))
                 next_link += 1
-                nodes.append(
-                    _node(
-                        area_id,
-                        "ConditioningSetArea",
-                        {
-                            "conditioning": [encode_id, 0],
-                            "width": region["width"],
-                            "height": region["height"],
-                            "x": region["x"],
-                            "y": region["y"],
-                            "strength": 1.0,
-                        },
-                        title=f"Región {index + 1}: {region['name']}",
+                if mask_based:
+                    nodes.append(
+                        _node(
+                            base_mask_id,
+                            "SolidMask",
+                            {"value": 0.0, "width": width, "height": height},
+                            title=f"Región {index + 1}: máscara base",
+                        )
                     )
-                )
-                links.append(_link(next_link, encode_id, 0, area_id, 0, "CONDITIONING"))
-                next_link += 1
+                    nodes.append(
+                        _node(
+                            rect_mask_id,
+                            "SolidMask",
+                            {"value": 1.0, "width": region["width"], "height": region["height"]},
+                            title=f"Región {index + 1}: caja blanca",
+                        )
+                    )
+                    nodes.append(
+                        _node(
+                            composite_id,
+                            "MaskComposite",
+                            {
+                                "destination": [base_mask_id, 0],
+                                "source": [rect_mask_id, 0],
+                                "x": region["x"],
+                                "y": region["y"],
+                                "operation": "or",
+                            },
+                            title=f"Región {index + 1}: máscara",
+                        )
+                    )
+                    links.append(_link(next_link, base_mask_id, 0, composite_id, 0, "MASK"))
+                    next_link += 1
+                    links.append(_link(next_link, rect_mask_id, 0, composite_id, 1, "MASK"))
+                    next_link += 1
+                    nodes.append(
+                        _node(
+                            setmask_id,
+                            "ConditioningSetMask",
+                            {
+                                "conditioning": [encode_id, 0],
+                                "mask": [composite_id, 0],
+                                "strength": 1.0,
+                                "set_cond_area": "default",
+                            },
+                            title=f"Región {index + 1}: {region['name']} (máscara)",
+                        )
+                    )
+                    links.append(_link(next_link, encode_id, 0, setmask_id, 0, "CONDITIONING"))
+                    next_link += 1
+                    links.append(_link(next_link, composite_id, 0, setmask_id, 1, "MASK"))
+                    next_link += 1
+                    region_conditioning = [setmask_id, 0]
+                else:
+                    nodes.append(
+                        _node(
+                            area_id,
+                            "ConditioningSetArea",
+                            {
+                                "conditioning": [encode_id, 0],
+                                "width": region["width"],
+                                "height": region["height"],
+                                "x": region["x"],
+                                "y": region["y"],
+                                "strength": 1.0,
+                            },
+                            title=f"Región {index + 1}: {region['name']}",
+                        )
+                    )
+                    links.append(_link(next_link, encode_id, 0, area_id, 0, "CONDITIONING"))
+                    next_link += 1
+                    region_conditioning = [area_id, 0]
                 nodes.append(
                     _node(
                         combine_id,
                         "ConditioningCombine",
-                        {"conditioning_1": positive_ref, "conditioning_2": [area_id, 0]},
+                        {"conditioning_1": positive_ref, "conditioning_2": region_conditioning},
                         title=f"Regiones: combinar {index + 1}",
                     )
                 )
                 links.append(_link(next_link, positive_ref[0], positive_ref[1], combine_id, 0, "CONDITIONING"))
                 next_link += 1
-                links.append(_link(next_link, area_id, 0, combine_id, 1, "CONDITIONING"))
+                links.append(_link(next_link, region_conditioning[0], region_conditioning[1], combine_id, 1, "CONDITIONING"))
                 next_link += 1
                 positive_ref = [combine_id, 0]
 
-    # 5: latent (txt2img) or 32/33: init image + VAEEncode (img2img); 3: sampler.
+    # 5: latent (txt2img) or init-image pipelines; 3: sampler.
     if template == "img2img":
         init_image = str(recipe.get("init_image") or "")
         nodes.append(_node(32, "LoadImage", {"image": init_image}, title="Imagen inicial (configúrala)"))
@@ -420,6 +507,76 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
             denoise = max(0.02, min(1.0, float(recipe.get("denoise") if recipe.get("denoise") not in (None, "") else 0.6)))
         except (TypeError, ValueError):
             denoise = 0.6
+    elif template == "inpaint":
+        init_image = str(recipe.get("init_image") or "")
+        init_mask = str(recipe.get("init_mask") or "")
+        nodes.append(_node(32, "LoadImage", {"image": init_image}, title="Imagen inicial (configúrala)"))
+        nodes.append(
+            _node(
+                34,
+                "LoadImageMask",
+                {"image": init_mask or init_image, "channel": "red" if init_mask else "alpha"},
+                title="Máscara inicial (init_mask o alfa)",
+            )
+        )
+        try:
+            grow_mask_by = max(0, min(64, int(recipe.get("mask_grow") if recipe.get("mask_grow") not in (None, "") else 6)))
+        except (TypeError, ValueError):
+            grow_mask_by = 6
+        nodes.append(
+            _node(
+                33,
+                "VAEEncodeForInpaint",
+                {"pixels": [32, 0], "vae": [4, 2], "mask": [34, 0], "grow_mask_by": grow_mask_by},
+                title="VAE Encode for Inpaint",
+            )
+        )
+        links.append(_link(next_link, 32, 0, 33, 0, "IMAGE"))
+        next_link += 1
+        links.append(_link(next_link, 4, 2, 33, 1, "VAE"))
+        next_link += 1
+        links.append(_link(next_link, 34, 0, 33, 2, "MASK"))
+        next_link += 1
+        latent_ref: list = [33, 0]
+        try:
+            denoise = max(0.02, min(1.0, float(recipe.get("denoise") if recipe.get("denoise") not in (None, "") else 1.0)))
+        except (TypeError, ValueError):
+            denoise = 1.0
+        if not init_mask:
+            notes.append(
+                "Inpaint sin init_mask: la máscara se toma del canal alfa de init_image; usa una imagen con transparencia "
+                "o configura init_mask en la receta."
+            )
+    elif template == "upscale":
+        init_image = str(recipe.get("init_image") or "")
+        try:
+            upscale_factor = max(
+                1.0,
+                min(8.0, float(recipe.get("upscale_factor") if recipe.get("upscale_factor") not in (None, "") else 2.0)),
+            )
+        except (TypeError, ValueError):
+            upscale_factor = 2.0
+        nodes.append(_node(32, "LoadImage", {"image": init_image}, title="Imagen inicial (configúrala)"))
+        nodes.append(
+            _node(
+                35,
+                "ImageScaleBy",
+                {"image": [32, 0], "upscale_method": "lanczos", "scale_by": upscale_factor},
+                title="Upscale de imagen",
+            )
+        )
+        nodes.append(_node(33, "VAEEncode", {"pixels": [35, 0], "vae": [4, 2]}, title="VAE Encode"))
+        links.append(_link(next_link, 32, 0, 35, 0, "IMAGE"))
+        next_link += 1
+        links.append(_link(next_link, 35, 0, 33, 0, "IMAGE"))
+        next_link += 1
+        links.append(_link(next_link, 4, 2, 33, 1, "VAE"))
+        next_link += 1
+        latent_ref: list = [33, 0]
+        try:
+            denoise = max(0.02, min(1.0, float(recipe.get("denoise") if recipe.get("denoise") not in (None, "") else 0.3)))
+        except (TypeError, ValueError):
+            denoise = 0.3
     else:
         nodes.append(_node(5, "EmptyLatentImage", {"width": width, "height": height, "batch_size": batch}, title="Latente vacío"))
         latent_ref = [5, 0]
