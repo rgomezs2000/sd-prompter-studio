@@ -516,6 +516,8 @@ def resolve_recipe(project: dict, profile_id: str | None = None) -> dict:
     profile = get_profile(profile_id or project.get("profile") or "") or PROFILE_MAP["sdxl"]
     recipe = dict(project.get("recipe") or {})
     resolved = profile_defaults(profile["id"])
+    if recipe.get("workflow_template"):
+        resolved["workflow_template"] = str(recipe.get("workflow_template")).strip().lower()
     checkpoint_name = str(recipe.get("checkpoint") or "").strip()
     checkpoint_asset = find_checkpoint_asset(checkpoint_name) if checkpoint_name else None
     checkpoint_defaults = dict((checkpoint_asset or {}).get("recipe_defaults") or {})

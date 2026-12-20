@@ -619,7 +619,8 @@
     ["upscaler", "recipe-upscaler", "text"],
     ["adetailer", "recipe-adetailer", "text"],
     ["controlnet", "recipe-controlnet", "text"],
-    ["prediction", "recipe-prediction", "text"]
+    ["prediction", "recipe-prediction", "text"],
+    ["workflow_template", "recipe-workflow-template", "text"]
   ];
 
   function renderRecipeFields() {

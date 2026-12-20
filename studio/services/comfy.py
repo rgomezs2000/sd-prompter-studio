@@ -4,9 +4,16 @@ The Studio never executes the workflow.  The graph is built deterministically
 from the compiled prompt and the resolved recipe: checkpoint loader, LoRA
 loaders (model + CLIP chained), CLIP text encodes for both channels, empty
 latent, KSampler, VAE decode and save.  LoRA references are removed from the
-prompt text because they become nodes.  ADetailer, ControlNet, regional nodes
-and page execution are not generated in this first increment and are reported
-as manual configuration in ``notes``.
+prompt text because they become nodes.  Optional native additions:
+
+* ControlNet when the recipe declares a model (LoadImage is left empty for the
+  operator to load their control image);
+* ``workflow_template="hires"``: built-in ``LatentUpscaleBy`` (x1.5) plus a
+  second KSampler (denoise 0.45) before VAE decode.
+
+Third-party custom nodes are **not fabricated**: ADetailer, regional prompts,
+upscaler models and pages are reported honestly in ``notes`` and in the
+feature matrix (``comfyui_feature_matrix``), with the requirement they need.
 """
 
 from __future__ import annotations
@@ -15,6 +22,9 @@ import json
 import re
 
 LORA_TOKEN_RE = re.compile(r"<lora:[^>]+>", re.IGNORECASE)
+WORKFLOW_TEMPLATES = {"standard", "hires"}
+HIRES_SCALE = 1.5
+HIRES_DENOISE = 0.45
 
 SAMPLER_MAP = {
     "euler_a": "euler_ancestral",
@@ -39,6 +49,22 @@ SCHEDULER_MAP = {
 
 def _clean_lora_text(value: str) -> str:
     return re.sub(r"\s+", " ", LORA_TOKEN_RE.sub(" ", str(value or ""))).strip()
+
+
+def comfyui_feature_matrix(project: dict | None = None, recipe: dict | None = None) -> list[dict]:
+    """Declare what the deterministic ComfyUI export does and does not generate."""
+    return [
+        {"feature": "checkpoint", "supported": True, "notes": "CheckpointLoaderSimple con el checkpoint de la receta."},
+        {"feature": "loras", "supported": True, "notes": "LoraLoader encadenado en modelo y CLIP."},
+        {"feature": "embeddings", "supported": True, "notes": "Se insertan como texto; el web UI debe tener el embedding instalado."},
+        {"feature": "sampler", "supported": True, "notes": "KSampler con steps/CFG/semilla/sampler de la receta."},
+        {"feature": "controlnet", "supported": True, "optional": True, "notes": "Se genera si la receta declara un modelo; el nodo LoadImage queda vacío para que cargues tu imagen de control."},
+        {"feature": "hires_upscale", "supported": True, "optional": True, "notes": "Plantilla hires: LatentUpscaleBy ×1.5 (bilinear) + segundo KSampler (denoise 0.45)."},
+        {"feature": "adetailer", "supported": False, "requires": "ComfyUI-Impact-Pack u otro pack de detalle facial", "notes": "El campo adetailer queda en recipe.json; no se generan nodos de terceros."},
+        {"feature": "regional_prompts", "supported": False, "requires": "nodos regionales personalizados", "notes": "Las regiones se exportan por separado; el workflow no las conecta."},
+        {"feature": "upscaler_models", "supported": False, "requires": "nodos de upscale (Ultimate SD Upscale, ESRGAN…)", "notes": "El campo upscaler queda en recipe.json; la plantilla hires usa LatentUpscaleBy nativo."},
+        {"feature": "pages", "supported": False, "notes": "La ejecución/render de páginas no está integrada."},
+    ]
 
 
 def _node(node_id: int, class_type: str, inputs: dict, *, title: str = "") -> dict:
@@ -101,10 +127,41 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
     checkpoint = str(recipe.get("checkpoint") or "")
     notes = [
         "Workflow generado por SD Prompter Studio (adaptador experimental); no se ejecuta aquí.",
-        "ADetailer, regiones y páginas quedan como configuración manual en ComfyUI; ControlNet se genera cuando la receta declara un modelo.",
+        "Nodos de terceros (ADetailer, regional, upscaler de modelos) no se generan; consulta comfy/features.json y estas notas.",
     ]
+    template = str(recipe.get("workflow_template") or "standard").strip().lower()
+    if template not in WORKFLOW_TEMPLATES:
+        notes.append(f"Plantilla de workflow desconocida '{template}'; se usa 'standard'.")
+        template = "standard"
+    if template == "hires":
+        notes.append(
+            f"Plantilla hires: LatentUpscaleBy ×{HIRES_SCALE} (bilinear) + segundo KSampler con denoise "
+            f"{HIRES_DENOISE}; ajusta scale_by/denoise a tu modelo."
+        )
     if recipe.get("prediction"):
         notes.append(f"Variante de predicción de la receta: {recipe.get('prediction')} (revisa que el checkpoint coincida).")
+    adetailer = str(recipe.get("adetailer") or "").strip()
+    if adetailer:
+        notes.append(
+            f"ADetailer de la receta ('{adetailer}'): no se generan nodos de Impact Pack/ADetailer; "
+            "configúralo manualmente en ComfyUI. El valor queda en recipe.json."
+        )
+    upscaler = str(recipe.get("upscaler") or "").strip()
+    if upscaler:
+        if template == "hires":
+            notes.append(
+                f"Upscaler de la receta ('{upscaler}'): la plantilla hires usa el upscale latente nativo "
+                "LatentUpscaleBy, no ese modelo; añade un nodo de upscale si quieres usarlo."
+            )
+        else:
+            notes.append(
+                f"Upscaler de la receta ('{upscaler}'): no se genera nodo de upscale; usa la plantilla hires "
+                "para el upscale latente nativo o añade tu nodo."
+            )
+    if project.get("regions"):
+        notes.append("Prompting regional: las regiones se exportan en su archivo regional; el workflow no genera nodos regionales personalizados.")
+    if project.get("pages"):
+        notes.append("Páginas: no se ejecutan ni se convierten en nodos en esta versión.")
 
     nodes: list[dict] = []
     links: list[list] = []
@@ -223,9 +280,51 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
     links.append(_link(next_link, 5, 0, 3, 3, "LATENT"))
     next_link += 1
 
+    # Optional hires template: native LatentUpscaleBy + second KSampler.
+    decode_source: list = [3, 0]
+    if template == "hires":
+        nodes.append(
+            _node(
+                30,
+                "LatentUpscaleBy",
+                {"samples": [3, 0], "upscale_method": "bilinear", "scale_by": HIRES_SCALE},
+                title="Hires: LatentUpscaleBy",
+            )
+        )
+        links.append(_link(next_link, 3, 0, 30, 0, "LATENT"))
+        next_link += 1
+        nodes.append(
+            _node(
+                31,
+                "KSampler",
+                {
+                    "model": current_model,
+                    "positive": positive_ref,
+                    "negative": negative_ref,
+                    "latent_image": [30, 0],
+                    "seed": seed,
+                    "steps": steps,
+                    "cfg": cfg,
+                    "sampler_name": sampler_name,
+                    "scheduler": scheduler_name,
+                    "denoise": HIRES_DENOISE,
+                },
+                title="Hires KSampler",
+            )
+        )
+        links.append(_link(next_link, current_model[0], current_model[1], 31, 0, "MODEL"))
+        next_link += 1
+        links.append(_link(next_link, positive_ref[0], positive_ref[1], 31, 1, "CONDITIONING"))
+        next_link += 1
+        links.append(_link(next_link, negative_ref[0], negative_ref[1], 31, 2, "CONDITIONING"))
+        next_link += 1
+        links.append(_link(next_link, 30, 0, 31, 3, "LATENT"))
+        next_link += 1
+        decode_source = [31, 0]
+
     # 8: VAE decode, 9: save.
-    nodes.append(_node(8, "VAEDecode", {"samples": [3, 0], "vae": [4, 2]}, title="VAE Decode"))
-    links.append(_link(next_link, 3, 0, 8, 0, "LATENT"))
+    nodes.append(_node(8, "VAEDecode", {"samples": decode_source, "vae": [4, 2]}, title="VAE Decode"))
+    links.append(_link(next_link, decode_source[0], decode_source[1], 8, 0, "LATENT"))
     next_link += 1
     links.append(_link(next_link, 4, 2, 8, 1, "VAE"))
     next_link += 1
@@ -246,7 +345,13 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
         str(node["id"]): {"class_type": node["type"], "inputs": _api_inputs(node["inputs"])}
         for node in nodes
     }
-    return {"workflow": workflow, "api": api, "notes": notes}
+    return {
+        "workflow": workflow,
+        "api": api,
+        "notes": notes,
+        "template": template,
+        "features": comfyui_feature_matrix(project, recipe),
+    }
 
 
 def _api_inputs(inputs: dict) -> dict:
@@ -266,5 +371,13 @@ def comfyui_export_files(project: dict, prompt: dict, recipe: dict) -> dict[str,
         "comfy/workflow.json": (json.dumps(built["workflow"], ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
         "comfy/workflow_api.json": (json.dumps(built["api"], ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
         "comfy/notes.md": ("# ComfyUI (adaptador experimental)\n\n" + "\n".join(f"- {note}" for note in built["notes"]) + "\n").encode("utf-8"),
+        "comfy/features.json": (
+            json.dumps(
+                {"template": built["template"], "features": built["features"], "notes": built["notes"]},
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n"
+        ).encode("utf-8"),
     }
     return files

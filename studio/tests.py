@@ -2046,6 +2046,82 @@ class LauncherAndUpdateTests(StudioTestBase):
             self.assertNotIn("gradio", code_sources.lower())
 
 
+class ComfyTemplateAndFeaturesTests(StudioTestBase):
+    def _project(self, *, template="", adetailer="", upscaler=""):
+        project = self.create_project(title="Comfy templates")
+        project["recipe"] = {
+            "checkpoint": "model.safetensors",
+            "sampler": "euler_a",
+            "scheduler": "karras",
+            "steps": 28,
+            "cfg": 7,
+            "seed": 42,
+            "width": 1024,
+            "height": 1024,
+            "workflow_template": template,
+            "adetailer": adetailer,
+            "upscaler": upscaler,
+        }
+        project["raw_positive"] = "1girl, smile"
+        return project
+
+    def test_hires_template_uses_native_upscale_and_second_sampler(self):
+        from .services.comfy import build_comfyui_workflow, comfyui_export_files
+
+        project = self._project(template="hires")
+        compiled = compile_project(project)
+        recipe = resolve_recipe(project)
+        self.assertEqual(recipe.get("workflow_template"), "hires")
+        built = build_comfyui_workflow(project, compiled, recipe)
+        types = [node["type"] for node in built["workflow"]["nodes"]]
+        self.assertEqual(types.count("KSampler"), 2)
+        self.assertIn("LatentUpscaleBy", types)
+        self.assertEqual(built["template"], "hires")
+        self.assertEqual(built["api"]["31"]["inputs"]["latent_image"], ["30", 0])
+        self.assertEqual(built["api"]["30"]["inputs"]["samples"], ["3", 0])
+        self.assertEqual(built["api"]["3"]["inputs"]["denoise"], 1.0)
+        self.assertEqual(built["api"]["31"]["inputs"]["denoise"], 0.45)
+        upscale = next(node for node in built["workflow"]["nodes"] if node["type"] == "LatentUpscaleBy")
+        self.assertEqual(upscale["inputs"]["scale_by"], 1.5)
+        self.assertIn("30", built["api"])
+        self.assertIn("31", built["api"])
+        decode = next(node for node in built["workflow"]["nodes"] if node["type"] == "VAEDecode")
+        self.assertEqual(decode["inputs"]["samples"], [31, 0])
+        files = comfyui_export_files(project, compiled, recipe)
+        self.assertIn("comfy/features.json", files)
+        self.assertIn(b"LatentUpscaleBy", files["comfy/workflow.json"])
+
+    def test_features_declare_unsupported_third_party_nodes(self):
+        from .services.comfy import build_comfyui_workflow
+
+        project = self._project(adetailer="face_yolov8n.pt", upscaler="4x-UltraSharp")
+        project["regions"] = [{"id": "r1"}]
+        project["pages"] = [{"id": "p1"}]
+        compiled = compile_project(project)
+        recipe = resolve_recipe(project)
+        built = build_comfyui_workflow(project, compiled, recipe)
+        types = {node["type"] for node in built["workflow"]["nodes"]}
+        self.assertNotIn("FaceDetailer", types)
+        features = {item["feature"]: item for item in built["features"]}
+        self.assertFalse(features["adetailer"]["supported"])
+        self.assertFalse(features["regional_prompts"]["supported"])
+        self.assertFalse(features["upscaler_models"]["supported"])
+        self.assertFalse(features["pages"]["supported"])
+        self.assertTrue(features["controlnet"]["supported"])
+        self.assertTrue(features["hires_upscale"]["supported"])
+        notes = "\n".join(built["notes"])
+        self.assertIn("ADetailer", notes)
+        self.assertIn("Upscaler", notes)
+        self.assertIn("regional", notes)
+        self.assertIn("Páginas", notes)
+
+    def test_project_recipe_template_select_renders(self):
+        project = self.create_project()
+        page = self.client.get(f"/projects/{project['id']}/")
+        self.assertContains(page, 'id="recipe-workflow-template"')
+        self.assertContains(page, "workflow_template")
+
+
 class ComfySwarmExportTests(StudioTestBase):
     def _project_with_lora(self) -> dict:
         project = self.create_project(title="Comfy export")

@@ -245,10 +245,12 @@
               <div><label class="form-label" for="recipe-adetailer">{% tr "project.adetailer" %}</label><input class="form-control form-control-sm recipe-field" id="recipe-adetailer" data-recipe-key="adetailer" data-recipe-type="text"></div>
               <div><label class="form-label" for="recipe-controlnet">{% tr "project.controlnet" %}</label><input class="form-control form-control-sm recipe-field" id="recipe-controlnet" data-recipe-key="controlnet" data-recipe-type="text"></div>
               <div><label class="form-label" for="recipe-prediction">{% tr "project.prediction" %}</label><input class="form-control form-control-sm recipe-field" id="recipe-prediction" data-recipe-key="prediction" data-recipe-type="text" placeholder="epsilon / v_pred"></div>
+              <div><label class="form-label" for="recipe-workflow-template">{% tr "project.comfy_template" %}</label><select class="form-select form-select-sm recipe-field" id="recipe-workflow-template" data-recipe-key="workflow_template" data-recipe-type="text"><option value="">{% tr "project.comfy_template_standard" %}</option><option value="hires">{% tr "project.comfy_template_hires" %}</option></select></div>
             </div>
             <datalist id="asset-names"></datalist>
             <div class="small text-body-secondary d-none mt-1" id="recipe-defaults-hint"></div>
             <div class="small mt-1 d-none" id="recipe-profile-hint"></div>
+            <div class="small text-body-secondary mt-1">{% tr "project.comfy_template_hint" %}</div>
             <div class="row g-3 mt-2">
               <div class="col-12 col-xl-6">
                 <div class="d-flex justify-content-between align-items-center mb-2">
