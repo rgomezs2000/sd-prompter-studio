@@ -503,12 +503,16 @@
   var PROVIDER_TOKEN_KEYS = {
     civitai: "civitai_api_key",
     huggingface: "huggingface_token",
-    github: "github_token"
+    github: "github_token",
+    gitlab: "gitlab_token",
+    bitbucket: "bitbucket_token"
   };
   var PROVIDER_TOKEN_LABELS = {
     civitai: "CivitAI API key",
     huggingface: "Hugging Face token",
-    github: "GitHub token"
+    github: "GitHub token",
+    gitlab: "GitLab token",
+    bitbucket: "Bitbucket token"
   };
   var secretPresence = {};
 

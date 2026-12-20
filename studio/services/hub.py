@@ -60,18 +60,18 @@ PROVIDERS = [
     {
         "id": "gitlab",
         "label": "GitLab",
-        "search": False,
+        "search": True,
         "direct_download": False,
-        "kind": "enlace autorizado",
-        "notes": "Usar URL de archivo/release directa; la búsqueda API general no está integrada en esta fase.",
+        "kind": "repositorios / API oficial",
+        "notes": "Búsqueda por API de proyectos y descarga del primer archivo de modelo del repositorio (o el indicado por nombre). Token PRIVATE-TOKEN opcional para repos privados o más cuota.",
     },
     {
         "id": "bitbucket",
         "label": "Bitbucket",
-        "search": False,
+        "search": True,
         "direct_download": False,
-        "kind": "enlace autorizado",
-        "notes": "Usar URL de archivo/release directa o clonado autorizado.",
+        "kind": "repositorios / API oficial",
+        "notes": "Búsqueda por API de repositorios y descarga del primer archivo de modelo (o el indicado por nombre). Token Bearer opcional para repos privados o más cuota.",
     },
     {
         "id": "seaart",
@@ -251,6 +251,10 @@ def _api_headers(provider_id: str) -> dict:
         headers["Authorization"] = f"Bearer {creds['huggingface_token']}"
     if provider_id == "github" and creds.get("github_token"):
         headers["Authorization"] = f"Bearer {creds['github_token']}"
+    if provider_id == "gitlab" and creds.get("gitlab_token"):
+        headers["PRIVATE-TOKEN"] = creds["gitlab_token"]
+    if provider_id == "bitbucket" and creds.get("bitbucket_token"):
+        headers["Authorization"] = f"Bearer {creds['bitbucket_token']}"
     return headers
 
 
@@ -368,6 +372,62 @@ def search_provider(provider_id: str, query: str, limit: int = 10) -> dict:
                 }
             )
         return {"provider": provider_id, "results": results, "notes": notes}
+    if provider_id == "gitlab":
+        response = requests.get(
+            "https://gitlab.com/api/v4/projects",
+            params={"search": query, "simple": "true", "per_page": limit, "order_by": "star_count", "sort": "desc"},
+            headers=_api_headers(provider_id),
+            timeout=_requests_timeout(),
+        )
+        response.raise_for_status()
+        results = []
+        for item in response.json() if isinstance(response.json(), list) else []:
+            results.append(
+                {
+                    "id": str(item.get("id") or item.get("path_with_namespace") or ""),
+                    "title": item.get("path_with_namespace") or item.get("name") or "",
+                    "type": "repository",
+                    "creator": (item.get("namespace") or {}).get("path") or "",
+                    "adult": False,
+                    "url": item.get("web_url") or "",
+                    "version": item.get("default_branch") or "",
+                    "files": [],
+                    "description": item.get("description") or "",
+                    "stars": item.get("star_count"),
+                    "source": "GitLab",
+                }
+            )
+        return {"provider": provider_id, "results": results, "notes": notes}
+    if provider_id == "bitbucket":
+        safe_query = query.replace('"', "")
+        response = requests.get(
+            "https://api.bitbucket.org/2.0/repositories",
+            params={"q": f'name~"{safe_query}"', "pagelen": limit, "sort": "-updated_on"},
+            headers=_api_headers(provider_id),
+            timeout=_requests_timeout(),
+        )
+        response.raise_for_status()
+        results = []
+        values = (response.json() or {}).get("values") or []
+        for item in values:
+            full_name = item.get("full_name") or ""
+            owner = item.get("owner") or {}
+            links = item.get("links") or {}
+            results.append(
+                {
+                    "id": full_name,
+                    "title": full_name,
+                    "type": "repository",
+                    "creator": owner.get("username") or owner.get("nickname") or "",
+                    "adult": False,
+                    "url": (links.get("html") or {}).get("href") or f"https://bitbucket.org/{full_name}",
+                    "version": (item.get("mainbranch") or {}).get("name") or "",
+                    "files": [],
+                    "description": item.get("description") or "",
+                    "source": "Bitbucket",
+                }
+            )
+        return {"provider": provider_id, "results": results, "notes": notes}
     return {
         "provider": provider_id,
         "results": [],
@@ -434,6 +494,10 @@ def resolve_provider_download(
         return _resolve_huggingface(ref_id, filename_hint)
     if provider_id == "github":
         return _resolve_github(ref_id, filename_hint)
+    if provider_id == "gitlab":
+        return _resolve_gitlab(ref_id, filename_hint)
+    if provider_id == "bitbucket":
+        return _resolve_bitbucket(ref_id, filename_hint)
     if provider_id == "internetarchive":
         return _resolve_internetarchive(ref_id, filename_hint)
     raise ValueError("Resolución de descarga no disponible para este proveedor.")
@@ -574,6 +638,115 @@ def _resolve_github(full_name: str, filename_hint: str) -> dict:
     }
 
 
+def _resolve_gitlab(project_ref: str, filename_hint: str) -> dict:
+    ref = str(project_ref or "").strip().strip("/")
+    # Numeric project ids are used as-is; "group/project" is URL-encoded.
+    encoded_ref = ref if ref.isdigit() else quote(ref, safe="")
+    headers = _api_headers("gitlab")
+    project_response = requests.get(
+        f"https://gitlab.com/api/v4/projects/{encoded_ref}",
+        headers=headers,
+        timeout=_requests_timeout(),
+    )
+    project_response.raise_for_status()
+    project = project_response.json() or {}
+    branch = str(project.get("default_branch") or "main")
+    names: list[str] = []
+    page = "1"
+    for _ in range(5):
+        tree_response = requests.get(
+            f"https://gitlab.com/api/v4/projects/{encoded_ref}/repository/tree",
+            params={"ref": branch, "recursive": "true", "per_page": 100, "page": page},
+            headers=headers,
+            timeout=_requests_timeout(),
+        )
+        tree_response.raise_for_status()
+        items = tree_response.json()
+        if not isinstance(items, list) or not items:
+            break
+        names.extend(str(item.get("path") or "") for item in items if item.get("type") == "blob")
+        next_page = ""
+        try:
+            next_page = str(tree_response.headers.get("X-Next-Page") or "")
+        except AttributeError:
+            next_page = ""
+        if not next_page:
+            break
+        page = next_page
+    chosen = _pick_model_file(names, filename_hint)
+    if not chosen:
+        raise ValueError("El proyecto de GitLab no tiene archivos de modelo reconocibles (safetensors, ckpt, pt, bin, gguf…).")
+    license_value = ""
+    license_info = project.get("license")
+    if isinstance(license_info, dict):
+        license_value = str(license_info.get("name") or license_info.get("key") or "")
+    elif isinstance(license_info, str):
+        license_value = license_info
+    return {
+        "provider": "gitlab",
+        "url": (
+            f"https://gitlab.com/api/v4/projects/{encoded_ref}/repository/files/"
+            f"{quote(chosen, safe='')}/raw?ref={quote(branch, safe='')}"
+        ),
+        "filename": Path(chosen).name,
+        "display_name": f"{project.get('path_with_namespace') or project_ref} · {chosen}",
+        "license": license_value,
+        "adult": False,
+    }
+
+
+def _resolve_bitbucket(full_name: str, filename_hint: str) -> dict:
+    full_name = str(full_name or "").strip().strip("/")
+    if full_name.count("/") != 1:
+        raise ValueError("Referencia de Bitbucket inválida; usa el formato espacio/repositorio.")
+    encoded = quote(full_name, safe="/")
+    headers = _api_headers("bitbucket")
+    repo_response = requests.get(
+        f"https://api.bitbucket.org/2.0/repositories/{encoded}",
+        headers=headers,
+        timeout=_requests_timeout(),
+    )
+    repo_response.raise_for_status()
+    repo = repo_response.json() or {}
+    branch = str((repo.get("mainbranch") or {}).get("name") or "main")
+    names: list[str] = []
+    next_url = f"https://api.bitbucket.org/2.0/repositories/{encoded}/src/{quote(branch, safe='')}/"
+    pages = 0
+    while next_url and pages < 5:
+        list_response = requests.get(
+            next_url,
+            params={"pagelen": 100} if pages == 0 else None,
+            headers=headers,
+            timeout=_requests_timeout(),
+        )
+        list_response.raise_for_status()
+        payload = list_response.json() or {}
+        for item in payload.get("values") or []:
+            path = str(item.get("path") or "")
+            if path:
+                names.append(path)
+        next_url = str(payload.get("next") or "")
+        pages += 1
+    chosen = _pick_model_file(names, filename_hint)
+    if not chosen:
+        raise ValueError("El repositorio de Bitbucket no tiene archivos de modelo reconocibles (safetensors, ckpt, pt, bin, gguf…).")
+    license_value = ""
+    license_info = repo.get("license")
+    if isinstance(license_info, dict):
+        license_value = str(license_info.get("name") or license_info.get("key") or "")
+    return {
+        "provider": "bitbucket",
+        "url": (
+            f"https://api.bitbucket.org/2.0/repositories/{encoded}/src/"
+            f"{quote(branch, safe='')}/{quote(chosen, safe='/')}"
+        ),
+        "filename": Path(chosen).name,
+        "display_name": f"{full_name} · {chosen}",
+        "license": license_value,
+        "adult": False,
+    }
+
+
 def _resolve_internetarchive(identifier: str, filename_hint: str) -> dict:
     response = requests.get(
         f"https://archive.org/metadata/{quote(identifier, safe='')}",
@@ -690,9 +863,12 @@ def _open_download(url: str, headers: dict | None = None):
         _validate_download_url(current)
         request_headers = {"User-Agent": USER_AGENT}
         provider_id = provider_for_url(current)
-        if provider_id in {"civitai", "huggingface", "github"}:
+        if provider_id in {"civitai", "huggingface", "github", "gitlab", "bitbucket"}:
             provider_headers = _api_headers(provider_id)
             parsed = urlparse(current)
+            if provider_id in {"gitlab", "bitbucket"}:
+                # Raw file endpoints return content, not JSON; keep only auth headers.
+                provider_headers.pop("Accept", None)
             if provider_id == "github" and parsed.hostname == "api.github.com" and "/assets/" in parsed.path:
                 provider_headers["Accept"] = "application/octet-stream"
             request_headers.update(provider_headers)

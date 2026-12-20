@@ -2279,6 +2279,142 @@ class HardwareMatrixTests(StudioTestBase):
         self.assertContains(page, "hardware-matrix")
 
 
+class GitLabBitbucketProviderTests(StudioTestBase):
+    def test_search_gitlab_and_bitbucket_use_tokens(self):
+        from .services.hub import search_provider
+
+        save_provider_secrets({"gitlab_token": "gl-secret", "bitbucket_token": "bb-secret"})
+        gitlab_response = Mock()
+        gitlab_response.raise_for_status.return_value = None
+        gitlab_response.json.return_value = [
+            {
+                "id": 42,
+                "path_with_namespace": "group/models",
+                "name": "models",
+                "namespace": {"path": "group"},
+                "web_url": "https://gitlab.com/group/models",
+                "default_branch": "main",
+                "description": "Model repo",
+                "star_count": 5,
+            }
+        ]
+        with patch("studio.services.hub.requests.get", return_value=gitlab_response) as fake_get:
+            result = search_provider("gitlab", "models")
+        self.assertEqual(result["provider"], "gitlab")
+        self.assertEqual(result["results"][0]["title"], "group/models")
+        self.assertEqual(result["results"][0]["source"], "GitLab")
+        self.assertEqual(fake_get.call_args.kwargs["headers"].get("PRIVATE-TOKEN"), "gl-secret")
+        bitbucket_response = Mock()
+        bitbucket_response.raise_for_status.return_value = None
+        bitbucket_response.json.return_value = {
+            "values": [
+                {
+                    "full_name": "ws/repo",
+                    "owner": {"username": "ws"},
+                    "links": {"html": {"href": "https://bitbucket.org/ws/repo"}},
+                    "mainbranch": {"name": "main"},
+                    "description": "repo",
+                }
+            ]
+        }
+        with patch("studio.services.hub.requests.get", return_value=bitbucket_response) as fake_get:
+            result = search_provider("bitbucket", "repo")
+        self.assertEqual(result["results"][0]["id"], "ws/repo")
+        self.assertEqual(fake_get.call_args.kwargs["headers"].get("Authorization"), "Bearer bb-secret")
+        self.assertEqual(fake_get.call_args.kwargs["params"]["pagelen"], 10)
+
+    def test_resolve_gitlab_download(self):
+        from .services.hub import resolve_provider_download
+
+        save_provider_secrets({"gitlab_token": "gl-secret"})
+        project_response = Mock()
+        project_response.raise_for_status.return_value = None
+        project_response.json.return_value = {
+            "id": 42,
+            "path_with_namespace": "group/models",
+            "default_branch": "main",
+            "license": {"name": "MIT License"},
+        }
+        tree_response = Mock()
+        tree_response.raise_for_status.return_value = None
+        tree_response.headers = {}
+        tree_response.json.return_value = [
+            {"type": "blob", "path": "README.md"},
+            {"type": "blob", "path": "models/model.safetensors"},
+        ]
+        with patch("studio.services.hub.requests.get", side_effect=[project_response, tree_response]):
+            resolved = resolve_provider_download("gitlab", {"id": "42", "title": "group/models"})
+        self.assertEqual(resolved["provider"], "gitlab")
+        self.assertEqual(resolved["filename"], "model.safetensors")
+        self.assertIn("/projects/42/repository/files/models%2Fmodel.safetensors/raw", resolved["url"])
+        self.assertEqual(resolved["license"], "MIT License")
+
+    def test_resolve_bitbucket_download(self):
+        from .services.hub import resolve_provider_download
+
+        save_provider_secrets({"bitbucket_token": "bb-secret"})
+        repo_response = Mock()
+        repo_response.raise_for_status.return_value = None
+        repo_response.json.return_value = {"mainbranch": {"name": "main"}}
+        list_response = Mock()
+        list_response.raise_for_status.return_value = None
+        list_response.json.return_value = {"values": [{"path": "readme.txt"}, {"path": "model.safetensors"}], "next": ""}
+        with patch("studio.services.hub.requests.get", side_effect=[repo_response, list_response]) as fake_get:
+            resolved = resolve_provider_download("bitbucket", {"id": "ws/repo", "title": "ws/repo"})
+        self.assertEqual(resolved["provider"], "bitbucket")
+        self.assertEqual(resolved["filename"], "model.safetensors")
+        self.assertIn("api.bitbucket.org/2.0/repositories/ws/repo/src/main/model.safetensors", resolved["url"])
+        self.assertEqual(fake_get.call_args_list[0].kwargs["headers"].get("Authorization"), "Bearer bb-secret")
+
+    def test_open_download_attaches_gitlab_and_bitbucket_auth(self):
+        save_provider_secrets({"gitlab_token": "gl-secret", "bitbucket_token": "bb-secret"})
+
+        class FakeStream:
+            status_code = 200
+
+            def __init__(self):
+                self.headers = {"Content-Type": "application/octet-stream"}
+
+            def iter_content(self, chunk_size=65536):
+                return iter([b"data"])
+
+            def close(self):
+                return None
+
+            def raise_for_status(self):
+                return None
+
+            @property
+            def text(self):
+                return ""
+
+        class FakeSession:
+            def __init__(self):
+                self.calls = []
+
+            def get(self, url, **kwargs):
+                self.calls.append((url, kwargs.get("headers") or {}))
+                return FakeStream()
+
+            def close(self):
+                pass
+
+        session = FakeSession()
+        with patch("studio.services.hub._validate_download_url", return_value=None), patch(
+            "studio.services.hub.requests.Session", return_value=session
+        ):
+            response = hub_open_download("https://gitlab.com/api/v4/projects/42/repository/files/model.safetensors/raw?ref=main")
+            self.assertEqual(response.status_code, 200)
+            gitlab_headers = session.calls[0][1]
+            self.assertEqual(gitlab_headers.get("PRIVATE-TOKEN"), "gl-secret")
+            self.assertNotIn("Accept", gitlab_headers)
+            second = hub_open_download("https://api.bitbucket.org/2.0/repositories/ws/repo/src/main/model.safetensors")
+            self.assertEqual(second.status_code, 200)
+            bitbucket_headers = session.calls[-1][1]
+            self.assertEqual(bitbucket_headers.get("Authorization"), "Bearer bb-secret")
+            self.assertNotIn("Accept", bitbucket_headers)
+
+
 class HubLinkAssistantTests(StudioTestBase):
     def test_detect_link_routes(self):
         from .services.links import detect_link
@@ -2308,6 +2444,12 @@ class HubLinkAssistantTests(StudioTestBase):
         self.assertIn("MEGA", mega["guidance"]["es"])
         discord = detect_link("https://cdn.discordapp.com/attachments/1/2/model.safetensors")
         self.assertEqual(discord["provider"], "discord")
+        gitlab = detect_link("https://gitlab.com/group/models")
+        self.assertEqual(gitlab["route"], "api")
+        self.assertTrue(gitlab["suggest_search"])
+        bitbucket = detect_link("https://bitbucket.org/ws/repo")
+        self.assertEqual(bitbucket["route"], "api")
+        self.assertTrue(bitbucket["suggest_search"])
         unknown = detect_link("https://example.com/file.safetensors")
         self.assertFalse(unknown["recognized"])
         self.assertEqual(unknown["provider"], "generic")
