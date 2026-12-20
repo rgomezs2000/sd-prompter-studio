@@ -1582,6 +1582,55 @@ class HubProviderDownloadTests(StudioTestBase):
         self.assertEqual(blocked.json()["code"], "nsfw_gate_required")
 
 
+class AssetsServerSideTests(StudioTestBase):
+    def _upload(self, filename: str, name: str = "", content: bytes = b"x") -> dict:
+        upload = SimpleUploadedFile(filename, content, content_type="application/octet-stream")
+        response = self.client.post(
+            "/api/hub/upload/",
+            {"file": upload, "asset_type": "lora", "name": name},
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()["asset"]
+
+    def test_assets_endpoint_server_side_paging_search_and_order(self):
+        for index in range(25):
+            self._upload(f"model-{index:02d}.safetensors", name=f"Model {index:02d}", content=f"content-{index}".encode())
+        response = self.client.get("/api/assets/", {"draw": 1, "start": 0, "length": 10})
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = response.json()
+        self.assertEqual(payload["draw"], 1)
+        self.assertEqual(payload["recordsTotal"], 25)
+        self.assertEqual(payload["recordsFiltered"], 25)
+        self.assertEqual(len(payload["data"]), 10)
+        names = [item["name"] for item in payload["data"]]
+        self.assertEqual(names, sorted(names))
+        self.assertNotIn("stored_path", payload["data"][0])
+        self.assertNotIn("metadata", payload["data"][0])
+        page3 = self.client.get("/api/assets/", {"draw": 2, "start": 20, "length": 10}).json()
+        self.assertEqual(len(page3["data"]), 5)
+        searched = self.client.get(
+            "/api/assets/", {"draw": 3, "start": 0, "length": 10, "search[value]": "model-03"}
+        ).json()
+        self.assertEqual(searched["recordsTotal"], 25)
+        self.assertEqual(searched["recordsFiltered"], 1)
+        self.assertEqual(searched["data"][0]["name"], "Model 03")
+        desc = self.client.get(
+            "/api/assets/",
+            {"draw": 4, "start": 0, "length": 5, "order[0][column]": 1, "order[0][dir]": "desc"},
+        ).json()
+        desc_names = [item["name"] for item in desc["data"]]
+        self.assertEqual(desc_names, sorted(desc_names, reverse=True))
+        by_size = self.client.get(
+            "/api/assets/",
+            {"draw": 5, "start": 0, "length": 5, "order[0][column]": 3, "order[0][dir]": "asc"},
+        ).json()
+        sizes = [item["size"] for item in by_size["data"]]
+        self.assertEqual(sizes, sorted(sizes))
+        legacy = self.client.get("/api/assets/").json()
+        self.assertTrue(legacy["ok"])
+        self.assertEqual(legacy["count"], 25)
+
+
 class TaxonomyTests(StudioTestBase):
     def _taxonomy_from_api(self) -> dict:
         response = self.client.get("/api/taxonomy/")

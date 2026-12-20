@@ -29,78 +29,113 @@
     if (target) target.innerHTML = html ? '<div class="alert alert-' + ESC(type || "info") + ' py-2 mb-0">' + html + "</div>" : "";
   }
 
-  function assetRowHtml(asset) {
-    var flags = asset.content_flags || [];
+  function renderPreviewCell(data, type, row) {
+    var flags = row.content_flags || [];
     var adult = flags.indexOf("nsfw") !== -1 || flags.indexOf("adult") !== -1;
-    var preview = asset.preview && (!adult || window.STUDIO.nsfwAck)
-      ? '<img class="asset-preview' + (adult && window.STUDIO.blurThumbnails ? " blurred" : "") + '" src="/api/assets/' + encodeURIComponent(asset.id) + '/preview/" alt="">'
-      : '<span class="asset-preview"><i class="bi ' + (adult && asset.preview ? "bi-lock" : "bi-box") + '"></i></span>';
-    var profileOverrideCount = asset.profile_overrides ? Object.keys(asset.profile_overrides).length : 0;
-    var branchBadge = asset.prediction_variant === "vpred"
+    if (row.preview && (!adult || window.STUDIO.nsfwAck)) {
+      return '<img class="asset-preview' + (adult && window.STUDIO.blurThumbnails ? " blurred" : "") + '" src="/api/assets/' + encodeURIComponent(row.id) + '/preview/" alt="">';
+    }
+    return '<span class="asset-preview"><i class="bi ' + (adult && row.preview ? "bi-lock" : "bi-box") + '"></i></span>';
+  }
+
+  function renderNameCell(data, type, row) {
+    var flags = row.content_flags || [];
+    var adult = flags.indexOf("nsfw") !== -1 || flags.indexOf("adult") !== -1;
+    var profileOverrideCount = row.profile_overrides ? Object.keys(row.profile_overrides).length : 0;
+    var branchBadge = row.prediction_variant === "vpred"
       ? ' <span class="badge text-bg-warning" title="' + ESC(T("hub.branch_vpred_badge", "NoobAI v-pred")) + '">v-pred</span>'
-      : (asset.prediction_variant === "epsilon"
+      : (row.prediction_variant === "epsilon"
         ? ' <span class="badge text-bg-info" title="' + ESC(T("hub.branch_epsilon_badge", "NoobAI epsilon")) + '">ε</span>'
         : "");
-    var recommendedBadge = asset.recommended_profile
-      ? ' <span class="badge text-bg-secondary" title="' + ESC(T("hub.profile_suggested_badge", "Recommended profile")) + '">' + ESC(asset.recommended_profile) + "</span>"
+    var recommendedBadge = row.recommended_profile
+      ? ' <span class="badge text-bg-secondary" title="' + ESC(T("hub.profile_suggested_badge", "Recommended profile")) + '">' + ESC(row.recommended_profile) + "</span>"
       : "";
-    return '<tr data-asset-id="' + ESC(asset.id) + '">' +
-      "<td>" + preview + "</td>" +
-      '<td><div class="asset-name">' + ESC(asset.name || asset.filename || "") +
-      (profileOverrideCount && asset.type === "checkpoint" ? ' <span class="badge text-bg-info">' + ESC(T("hub.profile_overrides_badge", "Profile")) + "</span>" : "") +
+    return '<div class="asset-name">' + ESC(row.name || row.filename || "") +
+      (profileOverrideCount && row.type === "checkpoint" ? ' <span class="badge text-bg-info">' + ESC(T("hub.profile_overrides_badge", "Profile")) + "</span>" : "") +
       branchBadge +
       recommendedBadge +
       "</div>" +
       (adult && window.STUDIO.showContentFlags ? '<span class="badge text-bg-danger">' + ESC(T("hub.adult_badge", "Adult")) + "</span> " : "") +
-      '<div class="asset-meta">' + ESC((asset.sha256 || "").slice(0, 12)) + "</div></td>" +
-      "<td><code>" + ESC(asset.type || "") + "</code></td>" +
-      '<td data-order="' + ESC(asset.size || 0) + '">' + ESC(window.Studio.formatBytes(asset.size)) + "</td>" +
-      "<td>" + ESC(asset.provider || "") + "</td>" +
-      "<td>" + ESC(asset.license || "—") + "</td>" +
-      '<td class="text-end text-nowrap">' +
-      (asset.type === "checkpoint" ? '<button class="btn btn-sm btn-outline-info" type="button" data-profile-asset="' + ESC(asset.id) + '" title="' + ESC(T("hub.checkpoint_profile", "Checkpoint profile")) + '"><i class="bi bi-sliders2"></i></button> ' : "") +
-      (asset.preview ? '<button class="btn btn-sm btn-outline-secondary" type="button" data-preview-asset="' + ESC(asset.id) + '" title="' + ESC(asset.name || "") + '"><i class="bi ' + (adult && !window.STUDIO.nsfwAck ? "bi-shield-lock" : "bi-eye") + '"></i></button> ' : "") +
-      '<button class="btn btn-sm btn-outline-danger" type="button" data-delete-asset="' + ESC(asset.id) + '"><i class="bi bi-trash"></i></button>' +
-      "</td></tr>";
+      '<div class="asset-meta">' + ESC((row.sha256 || "").slice(0, 12)) + "</div>";
   }
 
-  async function loadAssets() {
-    try {
-      var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.assets);
-      var assets = data.assets || [];
-      assetMap = {};
-      assets.forEach(function (asset) { assetMap[asset.id] = asset; });
-      byId("asset-count").textContent = String(assets.length);
-      var jq = window.jQuery;
-      // Destroy DataTables before replacing rows: destroying after replacing the
-      // tbody restores the old cached rows and hides newly added assets.
-      if (jq && jq.fn && jq.fn.DataTable && jq.fn.DataTable.isDataTable("#assets-table")) {
-        jq("#assets-table").DataTable().destroy();
-      }
-      byId("assets-table-body").innerHTML = assets.map(assetRowHtml).join("");
-      byId("assets-empty").classList.toggle("d-none", assets.length > 0);
-      if (jq && jq.fn && jq.fn.DataTable) {
-        table = jq("#assets-table").DataTable({
-          order: [[1, "asc"]],
-          pageLength: 10,
-          lengthMenu: [5, 10, 25, 50],
-          columnDefs: [{ orderable: false, targets: [0, 6] }],
-          language: {
-            search: T("common.search", "Search") + ":",
-            lengthMenu: "_MENU_",
-            emptyTable: T("common.dt_empty", "No data available in table"),
-            zeroRecords: T("common.dt_zero", "No matching records found"),
-            info: T("common.dt_info", "Showing _START_ to _END_ of _TOTAL_ entries"),
-            infoEmpty: T("common.dt_info_empty", "Showing 0 to 0 of 0 entries"),
-            infoFiltered: T("common.dt_info_filtered", "(filtered from _MAX_ total entries)"),
-            loadingRecords: T("common.dt_loading", "Loading…"),
-            paginate: { first: "«", last: "»", next: "›", previous: "‹" }
-          }
-        });
-      }
-    } catch (error) {
-      message(ESC(error.message), "danger");
+  function renderTypeCell(data) {
+    return "<code>" + ESC(data || "") + "</code>";
+  }
+
+  function renderSizeCell(data) {
+    return ESC(window.Studio.formatBytes(data));
+  }
+
+  function renderLicenseCell(data) {
+    return ESC(data || "—");
+  }
+
+  function renderActionsCell(data, type, row) {
+    var flags = row.content_flags || [];
+    var adult = flags.indexOf("nsfw") !== -1 || flags.indexOf("adult") !== -1;
+    return '<div class="text-end text-nowrap">' +
+      (row.type === "checkpoint" ? '<button class="btn btn-sm btn-outline-info" type="button" data-profile-asset="' + ESC(row.id) + '" title="' + ESC(T("hub.checkpoint_profile", "Checkpoint profile")) + '"><i class="bi bi-sliders2"></i></button> ' : "") +
+      (row.preview ? '<button class="btn btn-sm btn-outline-secondary" type="button" data-preview-asset="' + ESC(row.id) + '" title="' + ESC(row.name || "") + '"><i class="bi ' + (adult && !window.STUDIO.nsfwAck ? "bi-shield-lock" : "bi-eye") + '"></i></button> ' : "") +
+      '<button class="btn btn-sm btn-outline-danger" type="button" data-delete-asset="' + ESC(row.id) + '"><i class="bi bi-trash"></i></button>' +
+      "</div>";
+  }
+
+  function initAssetsTable() {
+    var jq = window.jQuery;
+    if (!jq || !jq.fn || !jq.fn.DataTable) return;
+    if (jq.fn.DataTable.isDataTable("#assets-table")) {
+      table.ajax.reload(null, false);
+      return;
     }
+    table = jq("#assets-table").DataTable({
+      serverSide: true,
+      processing: true,
+      ajax: {
+        url: window.STUDIO.urls.assets,
+        dataSrc: function (payload) {
+          (payload.data || []).forEach(function (asset) { assetMap[asset.id] = asset; });
+          var count = payload.recordsTotal;
+          var countEl = byId("asset-count");
+          if (countEl) countEl.textContent = String(count);
+          var empty = byId("assets-empty");
+          if (empty) empty.classList.toggle("d-none", count > 0);
+          return payload.data || [];
+        },
+        error: function () {
+          var empty = byId("assets-empty");
+          if (empty) empty.classList.remove("d-none");
+          message(ESC(T("hub.catalog_load_error", "The catalog could not be loaded.")), "danger");
+        }
+      },
+      order: [[1, "asc"]],
+      pageLength: 10,
+      lengthMenu: [5, 10, 25, 50],
+      columns: [
+        { data: "id", orderable: false, render: renderPreviewCell },
+        { data: "name", render: renderNameCell },
+        { data: "type", render: renderTypeCell },
+        { data: "size", render: renderSizeCell },
+        { data: "provider" },
+        { data: "license", render: renderLicenseCell },
+        { data: "id", orderable: false, render: renderActionsCell }
+      ],
+      language: {
+        search: T("common.search", "Search") + ":",
+        lengthMenu: "_MENU_",
+        emptyTable: T("common.dt_empty", "No data available in table"),
+        zeroRecords: T("common.dt_zero", "No matching records found"),
+        info: T("common.dt_info", "Showing _START_ to _END_ of _TOTAL_ entries"),
+        infoEmpty: T("common.dt_info_empty", "Showing 0 to 0 of 0 entries"),
+        infoFiltered: T("common.dt_info_filtered", "(filtered from _MAX_ total entries)"),
+        loadingRecords: T("common.dt_loading", "Loading…"),
+        paginate: { first: "«", last: "»", next: "›", previous: "‹" }
+      }
+    });
+  }
+
+  function loadAssets() {
+    initAssetsTable();
   }
 
   function setBusy(button, busy) {

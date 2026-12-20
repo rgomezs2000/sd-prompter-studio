@@ -1025,11 +1025,62 @@ def api_hub_local(request):
     return JsonResponse({"ok": True, **result})
 
 
+ASSET_COLUMN_KEYS = {1: "name", 2: "type", 3: "size", 4: "provider", 5: "license"}
+
+
 @require_GET
 @json_api(("GET",))
 def api_assets(request):
-    assets = list_assets(request.GET.get("type", ""), request.GET.get("q", ""))
-    return JsonResponse({"ok": True, "assets": assets, "count": len(assets)})
+    if request.GET.get("draw") is None:
+        assets = list_assets(request.GET.get("type", ""), request.GET.get("q", ""))
+        return JsonResponse({"ok": True, "assets": assets, "count": len(assets)})
+    # DataTables server-side processing: the local catalog can grow large and
+    # must stay usable under the 4 GB budget (paged, searched and ordered on
+    # the server; no database involved).
+    base = load_catalog()
+    asset_type = request.GET.get("type", "").strip()
+    if asset_type:
+        base = [item for item in base if item.get("type") == asset_type]
+    total = len(base)
+    query = (request.GET.get("search[value]") or "").strip().lower()
+    if query:
+        base = [item for item in base if query in json.dumps(item, ensure_ascii=False).lower()]
+    filtered_total = len(base)
+    try:
+        order_column = int(request.GET.get("order[0][column]", 1))
+    except (TypeError, ValueError):
+        order_column = 1
+    direction = str(request.GET.get("order[0][dir]") or "asc").lower()
+    key_name = ASSET_COLUMN_KEYS.get(order_column)
+    if key_name:
+        def _sort_key(item):
+            value = item.get(key_name)
+            if isinstance(value, (int, float)):
+                return (0, value)
+            return (1, str(value or "").lower())
+
+        base.sort(key=_sort_key, reverse=direction == "desc")
+    try:
+        start = max(0, int(request.GET.get("start", 0)))
+    except (TypeError, ValueError):
+        start = 0
+    try:
+        length = int(request.GET.get("length", 10))
+    except (TypeError, ValueError):
+        length = 10
+    length = total if length == -1 else max(1, min(200, length))
+    try:
+        draw = int(request.GET.get("draw", 1))
+    except (TypeError, ValueError):
+        draw = 1
+    return JsonResponse(
+        {
+            "draw": draw,
+            "recordsTotal": total,
+            "recordsFiltered": filtered_total,
+            "data": [public_asset(item) for item in base[start : start + length]],
+        }
+    )
 
 
 @require_http_methods(["DELETE"])
