@@ -36,10 +36,20 @@
       ? '<img class="asset-preview' + (adult && window.STUDIO.blurThumbnails ? " blurred" : "") + '" src="/api/assets/' + encodeURIComponent(asset.id) + '/preview/" alt="">'
       : '<span class="asset-preview"><i class="bi ' + (adult && asset.preview ? "bi-lock" : "bi-box") + '"></i></span>';
     var profileOverrideCount = asset.profile_overrides ? Object.keys(asset.profile_overrides).length : 0;
+    var branchBadge = asset.prediction_variant === "vpred"
+      ? ' <span class="badge text-bg-warning" title="' + ESC(T("hub.branch_vpred_badge", "NoobAI v-pred")) + '">v-pred</span>'
+      : (asset.prediction_variant === "epsilon"
+        ? ' <span class="badge text-bg-info" title="' + ESC(T("hub.branch_epsilon_badge", "NoobAI epsilon")) + '">ε</span>'
+        : "");
+    var recommendedBadge = asset.recommended_profile
+      ? ' <span class="badge text-bg-secondary" title="' + ESC(T("hub.profile_suggested_badge", "Recommended profile")) + '">' + ESC(asset.recommended_profile) + "</span>"
+      : "";
     return '<tr data-asset-id="' + ESC(asset.id) + '">' +
       "<td>" + preview + "</td>" +
       '<td><div class="asset-name">' + ESC(asset.name || asset.filename || "") +
       (profileOverrideCount && asset.type === "checkpoint" ? ' <span class="badge text-bg-info">' + ESC(T("hub.profile_overrides_badge", "Profile")) + "</span>" : "") +
+      branchBadge +
+      recommendedBadge +
       "</div>" +
       (adult && window.STUDIO.showContentFlags ? '<span class="badge text-bg-danger">' + ESC(T("hub.adult_badge", "Adult")) + "</span> " : "") +
       '<div class="asset-meta">' + ESC((asset.sha256 || "").slice(0, 12)) + "</div></td>" +
@@ -460,8 +470,51 @@
       input.value = String(value);
       input.disabled = !has;
     });
+    var variantSelect = byId("asset-prediction-variant");
+    if (variantSelect) variantSelect.value = asset.prediction_variant === "epsilon" || asset.prediction_variant === "vpred" ? asset.prediction_variant : "";
+    var profileSelect = byId("asset-recommended-profile");
+    if (profileSelect) profileSelect.value = asset.recommended_profile || "";
+    var defaults = asset.recipe_defaults || {};
+    setField("asset-default-sampler", defaults.sampler);
+    setField("asset-default-scheduler", defaults.scheduler);
+    setField("asset-default-steps", defaults.steps);
+    setField("asset-default-cfg", defaults.cfg);
     assetProfileMessage("");
     window.bootstrap.Modal.getOrCreateInstance(modalEl).show();
+  }
+
+  function setField(id, value) {
+    var input = byId(id);
+    if (input) input.value = value === undefined || value === null ? "" : String(value);
+  }
+
+  function collectAssetDefaults() {
+    var result = {};
+    var sampler = String(byId("asset-default-sampler") ? byId("asset-default-sampler").value || "" : "").trim();
+    var scheduler = String(byId("asset-default-scheduler") ? byId("asset-default-scheduler").value || "" : "").trim();
+    var stepsRaw = String(byId("asset-default-steps") ? byId("asset-default-steps").value || "" : "").trim();
+    var cfgRaw = String(byId("asset-default-cfg") ? byId("asset-default-cfg").value || "" : "").trim();
+    if (sampler) result.sampler = sampler;
+    if (scheduler) result.scheduler = scheduler;
+    if (stepsRaw) {
+      var steps = Number(stepsRaw);
+      if (!Number.isFinite(steps) || Math.round(steps) !== steps || steps < 1 || steps > 200) {
+        throw new Error(T("hub.checkpoint_profile_invalid", "Enter a valid value for:") + " steps");
+      }
+      result.steps = Math.round(steps);
+    }
+    if (cfgRaw) {
+      var cfg = Number(cfgRaw);
+      if (!Number.isFinite(cfg) || cfg <= 0 || cfg > 50) {
+        throw new Error(T("hub.checkpoint_profile_invalid", "Enter a valid value for:") + " CFG");
+      }
+      result.cfg = Math.round(cfg * 100) / 100;
+    }
+    var variantSelect = byId("asset-prediction-variant");
+    var variant = variantSelect ? variantSelect.value : "";
+    if (variant === "vpred") result.prediction = "v_pred";
+    else if (variant === "epsilon") result.prediction = "epsilon";
+    return result;
   }
 
   function collectAssetOverrides() {
@@ -497,6 +550,7 @@
     if (!profileAssetId) return;
     var modalEl = byId("asset-profile-modal");
     var overrides = {};
+    var payload = {};
     if (clear) {
       if (window.Swal) {
         var confirm = await Swal.fire({
@@ -510,9 +564,19 @@
         });
         if (!confirm.isConfirmed) return;
       }
+      payload.profile_overrides = {};
+      payload.prediction_variant = "";
+      payload.recommended_profile = "";
+      payload.recipe_defaults = {};
     } else {
       try {
         overrides = collectAssetOverrides();
+        payload.profile_overrides = overrides;
+        payload.recipe_defaults = collectAssetDefaults();
+        var variantSelect = byId("asset-prediction-variant");
+        payload.prediction_variant = variantSelect ? variantSelect.value : "";
+        var profileSelect = byId("asset-recommended-profile");
+        payload.recommended_profile = profileSelect ? profileSelect.value : "";
       } catch (error) {
         assetProfileMessage(ESC(error.message), "danger");
         return;
@@ -521,7 +585,7 @@
     var saveButton = byId("save-asset-profile");
     setBusy(saveButton, true);
     try {
-      await window.Studio.apiFetch("PUT", assetProfileUrl(profileAssetId), { profile_overrides: overrides });
+      await window.Studio.apiFetch("PUT", assetProfileUrl(profileAssetId), payload);
       if (modalEl && window.bootstrap) window.bootstrap.Modal.getOrCreateInstance(modalEl).hide();
       await loadAssets();
       profileAssetId = null;

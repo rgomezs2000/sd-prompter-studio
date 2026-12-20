@@ -111,6 +111,86 @@ def infer_asset_type(filename: str, parent_name: str = "") -> str:
     return "other"
 
 
+# --- NoobAI-XL branch detection and per-checkpoint recipe hints -------------
+# Filename heuristics only: the Studio never loads the model.  Values are
+# curated orientation data and remain editable per asset from the Hub UI.
+
+NOOBAI_MARKERS = ("noobai", "noob ai", "noob-ai", "nai-xl", "nobara")
+VPRED_MARKERS = ("vpred", "v-pred", "v_pred", "v pred", "vp1")
+EPSILON_MARKERS = ("epsilon", "eps", "1.1", "0.5", "0.7", "0.8")
+
+
+def detect_noobai_branch(name: str) -> str:
+    """Return ``"epsilon"``, ``"vpred"`` or ``""`` from a checkpoint name."""
+    text = str(name or "").lower()
+    if not any(marker in text for marker in NOOBAI_MARKERS):
+        return ""
+    if any(marker in text for marker in VPRED_MARKERS):
+        return "vpred"
+    if any(marker in text for marker in EPSILON_MARKERS):
+        return "epsilon"
+    return ""
+
+
+def recommended_profile_for_checkpoint(name: str) -> str:
+    """Best-effort profile suggestion from a checkpoint name ("" if unknown)."""
+    text = str(name or "").lower()
+    if any(marker in text for marker in NOOBAI_MARKERS):
+        return "sdxl_noobai"
+    if "illustrious" in text:
+        return "sdxl_illustrious"
+    if "pony" in text:
+        return "sdxl_pony"
+    if "animagine" in text:
+        return "sdxl_animagine"
+    return ""
+
+
+def recipe_defaults_for_checkpoint(name: str, branch: str = "") -> dict:
+    """Suggested sampler/CFG defaults for known checkpoints.
+
+    Orientation only: the compiler applies them as defaults when the project
+    recipe leaves the field empty, with provenance recorded; explicit author
+    values always win.  NoobAI v-pred and epsilon use different CFG ranges.
+    """
+    if branch == "vpred":
+        return {"sampler": "euler_a", "scheduler": "karras", "steps": 28, "cfg": 4.0, "prediction": "v_pred"}
+    if branch == "epsilon":
+        return {"sampler": "euler_a", "scheduler": "karras", "steps": 28, "cfg": 7.0, "prediction": "epsilon"}
+    return {}
+
+
+def normalize_recipe_defaults(value: Any) -> dict:
+    """Sanitize an operator-provided recipe defaults dict for storage."""
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, Any] = {}
+    sampler = str(value.get("sampler") or "").strip()
+    scheduler = str(value.get("scheduler") or "").strip()
+    if sampler:
+        result["sampler"] = sampler[:40]
+    if scheduler:
+        result["scheduler"] = scheduler[:40]
+    try:
+        steps = int(value.get("steps"))
+        if 1 <= steps <= 200:
+            result["steps"] = steps
+    except (TypeError, ValueError):
+        pass
+    try:
+        cfg = float(value.get("cfg"))
+        if 0 < cfg <= 50:
+            result["cfg"] = round(cfg, 2)
+    except (TypeError, ValueError):
+        pass
+    prediction = str(value.get("prediction") or "").strip().lower()
+    if prediction == "vpred":
+        prediction = "v_pred"
+    if prediction in {"epsilon", "v_pred"}:
+        result["prediction"] = prediction
+    return result
+
+
 def _asset_dir(asset_type: str) -> Path:
     asset_type = asset_type if asset_type in ASSET_TYPES else "other"
     path = settings.STUDIO_ASSETS_DIR / asset_type
@@ -162,6 +242,9 @@ def _base_record(
         "verified_at": _utc_now(),
         "content_flags": [],
         "profile_overrides": {},
+        "prediction_variant": "",
+        "recommended_profile": "",
+        "recipe_defaults": {},
         "metadata": metadata,
     }
 
@@ -228,6 +311,12 @@ def register_existing_file(
         license=license,
         metadata=metadata,
     )
+    if asset_type == "checkpoint":
+        lookup_name = f"{display_name} {filename}"
+        branch = detect_noobai_branch(lookup_name)
+        record["prediction_variant"] = branch
+        record["recommended_profile"] = recommended_profile_for_checkpoint(lookup_name)
+        record["recipe_defaults"] = recipe_defaults_for_checkpoint(lookup_name, branch)
     if preview_path and preview_path.is_file():
         record["preview"] = _store_preview(record["id"], preview_path)
     catalog.append(record)
@@ -336,7 +425,8 @@ def find_checkpoint_asset(checkpoint: str) -> dict | None:
 
     Matching is best effort and case-insensitive against the stored filename,
     display name and filename stem.  If several assets share a name, the most
-    recently registered one wins; no file is executed or loaded.
+    recently registered one wins; no file is executed or loaded.  Used for
+    per-checkpoint profile overrides, prediction variants and recipe defaults.
     """
     target = str(checkpoint or "").strip()
     if not target:
@@ -344,7 +434,7 @@ def find_checkpoint_asset(checkpoint: str) -> dict | None:
     target_names = {target.lower(), Path(target).name.lower()}
     matches: list[dict] = []
     for item in load_catalog():
-        if item.get("type") != "checkpoint" or not item.get("profile_overrides"):
+        if item.get("type") != "checkpoint":
             continue
         filename = str(item.get("filename") or "")
         names = {
@@ -420,6 +510,16 @@ def update_asset(asset_id: str, patch: dict) -> dict | None:
             for key in ("name", "license", "license_accepted", "trigger_words", "tags", "content_flags", "preview", "metadata", "type", "profile_overrides"):
                 if key in patch:
                     item[key] = patch[key]
+            if "prediction_variant" in patch:
+                value = str(patch.get("prediction_variant") or "")
+                item["prediction_variant"] = value if value in {"epsilon", "vpred"} else ""
+            if "recommended_profile" in patch:
+                value = str(patch.get("recommended_profile") or "")
+                from .profiles import get_profile
+
+                item["recommended_profile"] = value if get_profile(value) else ""
+            if "recipe_defaults" in patch:
+                item["recipe_defaults"] = normalize_recipe_defaults(patch.get("recipe_defaults"))
             save_catalog(catalog)
             return item
     return None

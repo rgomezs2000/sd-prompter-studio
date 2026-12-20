@@ -36,6 +36,8 @@ def _settings_text(recipe: dict, profile: dict | None) -> str:
     ]
     if recipe.get("vae"):
         parts.append(f"VAE: {recipe['vae']}")
+    if recipe.get("prediction"):
+        parts.append(f"Prediction: {recipe['prediction']}")
     if recipe.get("encoder"):
         parts.append(f"Text encoder: {recipe['encoder']}")
     if recipe.get("upscaler"):
@@ -61,7 +63,7 @@ def _settings_text(recipe: dict, profile: dict | None) -> str:
     return ", ".join(parts) + "\n"
 
 
-def _report(prompt: dict, project: dict) -> str:
+def _report(prompt: dict, project: dict, recipe: dict) -> str:
     lines = [
         f"# Informe de exportación — {project.get('title') or project.get('id')}",
         "",
@@ -72,21 +74,38 @@ def _report(prompt: dict, project: dict) -> str:
         f"- Tokens estimados: {prompt.get('tokens', {}).get('estimated')} / {prompt.get('tokens', {}).get('limit')}",
         f"- Generado: {datetime.now(timezone.utc).isoformat(timespec='seconds')}",
         "",
-        "## Prompt positivo",
-        "",
-        "```text",
-        prompt.get("positive", ""),
-        "```",
-        "",
-        "## Prompt negativo",
-        "",
-        "```text",
-        prompt.get("negative", ""),
-        "```",
-        "",
-        "## Diagnósticos",
+        "## Receta y defaults aplicados",
         "",
     ]
+    defaults = recipe.get("defaults_applied") or {}
+    if not defaults:
+        lines.append("- Sin defaults aplicados por checkpoint; se usan los valores del proyecto y del perfil.")
+    for field, source in sorted(defaults.items()):
+        lines.append(f"- `{field}` ← {source} (sugerencia; el valor explícito del proyecto siempre tiene prioridad)")
+    if recipe.get("checkpoint_prediction_variant"):
+        lines.append(
+            f"- Checkpoint NoobAI-XL rama `{recipe.get('checkpoint_prediction_variant')}` "
+            f"(predicción declarada en la receta: `{recipe.get('prediction') or '—'}`)."
+        )
+    lines.extend(
+        [
+            "",
+            "## Prompt positivo",
+            "",
+            "```text",
+            prompt.get("positive", ""),
+            "```",
+            "",
+            "## Prompt negativo",
+            "",
+            "```text",
+            prompt.get("negative", ""),
+            "```",
+            "",
+            "## Diagnósticos",
+            "",
+        ]
+    )
     if not prompt.get("diagnostics"):
         lines.append("Sin diagnósticos.")
     for item in prompt.get("diagnostics", []):
@@ -159,7 +178,7 @@ def export_project_zip(project: dict) -> tuple[bytes, str]:
         "negative.txt": (prompt.get("negative", "") + "\n").encode("utf-8"),
         "recipe.json": (json.dumps(recipe, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
         "settings.txt": settings_text.encode("utf-8"),
-        "report.md": _report(prompt, project).encode("utf-8"),
+        "report.md": _report(prompt, project, recipe).encode("utf-8"),
         "project.json": (json.dumps(project, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
     }
     if page_plan and page_plan.get("pages"):

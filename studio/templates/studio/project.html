@@ -199,8 +199,10 @@
               <div><label class="form-label" for="recipe-upscaler">{% tr "project.upscaler" %}</label><input class="form-control form-control-sm recipe-field" id="recipe-upscaler" data-recipe-key="upscaler" data-recipe-type="text"></div>
               <div><label class="form-label" for="recipe-adetailer">{% tr "project.adetailer" %}</label><input class="form-control form-control-sm recipe-field" id="recipe-adetailer" data-recipe-key="adetailer" data-recipe-type="text"></div>
               <div><label class="form-label" for="recipe-controlnet">{% tr "project.controlnet" %}</label><input class="form-control form-control-sm recipe-field" id="recipe-controlnet" data-recipe-key="controlnet" data-recipe-type="text"></div>
+              <div><label class="form-label" for="recipe-prediction">{% tr "project.prediction" %}</label><input class="form-control form-control-sm recipe-field" id="recipe-prediction" data-recipe-key="prediction" data-recipe-type="text" placeholder="epsilon / v_pred"></div>
             </div>
             <datalist id="asset-names"></datalist>
+            <div class="small text-body-secondary d-none mt-1" id="recipe-defaults-hint"></div>
             <div class="row g-3 mt-2">
               <div class="col-12 col-xl-6">
                 <div class="d-flex justify-content-between align-items-center mb-2">

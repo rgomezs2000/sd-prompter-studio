@@ -410,11 +410,24 @@ def resolve_recipe(project: dict, profile_id: str | None = None) -> dict:
     profile = get_profile(profile_id or project.get("profile") or "") or PROFILE_MAP["sdxl"]
     recipe = dict(project.get("recipe") or {})
     resolved = profile_defaults(profile["id"])
-    for key in ("sampler", "scheduler", "steps", "cfg", "width", "height", "checkpoint", "vae", "encoder", "seed", "upscaler", "adetailer", "controlnet"):
-        if key in recipe and recipe[key] not in (None, ""):
-            resolved[key] = recipe[key]
+    checkpoint_name = str(recipe.get("checkpoint") or "").strip()
+    checkpoint_asset = find_checkpoint_asset(checkpoint_name) if checkpoint_name else None
+    checkpoint_defaults = dict((checkpoint_asset or {}).get("recipe_defaults") or {})
+    defaults_applied: dict[str, str] = {}
+    for key in ("sampler", "scheduler", "steps", "cfg", "width", "height", "checkpoint", "vae", "encoder", "seed", "upscaler", "adetailer", "controlnet", "prediction"):
+        explicit = recipe.get(key)
+        if explicit not in (None, ""):
+            resolved[key] = explicit
+            continue
+        if checkpoint_defaults.get(key) not in (None, ""):
+            resolved[key] = checkpoint_defaults[key]
+            defaults_applied[key] = f"checkpoint:{checkpoint_name}"
         elif key not in resolved:
             resolved[key] = recipe.get(key)
+    if checkpoint_asset and checkpoint_asset.get("prediction_variant") and not resolved.get("prediction"):
+        variant = "v_pred" if checkpoint_asset.get("prediction_variant") == "vpred" else "epsilon"
+        resolved["prediction"] = variant
+        defaults_applied["prediction"] = f"checkpoint:{checkpoint_name}"
     resolved["loras"] = [
         {
             "name": item.get("name", ""),
@@ -431,6 +444,10 @@ def resolve_recipe(project: dict, profile_id: str | None = None) -> dict:
         if isinstance(item, dict) and item.get("name")
     ]
     resolved["profile"] = profile["id"]
+    if defaults_applied:
+        resolved["defaults_applied"] = defaults_applied
+    if checkpoint_asset and checkpoint_asset.get("prediction_variant"):
+        resolved["checkpoint_prediction_variant"] = checkpoint_asset.get("prediction_variant")
     return resolved
 
 
@@ -467,6 +484,23 @@ def compile_project(
                 "warning",
                 "checkpoint_profile_invalid",
                 f"Overrides del checkpoint inválidos: {exc}. Se ignoran.",
+            )
+    if checkpoint_asset:
+        variant = checkpoint_asset.get("prediction_variant")
+        if variant:
+            _diag(
+                diagnostics,
+                "info",
+                "checkpoint_prediction_variant",
+                f"El checkpoint '{checkpoint_asset.get('name') or checkpoint_asset.get('filename')}' se detectó como NoobAI-XL rama {variant}; la receta exportada declara la variante de predicción.",
+            )
+        recommended = checkpoint_asset.get("recommended_profile")
+        if recommended and recommended != profile_id:
+            _diag(
+                diagnostics,
+                "info",
+                "checkpoint_recommended_profile",
+                f"El checkpoint sugiere el perfil '{recommended}'; el proyecto usa '{profile_id}'. Puedes cambiarlo en el editor.",
             )
     try:
         profile = apply_profile_overrides(profile, project.get("profile_overrides"))

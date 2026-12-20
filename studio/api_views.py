@@ -1011,15 +1011,41 @@ def api_asset_profile(request, asset_id: str):
                 "ok": True,
                 "asset": public_asset(asset),
                 "profile_overrides": asset.get("profile_overrides") or {},
+                "prediction_variant": asset.get("prediction_variant") or "",
+                "recommended_profile": asset.get("recommended_profile") or "",
+                "recipe_defaults": asset.get("recipe_defaults") or {},
             }
         )
     data = parse_json(request)
-    overrides = data.get("profile_overrides") if isinstance(data.get("profile_overrides"), dict) else data
-    normalized = normalize_profile_overrides(overrides)
-    updated = update_asset(asset_id, {"profile_overrides": normalized})
+    overrides = data.get("profile_overrides")
+    if not isinstance(overrides, dict):
+        # Legacy payloads sent the overrides dict directly; ignore the new
+        # checkpoint metadata keys that share the request body.
+        overrides = {
+            key: value
+            for key, value in data.items()
+            if key not in {"prediction_variant", "recommended_profile", "recipe_defaults"}
+        }
+    patch = {"profile_overrides": normalize_profile_overrides(overrides)}
+    if "prediction_variant" in data:
+        patch["prediction_variant"] = data.get("prediction_variant")
+    if "recommended_profile" in data:
+        patch["recommended_profile"] = data.get("recommended_profile")
+    if "recipe_defaults" in data:
+        patch["recipe_defaults"] = data.get("recipe_defaults")
+    updated = update_asset(asset_id, patch)
     if not updated:
         raise FileNotFoundError(asset_id)
-    return JsonResponse({"ok": True, "asset": public_asset(updated), "profile_overrides": normalized})
+    return JsonResponse(
+        {
+            "ok": True,
+            "asset": public_asset(updated),
+            "profile_overrides": updated.get("profile_overrides") or {},
+            "prediction_variant": updated.get("prediction_variant") or "",
+            "recommended_profile": updated.get("recommended_profile") or "",
+            "recipe_defaults": updated.get("recipe_defaults") or {},
+        }
+    )
 
 
 @require_GET

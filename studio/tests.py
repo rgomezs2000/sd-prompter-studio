@@ -20,7 +20,7 @@ from django.test import Client, SimpleTestCase, override_settings
 from PIL import Image
 
 from .services.assets import asset_path, get_asset, load_catalog
-from .services.compiler import compile_project
+from .services.compiler import compile_project, resolve_recipe
 from .services.conversion import convert_prompt
 from .services.download_manager import (
     STALE_CANCEL_SECONDS,
@@ -29,6 +29,7 @@ from .services.download_manager import (
     get_download_manager,
     reset_download_manager,
 )
+from .services.exporter import export_project_zip
 from .services.pages import compile_page_plan
 from .services.parser import parse_prompt
 from .services.repositories import (
@@ -338,6 +339,96 @@ class CheckpointProfileTests(StudioTestBase):
         )
         self.assertEqual(rejected.status_code, 400, rejected.content)
         self.assertIn("checkpoint", rejected.json()["error"])
+
+
+class CheckpointRecipeDefaultsTests(StudioTestBase):
+    def _upload_checkpoint(self, filename: str, name: str = "", content: bytes = b"fake-model") -> dict:
+        upload = SimpleUploadedFile(filename, content, content_type="application/octet-stream")
+        response = self.client.post(
+            "/api/hub/upload/",
+            {"file": upload, "asset_type": "checkpoint", "name": name},
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()["asset"]
+
+    def test_noobai_branch_detection_and_auto_fill(self):
+        vpred = self._upload_checkpoint("noobaiXLVpred1.0.safetensors", content=b"vpred-model")
+        self.assertEqual(vpred["prediction_variant"], "vpred")
+        self.assertEqual(vpred["recommended_profile"], "sdxl_noobai")
+        self.assertEqual(vpred["recipe_defaults"]["prediction"], "v_pred")
+        self.assertLess(vpred["recipe_defaults"]["cfg"], 5.0)
+        epsilon = self._upload_checkpoint("NoobAI-XL 1.1.safetensors", content=b"epsilon-model")
+        self.assertEqual(epsilon["prediction_variant"], "epsilon")
+        self.assertEqual(epsilon["recipe_defaults"]["prediction"], "epsilon")
+        self.assertGreater(epsilon["recipe_defaults"]["cfg"], 5.0)
+        unknown = self._upload_checkpoint("some-other-model.safetensors", content=b"plain-model")
+        self.assertEqual(unknown["prediction_variant"], "")
+        self.assertEqual(unknown["recommended_profile"], "")
+        self.assertEqual(unknown["recipe_defaults"], {})
+
+    def test_recipe_defaults_applied_with_provenance_and_explicit_wins(self):
+        self._upload_checkpoint("noobaiXLVpred1.0.safetensors")
+        project = self.create_project(profile="sdxl_noobai")
+        project["recipe"]["checkpoint"] = "noobaiXLVpred1.0.safetensors"
+        recipe = resolve_recipe(project)
+        self.assertEqual(recipe["prediction"], "v_pred")
+        self.assertEqual(recipe["sampler"], "euler_a")
+        self.assertEqual(recipe["steps"], 28)
+        self.assertIn("defaults_applied", recipe)
+        self.assertEqual(recipe["defaults_applied"]["sampler"], "checkpoint:noobaiXLVpred1.0.safetensors")
+        project["recipe"]["steps"] = 12
+        project["recipe"]["cfg"] = 2.5
+        recipe2 = resolve_recipe(project)
+        self.assertEqual(recipe2["steps"], 12)
+        self.assertEqual(recipe2["cfg"], 2.5)
+        self.assertNotIn("steps", recipe2["defaults_applied"])
+
+    def test_compile_reports_variant_and_recommended_profile(self):
+        self._upload_checkpoint("NoobAI-XL 1.1.safetensors")
+        project = self.create_project(profile="sdxl_illustrious")
+        project["recipe"]["checkpoint"] = "NoobAI-XL 1.1.safetensors"
+        compiled = compile_project(project)
+        codes = {item["code"] for item in compiled["diagnostics"]}
+        self.assertIn("checkpoint_prediction_variant", codes)
+        self.assertIn("checkpoint_recommended_profile", codes)
+
+    def test_profile_endpoint_roundtrip_and_sanitization(self):
+        asset = self._upload_checkpoint("plain-model.safetensors")
+        response = self.put_json(
+            f"/api/assets/{asset['id']}/profile/",
+            {
+                "prediction_variant": "vpred",
+                "recommended_profile": "sdxl_noobai",
+                "recipe_defaults": {"sampler": "dpmpp_2m", "scheduler": "karras", "steps": 20, "cfg": 5.5, "prediction": "v_pred"},
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual(data["prediction_variant"], "vpred")
+        self.assertEqual(data["recommended_profile"], "sdxl_noobai")
+        self.assertEqual(data["recipe_defaults"]["steps"], 20)
+        self.assertEqual(data["recipe_defaults"]["cfg"], 5.5)
+        response2 = self.put_json(
+            f"/api/assets/{asset['id']}/profile/",
+            {"prediction_variant": "bogus", "recommended_profile": "bogus", "recipe_defaults": {"steps": 9999, "cfg": -3, "sampler": "x" * 200}},
+        )
+        data2 = response2.json()
+        self.assertEqual(data2["prediction_variant"], "")
+        self.assertEqual(data2["recommended_profile"], "")
+        self.assertEqual(data2["recipe_defaults"], {"sampler": "x" * 40})
+
+    def test_export_includes_prediction_and_defaults_report(self):
+        self._upload_checkpoint("noobaiXLVpred1.0.safetensors")
+        project = self.create_project(profile="sdxl_noobai")
+        project["recipe"]["checkpoint"] = "noobaiXLVpred1.0.safetensors"
+        data, _filename = export_project_zip(project)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            settings_text = archive.read("settings.txt").decode("utf-8")
+            report_text = archive.read("report.md").decode("utf-8")
+            recipe = json.loads(archive.read("recipe.json").decode("utf-8"))
+        self.assertIn("Prediction: v_pred", settings_text)
+        self.assertIn("defaults_applied", recipe)
+        self.assertIn("NoobAI-XL rama vpred", report_text)
 
 
 class PagePlannerTests(StudioTestBase):

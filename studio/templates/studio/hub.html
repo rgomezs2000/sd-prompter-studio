@@ -239,6 +239,53 @@
             <input class="form-control form-control-sm mt-1" id="asset-override-weight-max" data-override-input="weight_max" type="number" min="0" max="5" step="0.01" disabled>
           </div>
         </div>
+        <hr>
+        <div class="row g-2">
+          <div class="col-12 col-md-6">
+            <label class="form-label small" for="asset-prediction-variant">{% tr "hub.prediction_variant" %}</label>
+            <select class="form-select form-select-sm" id="asset-prediction-variant">
+              <option value="">{% tr "hub.prediction_auto" %}</option>
+              <option value="epsilon">{% tr "hub.prediction_epsilon" %}</option>
+              <option value="vpred">{% tr "hub.prediction_vpred" %}</option>
+            </select>
+          </div>
+          <div class="col-12 col-md-6">
+            <label class="form-label small" for="asset-recommended-profile">{% tr "hub.recommended_profile" %}</label>
+            <select class="form-select form-select-sm" id="asset-recommended-profile">
+              <option value=""></option>
+              <option value="sd15">sd15</option>
+              <option value="sdxl">sdxl</option>
+              <option value="sdxl_pony">sdxl_pony</option>
+              <option value="sdxl_illustrious">sdxl_illustrious</option>
+              <option value="sdxl_animagine">sdxl_animagine</option>
+              <option value="sdxl_noobai">sdxl_noobai</option>
+              <option value="sd3">sd3</option>
+              <option value="flux">flux</option>
+              <option value="qwen">qwen</option>
+              <option value="anima">anima</option>
+            </select>
+          </div>
+          <div class="col-12">
+            <label class="form-label small">{% tr "hub.recipe_defaults" %}</label>
+            <p class="small text-body-secondary mb-2">{% tr "hub.recipe_defaults_note" %}</p>
+          </div>
+          <div class="col-6 col-md-3">
+            <label class="form-label small" for="asset-default-sampler">{% tr "project.sampler" %}</label>
+            <input class="form-control form-control-sm" id="asset-default-sampler" type="text" placeholder="euler_a">
+          </div>
+          <div class="col-6 col-md-3">
+            <label class="form-label small" for="asset-default-scheduler">{% tr "project.scheduler" %}</label>
+            <input class="form-control form-control-sm" id="asset-default-scheduler" type="text" placeholder="karras">
+          </div>
+          <div class="col-6 col-md-3">
+            <label class="form-label small" for="asset-default-steps">{% tr "project.steps" %}</label>
+            <input class="form-control form-control-sm" id="asset-default-steps" type="number" min="1" max="200" step="1" placeholder="28">
+          </div>
+          <div class="col-6 col-md-3">
+            <label class="form-label small" for="asset-default-cfg">{% tr "project.cfg" %}</label>
+            <input class="form-control form-control-sm" id="asset-default-cfg" type="number" min="0" max="50" step="0.1" placeholder="7">
+          </div>
+        </div>
         <div id="asset-profile-message" class="mt-2"></div>
       </div>
       <div class="modal-footer">

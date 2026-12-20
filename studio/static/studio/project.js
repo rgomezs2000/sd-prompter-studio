@@ -590,7 +590,8 @@
     ["height", "recipe-height", "number"],
     ["upscaler", "recipe-upscaler", "text"],
     ["adetailer", "recipe-adetailer", "text"],
-    ["controlnet", "recipe-controlnet", "text"]
+    ["controlnet", "recipe-controlnet", "text"],
+    ["prediction", "recipe-prediction", "text"]
   ];
 
   function renderRecipeFields() {
@@ -662,6 +663,42 @@
       });
       datalist.innerHTML = html;
     }).catch(function () {});
+  }
+
+  async function applyCheckpointDefaults() {
+    var field = document.getElementById("recipe-checkpoint");
+    var value = String((field && field.value) || "").trim();
+    if (!value || !window.STUDIO.urls.assets) return;
+    var data;
+    try {
+      data = await window.Studio.apiFetch("GET", window.STUDIO.urls.assets + "?type=checkpoint&q=" + encodeURIComponent(value));
+    } catch (error) {
+      return;
+    }
+    var asset = (data.assets || []).find(function (item) {
+      return [item.name, item.filename].map(function (name) { return String(name || "").toLowerCase(); }).indexOf(value.toLowerCase()) !== -1;
+    });
+    if (!asset || !asset.recipe_defaults) return;
+    var defaults = asset.recipe_defaults || {};
+    var filled = [];
+    [["sampler", "recipe-sampler"], ["scheduler", "recipe-scheduler"], ["steps", "recipe-steps"], ["cfg", "recipe-cfg"], ["prediction", "recipe-prediction"]].forEach(function (entry) {
+      var input = document.getElementById(entry[1]);
+      if (!input) return;
+      var suggested = defaults[entry[0]];
+      if (suggested === undefined || suggested === null || suggested === "") return;
+      if (String(input.value || "").trim() === "") {
+        input.value = suggested;
+        filled.push(entry[0]);
+      }
+    });
+    if (filled.length) {
+      window.Studio.toast("info", T("project.checkpoint_defaults_applied", "Checkpoint defaults applied") + ": " + filled.join(", "));
+      var hint = document.getElementById("recipe-defaults-hint");
+      if (hint) {
+        hint.textContent = asset.name + " · " + filled.join(", ");
+        hint.classList.remove("d-none");
+      }
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -1870,6 +1907,8 @@
     renderCharacters();
     renderRecipeFields();
     loadAssetNames();
+    var checkpointField = document.getElementById("recipe-checkpoint");
+    if (checkpointField) checkpointField.addEventListener("change", applyCheckpointDefaults);
     bindActionButtons();
     initSilhouette();
     document.addEventListener("input", onDocumentInput);
