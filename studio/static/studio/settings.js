@@ -475,10 +475,29 @@
     }
   }
 
+  var TAXONOMY_OPTION_FIELDS = ["id", "label", "tags", "nl", "color", "weight", "size", "style", "shape", "adult", "extreme"];
+  var TAXONOMY_CATEGORY_FIELDS = ["id", "label", "options"];
+
+  function taxonomyExtras(source, knownFields) {
+    var extras = {};
+    Object.keys(source || {}).forEach(function (key) {
+      if (knownFields.indexOf(key) === -1) extras[key] = source[key];
+    });
+    return extras;
+  }
+
+  function taxonomySwatchStyle(value) {
+    var color = String(value || "").trim();
+    return /^#[0-9a-fA-F]{3,8}$/.test(color) ? color : "transparent";
+  }
+
   function taxonomyOptionHtml(option) {
     var protectedId = isProtectedOption(option.id);
     var label = option.label || {};
-    return '<div class="taxonomy-option" data-option-id="' + ESC(option.id) + '">' +
+    var extra = taxonomyExtras(option, TAXONOMY_OPTION_FIELDS);
+    var color = String(option.color || "");
+    var weight = option.weight !== undefined && option.weight !== null ? String(option.weight) : "";
+    return '<div class="taxonomy-option" data-option-id="' + ESC(option.id) + '" data-opt-extra="' + ESC(JSON.stringify(extra)) + '">' +
       '<div class="row g-1 align-items-center">' +
       '<div class="col-6 col-md-2"><input class="form-control form-control-sm" data-opt-field="id" value="' + ESC(option.id) + '"' + (protectedId ? " disabled" : "") + '></div>' +
       '<div class="col-6 col-md-2"><input class="form-control form-control-sm" data-opt-field="label_es" placeholder="es" value="' + ESC(label.es || "") + '"></div>' +
@@ -486,13 +505,24 @@
       '<div class="col-6 col-md-3"><input class="form-control form-control-sm" data-opt-field="tags" value="' + ESC((option.tags || []).join(", ")) + '"></div>' +
       '<div class="col-6 col-md-2"><input class="form-control form-control-sm" data-opt-field="nl" value="' + ESC(option.nl || "") + '"></div>' +
       '<div class="col-6 col-md-1 d-grid"><button class="btn btn-sm btn-outline-danger" type="button" data-remove-option' + (protectedId ? ' disabled title="' + ESC(T("settings.taxonomy_protected", "Protected by the safety rule")) + '"' : "") + '><i class="bi bi-x-lg"></i></button></div>' +
-      "</div></div>";
+      "</div>" +
+      '<div class="row g-1 align-items-center mt-1">' +
+      '<div class="col-6 col-md-2"><div class="input-group input-group-sm"><span class="input-group-text p-0"><span class="taxonomy-swatch" data-opt-swatch style="background:' + ESC(taxonomySwatchStyle(color)) + '"></span></span><input class="form-control form-control-sm" data-opt-field="color" value="' + ESC(color) + '" placeholder="#rrggbb" title="' + ESC(T("settings.taxonomy_color", "Color (hex)")) + '"></div></div>' +
+      '<div class="col-6 col-md-1"><input class="form-control form-control-sm" data-opt-field="weight" type="number" min="0" max="4" step="0.05" value="' + ESC(weight) + '" placeholder="1" title="' + ESC(T("settings.taxonomy_weight", "Suggested weight")) + '"></div>' +
+      '<div class="col-6 col-md-2"><input class="form-control form-control-sm" data-opt-field="size" value="' + ESC(option.size || "") + '" placeholder="' + ESC(T("settings.taxonomy_size", "Size")) + '" title="' + ESC(T("settings.taxonomy_size", "Size")) + '"></div>' +
+      '<div class="col-6 col-md-2"><input class="form-control form-control-sm" data-opt-field="style" value="' + ESC(option.style || "") + '" placeholder="' + ESC(T("settings.taxonomy_style", "Style")) + '" title="' + ESC(T("settings.taxonomy_style", "Style")) + '"></div>' +
+      '<div class="col-6 col-md-2"><input class="form-control form-control-sm" data-opt-field="shape" value="' + ESC(option.shape || "") + '" placeholder="' + ESC(T("settings.taxonomy_shape", "Shape")) + '" title="' + ESC(T("settings.taxonomy_shape", "Shape")) + '"></div>' +
+      '<div class="col-12 col-md-3">' +
+      '<label class="form-check form-check-inline small mb-0"><input class="form-check-input" type="checkbox" data-opt-field="adult"' + (option.adult ? " checked" : "") + "> " + ESC(T("settings.taxonomy_adult", "Adult")) + "</label>" +
+      '<label class="form-check form-check-inline small mb-0"><input class="form-check-input" type="checkbox" data-opt-field="extreme"' + (option.extreme ? " checked" : "") + "> " + ESC(T("settings.taxonomy_extreme", "Extreme")) + "</label>" +
+      "</div></div></div>";
   }
 
   function taxonomyCategoryHtml(category, scopeName) {
     var label = category.label || {};
+    var extra = taxonomyExtras(category, TAXONOMY_CATEGORY_FIELDS);
     var options = (category.options || []).map(taxonomyOptionHtml).join("");
-    return '<details class="taxonomy-category" data-cat-id="' + ESC(category.id) + '" data-scope="' + ESC(scopeName) + '">' +
+    return '<details class="taxonomy-category" data-cat-id="' + ESC(category.id) + '" data-scope="' + ESC(scopeName) + '" data-cat-extra="' + ESC(JSON.stringify(extra)) + '">' +
       '<summary><span class="taxonomy-cat-label">' + ESC(label.es || category.id) + "</span> <code>" + ESC(category.id) + '</code> <span class="badge text-bg-secondary">' + (category.options || []).length + "</span></summary>" +
       '<div class="row g-1 mt-2"><div class="col-6"><input class="form-control form-control-sm" data-cat-field="label_es" placeholder="es" value="' + ESC(label.es || "") + '"></div>' +
       '<div class="col-6"><input class="form-control form-control-sm" data-cat-field="label_en" placeholder="en" value="' + ESC(label.en || "") + '"></div></div>' +
@@ -525,21 +555,60 @@
       var scopeName = details.getAttribute("data-scope");
       var labelEs = (details.querySelector("[data-cat-field='label_es']") || {}).value || "";
       var labelEn = (details.querySelector("[data-cat-field='label_en']") || {}).value || "";
+      var catExtra = {};
+      try {
+        catExtra = JSON.parse(details.getAttribute("data-cat-extra") || "{}") || {};
+      } catch (error) {
+        catExtra = {};
+      }
+      var category = {};
+      Object.keys(catExtra).forEach(function (key) { category[key] = catExtra[key]; });
+      category.id = categoryId;
+      category.label = { es: labelEs.trim(), en: labelEn.trim() };
       var options = [];
       details.querySelectorAll(".taxonomy-option").forEach(function (row) {
-        options.push({
-          id: ((row.querySelector("[data-opt-field='id']") || {}).value || "").trim(),
-          label: {
-            es: ((row.querySelector("[data-opt-field='label_es']") || {}).value || "").trim(),
-            en: ((row.querySelector("[data-opt-field='label_en']") || {}).value || "").trim()
-          },
-          tags: ((row.querySelector("[data-opt-field='tags']") || {}).value || "").split(",").map(function (part) { return part.trim(); }).filter(Boolean),
-          nl: ((row.querySelector("[data-opt-field='nl']") || {}).value || "").trim()
+        var rowExtra = {};
+        try {
+          rowExtra = JSON.parse(row.getAttribute("data-opt-extra") || "{}") || {};
+        } catch (error) {
+          rowExtra = {};
+        }
+        var option = {};
+        Object.keys(rowExtra).forEach(function (key) { option[key] = rowExtra[key]; });
+        option.id = ((row.querySelector("[data-opt-field='id']") || {}).value || "").trim();
+        option.label = {
+          es: ((row.querySelector("[data-opt-field='label_es']") || {}).value || "").trim(),
+          en: ((row.querySelector("[data-opt-field='label_en']") || {}).value || "").trim()
+        };
+        option.tags = ((row.querySelector("[data-opt-field='tags']") || {}).value || "").split(",").map(function (part) { return part.trim(); }).filter(Boolean);
+        option.nl = ((row.querySelector("[data-opt-field='nl']") || {}).value || "").trim();
+        var color = ((row.querySelector("[data-opt-field='color']") || {}).value || "").trim();
+        if (color) option.color = color;
+        else delete option.color;
+        var weight = ((row.querySelector("[data-opt-field='weight']") || {}).value || "").trim();
+        if (weight !== "") option.weight = weight;
+        else delete option.weight;
+        ["size", "style", "shape"].forEach(function (field) {
+          var value = ((row.querySelector("[data-opt-field='" + field + "']") || {}).value || "").trim();
+          if (value) option[field] = value;
+          else delete option[field];
         });
+        var adult = row.querySelector("[data-opt-field='adult']");
+        var extreme = row.querySelector("[data-opt-field='extreme']");
+        if (adult && adult.checked) option.adult = true;
+        else delete option.adult;
+        if (extreme && extreme.checked) option.extreme = true;
+        else delete option.extreme;
+        options.push(option);
       });
-      scope[scopeName].push({ id: categoryId, label: { es: labelEs.trim(), en: labelEn.trim() }, options: options });
+      category.options = options;
+      scope[scopeName].push(category);
     });
-    var documentRoot = { scope: scope };
+    var documentRoot = {};
+    Object.keys(taxonomyData || {}).forEach(function (key) {
+      if (key !== "scope" && key !== "version") documentRoot[key] = taxonomyData[key];
+    });
+    documentRoot.scope = scope;
     if (taxonomyData && taxonomyData.version) documentRoot.version = taxonomyData.version;
     return documentRoot;
   }
@@ -851,6 +920,12 @@
         var row = removeOption.closest(".taxonomy-option");
         if (row) row.remove();
       }
+    });
+    if (tree) tree.addEventListener("input", function (event) {
+      var input = event.target.closest ? event.target.closest("[data-opt-field='color']") : null;
+      if (!input) return;
+      var swatch = input.closest(".taxonomy-option").querySelector("[data-opt-swatch]");
+      if (swatch) swatch.style.background = taxonomySwatchStyle(input.value);
     });
     var history = byId("taxonomy-history");
     if (history) history.addEventListener("click", function (event) {

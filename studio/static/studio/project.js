@@ -76,6 +76,25 @@
     return labels[state.language] || labels.en || labels.es || category.id || "";
   }
 
+  function optionDefaultWeight(option) {
+    if (!option || option.weight === undefined || option.weight === null || option.weight === "") return 1;
+    var value = Number(option.weight);
+    return isFinite(value) && value >= 0 && value <= 4 ? value : 1;
+  }
+
+  function optionConfigParts(option) {
+    var parts = [];
+    if (!option) return parts;
+    if (option.color) parts.push(T("project.option_color", "Color") + ": " + option.color);
+    if (option.weight !== undefined && option.weight !== null && option.weight !== "") {
+      parts.push(T("project.option_weight", "Weight") + ": " + optionDefaultWeight(option));
+    }
+    if (option.size) parts.push(T("project.option_size", "Size") + ": " + option.size);
+    if (option.style) parts.push(T("project.option_style", "Style") + ": " + option.style);
+    if (option.shape) parts.push(T("project.option_shape", "Shape") + ": " + option.shape);
+    return parts;
+  }
+
   function buildMaps() {
     state.optionMap = {};
     state.categoryMap = {};
@@ -246,7 +265,17 @@
 
   function searchText(option) {
     var labels = option.label || {};
-    return fold([option.id || "", labels.es || "", labels.en || "", (option.tags || []).join(" ")].join(" "));
+    return fold([
+      option.id || "",
+      labels.es || "",
+      labels.en || "",
+      option.nl || "",
+      (option.tags || []).join(" "),
+      option.color || "",
+      option.size || "",
+      option.style || "",
+      option.shape || ""
+    ].join(" "));
   }
 
   function optionChipHtml(option, inputAttributes, checked) {
@@ -254,10 +283,21 @@
     Object.keys(inputAttributes || {}).forEach(function (key) {
       attrs.push(key + '="' + ESC(inputAttributes[key]) + '"');
     });
+    var color = String(option.color || "");
+    var swatch = /^#[0-9a-fA-F]{3,8}$/.test(color)
+      ? '<span class="option-swatch" style="background:' + ESC(color) + '" title="' + ESC(color) + '"></span>'
+      : "";
+    var configTitle = optionConfigParts(option).join(" · ");
+    var configAttrs =
+      ' data-option-weight="' + ESC(optionDefaultWeight(option)) + '"' +
+      (option.color ? ' data-option-color="' + ESC(option.color) + '"' : "") +
+      (option.size ? ' data-option-size="' + ESC(option.size) + '"' : "") +
+      (option.style ? ' data-option-style="' + ESC(option.style) + '"' : "") +
+      (option.shape ? ' data-option-shape="' + ESC(option.shape) + '"' : "");
     return (
-      '<label class="option-chip" data-search="' + ESC(searchText(option)) + '">' +
+      '<label class="option-chip" data-search="' + ESC(searchText(option)) + '" title="' + ESC(configTitle) + '"' + configAttrs + ">" +
       '<input type="checkbox" ' + attrs.join(" ") + ' data-option-id="' + ESC(option.id) + '" value="' + ESC(option.id) + '" ' + (checked ? "checked" : "") + ">" +
-      '<span class="chip-dot"></span><span>' + ESC(optionLabel(option)) + "</span></label>"
+      '<span class="chip-dot"></span>' + swatch + '<span>' + ESC(optionLabel(option)) + "</span></label>"
     );
   }
 
@@ -378,7 +418,7 @@
     var html = '<div class="d-flex flex-wrap gap-2">';
     selected.forEach(function (option) {
       var key = "scene:" + option.id;
-      var weight = (state.project.weights && state.project.weights[key] !== undefined) ? state.project.weights[key] : 1;
+      var weight = (state.project.weights && state.project.weights[key] !== undefined) ? state.project.weights[key] : optionDefaultWeight(option);
       html += '<div class="d-flex align-items-center gap-1 border rounded px-2 py-1">' +
         '<span class="small">' + ESC(optionLabel(option)) + "</span>" +
         '<input class="form-control form-control-sm option-weight" type="number" min="0" max="4" step="0.05" style="width:82px" data-weight-scope="scene" data-option-id="' + ESC(option.id) + '" value="' + ESC(weight) + '">' +
@@ -436,7 +476,7 @@
     var html = '<div class="d-flex flex-wrap gap-2">';
     selected.forEach(function (option) {
       var key = "char:" + character.id + ":" + option.id;
-      var weight = (state.project.weights && state.project.weights[key] !== undefined) ? state.project.weights[key] : 1;
+      var weight = (state.project.weights && state.project.weights[key] !== undefined) ? state.project.weights[key] : optionDefaultWeight(option);
       html += '<div class="d-flex align-items-center gap-1 border rounded px-2 py-1">' +
         '<span class="small">' + ESC(optionLabel(option)) + "</span>" +
         '<input class="form-control form-control-sm option-weight" type="number" min="0" max="4" step="0.05" style="width:82px" data-weight-scope="char" data-char-id="' + ESC(character.id) + '" data-option-id="' + ESC(option.id) + '" value="' + ESC(weight) + '">' +
@@ -1262,7 +1302,8 @@
         if (!Number.isFinite(value)) value = 1;
         value = Math.max(0, Math.min(4, value));
         target.value = value;
-        if (Math.abs(value - 1) < 0.001) delete state.project.weights[key];
+        var fallback = optionDefaultWeight(state.optionMap[optionId]);
+        if (Math.abs(value - fallback) < 0.001) delete state.project.weights[key];
         else state.project.weights[key] = value;
       }
       markDirty();
@@ -2692,6 +2733,8 @@
           if (match.option) title += " (" + match.option + ")";
           if (match.adult) title += " · adult";
           if (match.extreme) title += " · extreme";
+          var config = optionConfigParts(match);
+          if (config.length) title += " · " + config.join(", ");
           titles.push(title);
         });
       } else if (kind === "artist") {

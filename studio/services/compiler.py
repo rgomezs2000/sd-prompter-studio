@@ -7,6 +7,7 @@ diffusion runtime and never writes to the catalog.
 
 from __future__ import annotations
 
+import math
 import re
 from copy import deepcopy
 
@@ -24,10 +25,10 @@ def _diag(diagnostics: list[dict], severity: str, code: str, message: str) -> No
     diagnostics.append({"severity": severity, "code": code, "message": message})
 
 
-def _weight(project: dict, key: str, options: list[str] | None = None) -> float:
+def _weight(project: dict, key: str, options: list[str] | None = None, default: float = 1.0) -> float:
     weights = project.get("weights") or {}
     if not isinstance(weights, dict):
-        return 1.0
+        return default
     candidates = [key] + (options or [])
     for candidate in candidates:
         value = weights.get(candidate)
@@ -37,9 +38,25 @@ def _weight(project: dict, key: str, options: list[str] | None = None) -> float:
             weight = float(value)
         except (TypeError, ValueError):
             continue
+        if not math.isfinite(weight):
+            continue
         if WEIGHT_PATTERN.match(str(value)) or isinstance(value, (int, float)):
             return max(0.0, min(4.0, weight))
-    return 1.0
+    return default
+
+
+def _default_option_weight(option: dict) -> float:
+    """Suggested weight configured on a taxonomy option (1.0 when absent/invalid)."""
+    raw = option.get("weight") if isinstance(option, dict) else None
+    if raw is None or raw == "":
+        return 1.0
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return 1.0
+    if not math.isfinite(value):
+        return 1.0
+    return max(0.0, min(4.0, value))
 
 
 def _clamp_weight(profile: dict, requested: float, diagnostics: list[dict], label: str) -> float:
@@ -65,10 +82,21 @@ def _clamp_weight(profile: dict, requested: float, diagnostics: list[dict], labe
     return effective
 
 
-def _option_weight(project: dict, option_id: str, scope: str, character_id: str | None) -> float:
+def _option_weight(
+    project: dict,
+    option_id: str,
+    scope: str,
+    character_id: str | None,
+    default: float = 1.0,
+) -> float:
     if scope == "scene":
-        return _weight(project, f"scene:{option_id}", [option_id])
-    return _weight(project, f"char:{character_id}:{option_id}", [f"character:{character_id}:{option_id}", option_id])
+        return _weight(project, f"scene:{option_id}", [option_id], default=default)
+    return _weight(
+        project,
+        f"char:{character_id}:{option_id}",
+        [f"character:{character_id}:{option_id}", option_id],
+        default=default,
+    )
 
 
 # Body sliders (pose/body map panel): four axes mapped to existing taxonomy
@@ -292,7 +320,9 @@ def _compile_tags(project: dict, profile: dict, diagnostics: list[dict]) -> tupl
                 if not option or option.get("category") != category_id:
                     continue
                 _note_adult_option(project, option, diagnostics, adult_seen)
-                requested = _option_weight(project, option_id, "character", character_id)
+                requested = _option_weight(
+                    project, option_id, "character", character_id, default=_default_option_weight(option)
+                )
                 effective = _clamp_weight(profile, requested, diagnostics, f"{name} / {option.get('id')}")
                 for tag in option.get("tags") or []:
                     if supported_weights:
@@ -325,7 +355,7 @@ def _compile_tags(project: dict, profile: dict, diagnostics: list[dict]) -> tupl
         if category and _quality_option_category(category):
             continue
         _note_adult_option(project, option, diagnostics, adult_seen)
-        requested = _option_weight(project, option_id, "scene", None)
+        requested = _option_weight(project, option_id, "scene", None, default=_default_option_weight(option))
         effective = _clamp_weight(profile, requested, diagnostics, f"Escena / {option.get('id')}")
         for tag in option.get("tags") or []:
             if supported_weights:
@@ -414,7 +444,9 @@ def _compile_nl(project: dict, profile: dict, diagnostics: list[dict]) -> tuple[
                 if not option or option.get("category") != category_id:
                     continue
                 _note_adult_option(project, option, diagnostics, adult_seen)
-                requested = _option_weight(project, option_id, "character", character_id)
+                requested = _option_weight(
+                    project, option_id, "character", character_id, default=_default_option_weight(option)
+                )
                 _clamp_weight(profile, requested, diagnostics, f"{name} / {option.get('id')}")
                 phrase = option.get("nl") or option.get("tags", [""])[0]
                 if phrase:
@@ -440,7 +472,7 @@ def _compile_nl(project: dict, profile: dict, diagnostics: list[dict]) -> tuple[
         if category and _quality_option_category(category):
             continue
         _note_adult_option(project, option, diagnostics, adult_seen)
-        requested = _option_weight(project, option_id, "scene", None)
+        requested = _option_weight(project, option_id, "scene", None, default=_default_option_weight(option))
         _clamp_weight(profile, requested, diagnostics, f"Escena / {option.get('id')}")
         phrase = option.get("nl") or option.get("tags", [""])[0]
         if phrase:

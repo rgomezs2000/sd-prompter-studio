@@ -2982,6 +2982,13 @@ class PromptReaderTests(StudioTestBase):
         self.assertGreaterEqual(len(analysis["items"]["negative"]), 2)
         self.assertIn("lowres", analysis["clean_negative"])
 
+    def test_prompt_reader_includes_attribute_configuration(self):
+        response = self.post_json("/api/prompts/analyze/", {"positive": "blue hair, round eyes"})
+        self.assertEqual(response.status_code, 200, response.content)
+        items = response.json()["analysis"]["items"]["positive"]
+        self.assertEqual(items[0]["taxonomy"][0]["color"], "#3b82f6")
+        self.assertEqual(items[1]["taxonomy"][0]["shape"], "round")
+
     def test_prompt_reader_api_validation_and_editor_ui(self):
         empty = self.post_json("/api/prompts/analyze/", {"positive": "", "negative": ""})
         self.assertEqual(empty.status_code, 400, empty.content)
@@ -3821,6 +3828,129 @@ class TaxonomyExpansionTests(StudioTestBase):
         self.assertEqual(revoked.status_code, 200)
         self.assertFalse(revoked.json()["extreme_consent"])
         self.assertEqual(load_settings().get("extreme_consent_version"), "")
+
+
+class TaxonomyAttributeConfigTests(StudioTestBase):
+    def _taxonomy_from_api(self) -> dict:
+        response = self.client.get("/api/taxonomy/")
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()
+
+    def test_builtin_taxonomy_exposes_attribute_configuration_and_coverage(self):
+        payload = self._taxonomy_from_api()
+        taxonomy = payload["taxonomy"]
+        categories = {
+            category["id"]
+            for scope_name in ("scene", "character")
+            for category in taxonomy["scope"][scope_name]
+        }
+        options = {
+            option["id"]: option
+            for scope_name in ("scene", "character")
+            for category in taxonomy["scope"][scope_name]
+            for option in category["options"]
+        }
+        self.assertEqual(options["hair_blue"]["color"], "#3b82f6")
+        self.assertEqual(options["hair_brown"]["color"], "#6b4423")
+        self.assertEqual(options["eyes_round"]["shape"], "round")
+        self.assertEqual(options["eyes_large"]["size"], "large")
+        self.assertEqual(options["height_very_tall"]["size"], "very tall")
+        self.assertEqual(options["outfit_color_red"]["color"], "#dc2626")
+        for category_id in ("outfit_colors", "outfit_patterns", "outfit_fit", "outfit_style", "outfit_shape"):
+            self.assertIn(category_id, categories)
+        self.assertGreaterEqual(sum(1 for option in options.values() if option.get("color")), 60)
+        self.assertGreaterEqual(sum(1 for option in options.values() if option.get("size")), 35)
+        self.assertGreaterEqual(sum(1 for option in options.values() if option.get("shape")), 40)
+        self.assertGreaterEqual(len(options), 700)
+
+    def test_custom_attribute_metadata_roundtrip_and_suggested_weight(self):
+        data = self._taxonomy_from_api()
+        old_version = data["version"]
+        taxonomy = data["taxonomy"]
+        style = next(category for category in taxonomy["scope"]["scene"] if category["id"] == "style")
+        style["options"].append(
+            {
+                "id": "style_config_custom",
+                "label": {"es": "Estilo configurable", "en": "Configurable style"},
+                "tags": ["configurable style"],
+                "nl": "a configurable style",
+                "color": "#112233",
+                "weight": "1.2",
+                "size": "large",
+                "style": "layered",
+                "shape": "rounded",
+                "x_editor_note": {"keep": True},
+            }
+        )
+        response = self.put_json("/api/taxonomy/", taxonomy)
+        self.assertEqual(response.status_code, 200, response.content)
+        saved = response.json()
+        self.assertNotEqual(saved["version"], old_version)
+        option = next(
+            option
+            for option in next(
+                category for category in saved["taxonomy"]["scope"]["scene"] if category["id"] == "style"
+            )["options"]
+            if option["id"] == "style_config_custom"
+        )
+        self.assertEqual(option["color"], "#112233")
+        self.assertEqual(option["weight"], 1.2)
+        self.assertEqual(option["size"], "large")
+        self.assertEqual(option["style"], "layered")
+        self.assertEqual(option["shape"], "rounded")
+        self.assertEqual(option["x_editor_note"], {"keep": True})
+        project = self.create_project(profile="sdxl")
+        project["scene"]["options"] = ["style_config_custom"]
+        compiled = self.post_json(f"/api/projects/{project['id']}/compile/", {"project": project})
+        self.assertEqual(compiled.status_code, 200, compiled.content)
+        self.assertIn("(configurable style:1.2)", compiled.json()["positive"])
+        project["weights"] = {"scene:style_config_custom": 1.1}
+        override = self.post_json(f"/api/projects/{project['id']}/compile/", {"project": project})
+        self.assertEqual(override.status_code, 200, override.content)
+        self.assertIn("(configurable style:1.1)", override.json()["positive"])
+
+    def test_invalid_attribute_metadata_is_rejected(self):
+        cases = (
+            ("color", "red", "color inválido"),
+            ("color", "#12", "color inválido"),
+            ("weight", "abc", "weight inválido"),
+            ("weight", 5, "weight fuera de rango"),
+            ("size", 123, "size"),
+        )
+        for field, value, fragment in cases:
+            taxonomy = self._taxonomy_from_api()["taxonomy"]
+            style = next(category for category in taxonomy["scope"]["scene"] if category["id"] == "style")
+            style["options"].append(
+                {
+                    "id": "style_bad_meta",
+                    "label": {"es": "Mal", "en": "Bad"},
+                    "tags": ["bad style"],
+                    "nl": "a bad style",
+                    field: value,
+                }
+            )
+            response = self.put_json("/api/taxonomy/", taxonomy)
+            self.assertEqual(response.status_code, 400, response.content)
+            self.assertIn(fragment, response.json()["error"])
+
+    def test_attribute_configuration_ui_markers(self):
+        settings_js = Path(settings.BASE_DIR, "studio", "static", "studio", "settings.js").read_text(encoding="utf-8")
+        for marker in (
+            'data-opt-field="color"',
+            'data-opt-field="weight"',
+            'data-opt-field="size"',
+            'data-opt-field="style"',
+            'data-opt-field="shape"',
+            'data-opt-field="adult"',
+            'data-opt-field="extreme"',
+            "data-opt-extra",
+            "data-cat-extra",
+            "taxonomySwatchStyle",
+        ):
+            self.assertIn(marker, settings_js)
+        project_js = Path(settings.BASE_DIR, "studio", "static", "studio", "project.js").read_text(encoding="utf-8")
+        for marker in ("optionDefaultWeight", "optionConfigParts", "data-option-color", "data-option-size", "data-option-shape"):
+            self.assertIn(marker, project_js)
 
 
 class TaxonomyTests(StudioTestBase):

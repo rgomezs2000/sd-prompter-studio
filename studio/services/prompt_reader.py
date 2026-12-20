@@ -46,6 +46,11 @@ def _taxonomy_lookup() -> dict[str, list[dict]]:
                     "label": option.get("label") or {},
                     "adult": bool(option.get("adult")),
                     "extreme": bool(option.get("extreme")),
+                    "color": str(option.get("color") or ""),
+                    "weight": option.get("weight"),
+                    "size": str(option.get("size") or ""),
+                    "style": str(option.get("style") or ""),
+                    "shape": str(option.get("shape") or ""),
                 }
                 for tag in option.get("tags") or []:
                     key = normalise_tag(str(tag))

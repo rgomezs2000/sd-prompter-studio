@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import math
 import re
 import uuid
 from datetime import datetime, timezone
@@ -21,8 +22,13 @@ from django.conf import settings
 
 from .storage import ensure_dirs, write_json
 
-TAXONOMY_VERSION = "2026-12-20.1"
+TAXONOMY_VERSION = "2026-12-20.2"
 ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+COLOR_PATTERN = re.compile(r"^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?(?:[0-9a-fA-F]{2})?$")
+ATTRIBUTE_TEXT_FIELDS = ("size", "style", "shape")
+ATTRIBUTE_TEXT_MAX = 120
+ATTRIBUTE_WEIGHT_MIN = 0.0
+ATTRIBUTE_WEIGHT_MAX = 4.0
 SNAPSHOT_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
 HISTORY_DIR_NAME = "taxonomy_history"
 HISTORY_LIMIT = 20
@@ -410,36 +416,61 @@ CHARACTER = [
         "Cabello",
         "Hair",
         [
-            _opt("hair_long", "Cabello largo", "Long hair", ["long hair"], "long hair"),
-            _opt("hair_short", "Cabello corto", "Short hair", ["short hair"], "short hair"),
-            _opt("hair_medium", "Cabello medio", "Medium hair", ["medium hair"], "medium-length hair"),
-            _opt("hair_black", "Cabello negro", "Black hair", ["black hair"], "black hair"),
-            _opt("hair_blonde", "Cabello rubio", "Blonde hair", ["blonde hair"], "blonde hair"),
-            _opt("hair_blue", "Cabello azul", "Blue hair", ["blue hair"], "blue hair"),
-            _opt("hair_red", "Cabello rojo", "Red hair", ["red hair"], "red hair"),
-            _opt("hair_pink", "Cabello rosa", "Pink hair", ["pink hair"], "pink hair"),
-            _opt("hair_white", "Cabello blanco", "White hair", ["white hair"], "white hair"),
-            _opt("hair_ponytail", "Coleta", "Ponytail", ["ponytail"], "a ponytail"),
-            _opt("hair_braid", "Trenza", "Braid", ["braid"], "a braid"),
-            _opt("hair_curly", "Rizado", "Curly hair", ["curly hair"], "curly hair"),
-            _opt("hair_wavy", "Ondulado", "Wavy hair", ["wavy hair"], "wavy hair"),
-            _opt("hair_straight", "Liso", "Straight hair", ["straight hair"], "straight hair"),
-            _opt("hair_bob", "Melena bob", "Bob cut", ["bob cut"], "a bob haircut"),
-            _opt("hair_pixie", "Corte pixie", "Pixie cut", ["pixie cut"], "a pixie cut"),
-            _opt("hair_bun", "Recogido", "Bun", ["hair bun"], "hair in a bun"),
-            _opt("hair_twintails", "Dos coletas", "Twintails", ["twintails"], "twintails"),
-            _opt("hair_messy", "Despeinado", "Messy hair", ["messy hair"], "messy hair"),
-            _opt("hair_bangs", "Flequillo", "Bangs", ["bangs"], "with bangs"),
-            _opt("hair_blunt_bangs", "Flequillo recto", "Blunt bangs", ["blunt bangs"], "blunt bangs"),
-            _opt("hair_sidelocks", "Mechones laterales", "Sidelocks", ["sidelocks"], "long sidelocks"),
-            _opt("hair_ahoge", "Ahoge", "Ahoge", ["ahoge"], "a stray ahoge"),
-            _opt("hair_silver", "Cabello plateado", "Silver hair", ["silver hair"], "silver hair"),
-            _opt("hair_purple", "Cabello morado", "Purple hair", ["purple hair"], "purple hair"),
-            _opt("hair_green", "Cabello verde", "Green hair", ["green hair"], "green hair"),
-            _opt("hair_orange", "Cabello naranja", "Orange hair", ["orange hair"], "orange hair"),
-            _opt("hair_turquoise", "Cabello turquesa", "Turquoise hair", ["turquoise hair"], "turquoise hair"),
+            _opt("hair_long", "Cabello largo", "Long hair", ["long hair"], "long hair", size="long"),
+            _opt("hair_short", "Cabello corto", "Short hair", ["short hair"], "short hair", size="short"),
+            _opt("hair_medium", "Cabello medio", "Medium hair", ["medium hair"], "medium-length hair", size="medium"),
+            _opt("hair_black", "Cabello negro", "Black hair", ["black hair"], "black hair", color="#111111"),
+            _opt("hair_blonde", "Cabello rubio", "Blonde hair", ["blonde hair"], "blonde hair", color="#e5c07b"),
+            _opt("hair_blue", "Cabello azul", "Blue hair", ["blue hair"], "blue hair", color="#3b82f6"),
+            _opt("hair_red", "Cabello rojo", "Red hair", ["red hair"], "red hair", color="#dc2626"),
+            _opt("hair_pink", "Cabello rosa", "Pink hair", ["pink hair"], "pink hair", color="#ec4899"),
+            _opt("hair_white", "Cabello blanco", "White hair", ["white hair"], "white hair", color="#f8f5ef"),
+            _opt("hair_ponytail", "Coleta", "Ponytail", ["ponytail"], "a ponytail", style="ponytail"),
+            _opt("hair_braid", "Trenza", "Braid", ["braid"], "a braid", style="braid"),
+            _opt("hair_curly", "Rizado", "Curly hair", ["curly hair"], "curly hair", shape="curly"),
+            _opt("hair_wavy", "Ondulado", "Wavy hair", ["wavy hair"], "wavy hair", shape="wavy"),
+            _opt("hair_straight", "Liso", "Straight hair", ["straight hair"], "straight hair", shape="straight"),
+            _opt("hair_bob", "Melena bob", "Bob cut", ["bob cut"], "a bob haircut", style="bob"),
+            _opt("hair_pixie", "Corte pixie", "Pixie cut", ["pixie cut"], "a pixie cut", style="pixie"),
+            _opt("hair_bun", "Recogido", "Bun", ["hair bun"], "hair in a bun", style="bun"),
+            _opt("hair_twintails", "Dos coletas", "Twintails", ["twintails"], "twintails", style="twintails"),
+            _opt("hair_messy", "Despeinado", "Messy hair", ["messy hair"], "messy hair", style="messy"),
+            _opt("hair_bangs", "Flequillo", "Bangs", ["bangs"], "with bangs", style="bangs"),
+            _opt("hair_blunt_bangs", "Flequillo recto", "Blunt bangs", ["blunt bangs"], "blunt bangs", style="blunt bangs"),
+            _opt("hair_sidelocks", "Mechones laterales", "Sidelocks", ["sidelocks"], "long sidelocks", style="sidelocks"),
+            _opt("hair_ahoge", "Ahoge", "Ahoge", ["ahoge"], "a stray ahoge", style="ahoge"),
+            _opt("hair_silver", "Cabello plateado", "Silver hair", ["silver hair"], "silver hair", color="#c0c4cc"),
+            _opt("hair_purple", "Cabello morado", "Purple hair", ["purple hair"], "purple hair", color="#8b5cf6"),
+            _opt("hair_green", "Cabello verde", "Green hair", ["green hair"], "green hair", color="#16a34a"),
+            _opt("hair_orange", "Cabello naranja", "Orange hair", ["orange hair"], "orange hair", color="#f97316"),
+            _opt("hair_turquoise", "Cabello turquesa", "Turquoise hair", ["turquoise hair"], "turquoise hair", color="#14b8a6"),
             _opt("hair_accessory", "Accesorio de pelo", "Hair accessory", ["hair ornament"], "a hair ornament"),
             _opt("hair_flower", "Flor en el pelo", "Flower in hair", ["hair flower"], "a flower in the hair"),
+            _opt("hair_brown", "Cabello castaño", "Brown hair", ["brown hair"], "brown hair", color="#6b4423"),
+            _opt("hair_grey", "Cabello gris", "Grey hair", ["grey hair", "gray hair"], "grey hair", color="#808080"),
+            _opt("hair_lavender", "Cabello lavanda", "Lavender hair", ["lavender hair"], "lavender hair", color="#c4b5fd"),
+            _opt("hair_magenta", "Cabello magenta", "Magenta hair", ["magenta hair"], "magenta hair", color="#d946ef"),
+            _opt("hair_teal", "Cabello verde azulado", "Teal hair", ["teal hair"], "teal hair", color="#0d9488"),
+            _opt("hair_yellow", "Cabello amarillo", "Yellow hair", ["yellow hair"], "yellow hair", color="#facc15"),
+            _opt("hair_navy", "Cabello azul oscuro", "Dark blue hair", ["dark blue hair"], "dark blue hair", color="#1e3a8a"),
+            _opt("hair_lightblue", "Cabello azul claro", "Light blue hair", ["light blue hair"], "light blue hair", color="#93c5fd"),
+            _opt("hair_multicolor", "Cabello multicolor", "Multicolored hair", ["multicolored hair"], "multicolored hair", style="multicolor"),
+            _opt("hair_gradient", "Cabello degradado", "Gradient hair", ["gradient hair"], "gradient hair", style="gradient"),
+            _opt("hair_twotone", "Cabello de dos tonos", "Two-tone hair", ["two-tone hair"], "two-tone hair", style="two-tone"),
+            _opt("hair_very_long", "Cabello muy largo", "Very long hair", ["very long hair"], "very long hair", size="very long"),
+            _opt("hair_absurdly_long", "Cabello extremadamente largo", "Absurdly long hair", ["absurdly long hair"], "absurdly long hair", size="absurdly long"),
+            _opt("hair_shoulder_length", "Cabello a la altura de los hombros", "Shoulder-length hair", ["shoulder-length hair"], "shoulder-length hair", size="shoulder-length"),
+            _opt("hair_bald", "Calvo", "Bald", ["bald"], "bald", size="bald"),
+            _opt("hair_spiky", "Cabello puntiagudo", "Spiky hair", ["spiky hair"], "spiky hair", shape="spiky"),
+            _opt("hair_afro", "Afro", "Afro", ["afro"], "an afro", shape="afro"),
+            _opt("hair_dreadlocks", "Rastas", "Dreadlocks", ["dreadlocks"], "dreadlocks", shape="dreadlocks"),
+            _opt("hair_drill", "Cabello en taladro", "Drill hair", ["drill hair"], "drill hair", shape="drill"),
+            _opt("hair_ringlets", "Tirabuzones", "Ringlets", ["ringlets"], "ringlets", shape="ringlets"),
+            _opt("hair_hime_cut", "Corte hime", "Hime cut", ["hime cut"], "a hime cut", style="hime cut"),
+            _opt("hair_low_ponytail", "Coleta baja", "Low ponytail", ["low ponytail"], "a low ponytail", style="low ponytail"),
+            _opt("hair_side_ponytail", "Coleta lateral", "Side ponytail", ["side ponytail"], "a side ponytail", style="side ponytail"),
+            _opt("hair_half_updo", "Semirrecogido", "Half updo", ["half updo"], "half-up hair", style="half updo"),
+            _opt("hair_updo", "Peinado recogido", "Updo", ["updo"], "an updo", style="updo"),
         ],
     ),
     _cat(
@@ -447,13 +478,38 @@ CHARACTER = [
         "Ojos",
         "Eyes",
         [
-            _opt("eyes_blue", "Ojos azules", "Blue eyes", ["blue eyes"], "blue eyes"),
-            _opt("eyes_green", "Ojos verdes", "Green eyes", ["green eyes"], "green eyes"),
-            _opt("eyes_red", "Ojos rojos", "Red eyes", ["red eyes"], "red eyes"),
-            _opt("eyes_brown", "Ojos marrones", "Brown eyes", ["brown eyes"], "brown eyes"),
-            _opt("eyes_gold", "Ojos dorados", "Golden eyes", ["golden eyes"], "golden eyes"),
-            _opt("eyes_sharp", "Mirada intensa", "Sharp gaze", ["sharp gaze", "intense gaze"], "an intense gaze"),
-            _opt("eyes_closed", "Ojos cerrados", "Closed eyes", ["closed eyes"], "eyes closed"),
+            _opt("eyes_blue", "Ojos azules", "Blue eyes", ["blue eyes"], "blue eyes", color="#3b82f6"),
+            _opt("eyes_green", "Ojos verdes", "Green eyes", ["green eyes"], "green eyes", color="#16a34a"),
+            _opt("eyes_red", "Ojos rojos", "Red eyes", ["red eyes"], "red eyes", color="#dc2626"),
+            _opt("eyes_brown", "Ojos marrones", "Brown eyes", ["brown eyes"], "brown eyes", color="#6b4423"),
+            _opt("eyes_gold", "Ojos dorados", "Golden eyes", ["golden eyes"], "golden eyes", color="#d4af37"),
+            _opt("eyes_sharp", "Mirada intensa", "Sharp gaze", ["sharp gaze", "intense gaze"], "an intense gaze", shape="sharp"),
+            _opt("eyes_closed", "Ojos cerrados", "Closed eyes", ["closed eyes"], "eyes closed", style="closed"),
+            _opt("eyes_black", "Ojos negros", "Black eyes", ["black eyes"], "black eyes", color="#111111"),
+            _opt("eyes_white", "Ojos blancos", "White eyes", ["white eyes"], "white eyes", color="#f8f5ef"),
+            _opt("eyes_grey", "Ojos grises", "Grey eyes", ["grey eyes", "gray eyes"], "grey eyes", color="#808080"),
+            _opt("eyes_purple", "Ojos morados", "Purple eyes", ["purple eyes"], "purple eyes", color="#8b5cf6"),
+            _opt("eyes_pink", "Ojos rosas", "Pink eyes", ["pink eyes"], "pink eyes", color="#ec4899"),
+            _opt("eyes_hazel", "Ojos avellana", "Hazel eyes", ["hazel eyes"], "hazel eyes", color="#b5884b"),
+            _opt("eyes_orange", "Ojos naranjas", "Orange eyes", ["orange eyes"], "orange eyes", color="#f97316"),
+            _opt("eyes_aqua", "Ojos aguamarina", "Aqua eyes", ["aqua eyes"], "aqua eyes", color="#22d3ee"),
+            _opt("eyes_silver", "Ojos plateados", "Silver eyes", ["silver eyes"], "silver eyes", color="#c0c4cc"),
+            _opt("eyes_yellow", "Ojos amarillos", "Yellow eyes", ["yellow eyes"], "yellow eyes", color="#facc15"),
+            _opt("eyes_heterochromia", "Heterocromía", "Heterochromia", ["heterochromia"], "heterochromia", style="heterochromia"),
+            _opt("eyes_large", "Ojos grandes", "Large eyes", ["large eyes"], "large eyes", size="large"),
+            _opt("eyes_small", "Ojos pequeños", "Small eyes", ["small eyes"], "small eyes", size="small"),
+            _opt("eyes_medium", "Ojos medianos", "Medium eyes", ["medium eyes"], "medium eyes", size="medium"),
+            _opt("eyes_round", "Ojos redondos", "Round eyes", ["round eyes"], "round eyes", shape="round"),
+            _opt("eyes_almond", "Ojos almendrados", "Almond eyes", ["almond eyes"], "almond-shaped eyes", shape="almond"),
+            _opt("eyes_droopy", "Ojos caídos", "Droopy eyes", ["droopy eyes"], "droopy eyes", shape="droopy"),
+            _opt("eyes_upturned", "Ojos rasgados", "Upturned eyes", ["upturned eyes"], "upturned eyes", shape="upturned"),
+            _opt("eyes_narrow", "Ojos estrechos", "Narrow eyes", ["narrow eyes"], "narrow eyes", shape="narrow"),
+            _opt("eyes_wide", "Ojos muy abiertos", "Wide eyes", ["wide eyes"], "wide-open eyes", shape="wide"),
+            _opt("eyes_half_closed", "Ojos entreabiertos", "Half-closed eyes", ["half-closed eyes"], "half-closed eyes", shape="half-closed"),
+            _opt("eyes_gradient", "Ojos con degradado", "Gradient eyes", ["gradient eyes"], "gradient eyes", style="gradient"),
+            _opt("eyes_detailed", "Ojos detallados", "Detailed eyes", ["detailed eyes"], "detailed eyes", style="detailed"),
+            _opt("eyes_blank", "Ojos en blanco", "Blank eyes", ["blank eyes"], "blank eyes", style="blank"),
+            _opt("eyes_sparkling", "Ojos brillantes", "Sparkling eyes", ["sparkling eyes"], "sparkling eyes", style="sparkling"),
         ],
     ),
     _cat(
@@ -461,16 +517,32 @@ CHARACTER = [
         "Piel y complexión",
         "Skin and build",
         [
-            _opt("skin_pale", "Piel clara", "Pale skin", ["pale skin"], "pale skin"),
-            _opt("skin_tan", "Piel bronceada", "Tan skin", ["tan skin"], "tan skin"),
-            _opt("skin_dark", "Piel oscura", "Dark skin", ["dark skin"], "dark skin"),
-            _opt("build_slim", "Complexión delgada", "Slim build", ["slim", "slender"], "a slender build"),
-            _opt("build_athletic", "Complexión atlética", "Athletic build", ["athletic", "toned"], "an athletic build"),
-            _opt("build_muscular", "Complexión musculosa", "Muscular build", ["muscular"], "a muscular build"),
-            _opt("build_stocky", "Complexión robusta", "Stocky build", ["stocky", "broad shoulders"], "a stocky build"),
-            _opt("build_curvy", "Complexión curvilínea", "Curvy build", ["curvy"], "a curvy build"),
-            _opt("height_tall", "Alto", "Tall", ["tall"], "tall"),
-            _opt("height_short", "Bajo", "Short", ["short"], "short"),
+            _opt("skin_pale", "Piel pálida", "Pale skin", ["pale skin"], "pale skin", color="#f4e3d7"),
+            _opt("skin_tan", "Piel bronceada", "Tan skin", ["tan skin"], "tan skin", color="#c68642"),
+            _opt("skin_dark", "Piel oscura", "Dark skin", ["dark skin"], "dark skin", color="#6b4423"),
+            _opt("build_slim", "Complexión delgada", "Slim build", ["slim", "slender"], "a slender build", shape="slim"),
+            _opt("build_athletic", "Complexión atlética", "Athletic build", ["athletic", "toned"], "an athletic build", shape="athletic"),
+            _opt("build_muscular", "Complexión musculosa", "Muscular build", ["muscular"], "a muscular build", shape="muscular"),
+            _opt("build_stocky", "Complexión robusta", "Stocky build", ["stocky", "broad shoulders"], "a stocky build", shape="stocky"),
+            _opt("build_curvy", "Complexión curvilínea", "Curvy build", ["curvy"], "a curvy build", shape="curvy"),
+            _opt("height_tall", "Alto", "Tall", ["tall"], "tall", size="tall"),
+            _opt("height_short", "Bajo", "Short", ["short"], "short", size="short"),
+            _opt("skin_fair", "Piel muy clara", "Fair skin", ["fair skin"], "fair skin", color="#f0d9c8"),
+            _opt("skin_light", "Piel clara", "Light skin", ["light skin"], "light skin", color="#eac7a4"),
+            _opt("skin_medium", "Piel media", "Medium skin", ["medium skin"], "medium skin", color="#c99b72"),
+            _opt("skin_olive", "Piel oliva", "Olive skin", ["olive skin"], "olive skin", color="#b08d57"),
+            _opt("skin_brown", "Piel morena", "Brown skin", ["brown skin"], "brown skin", color="#8d5524"),
+            _opt("skin_ebony", "Piel ébano", "Ebony skin", ["ebony skin"], "ebony skin", color="#3b2416"),
+            _opt("skin_albino", "Piel albina", "Albino skin", ["albino skin"], "albino skin", color="#f8f5ef"),
+            _opt("skin_grey", "Piel gris", "Grey skin", ["grey skin", "gray skin"], "grey skin", color="#9ca3af"),
+            _opt("skin_blue", "Piel azul", "Blue skin", ["blue skin"], "blue skin", color="#60a5fa"),
+            _opt("skin_green", "Piel verde", "Green skin", ["green skin"], "green skin", color="#4ade80"),
+            _opt("skin_gold", "Piel dorada", "Golden skin", ["golden skin"], "golden skin", color="#d4af37"),
+            _opt("build_petite", "Complexión menuda", "Petite build", ["petite"], "a petite build", shape="petite"),
+            _opt("build_plump", "Complexión rellena", "Plump build", ["plump"], "a plump build", shape="plump"),
+            _opt("height_very_tall", "Muy alto", "Very tall", ["very tall"], "very tall", size="very tall"),
+            _opt("height_very_short", "Muy bajo", "Very short", ["very short"], "very short", size="very short"),
+            _opt("height_average", "Altura media", "Average height", ["average height"], "average height", size="average"),
         ],
     ),
     _cat(
@@ -478,25 +550,34 @@ CHARACTER = [
         "Anatomía corporal",
         "Body anatomy",
         [
-            _opt("anat_broad", "Hombros anchos", "Broad shoulders", ["broad shoulders"], "broad shoulders"),
-            _opt("anat_waist", "Cintura estrecha", "Narrow waist", ["narrow waist"], "a narrow waist"),
-            _opt("anat_longlegs", "Piernas largas", "Long legs", ["long legs"], "long legs"),
-            _opt("anat_largehands", "Manos grandes", "Large hands", ["large hands"], "large hands"),
-            _opt("anat_smallhands", "Manos pequeñas", "Small hands", ["small hands"], "small hands"),
-            _opt("anat_strongarms", "Brazos fuertes", "Strong arms", ["strong arms", "muscular arms"], "strong arms"),
-            _opt("anat_soft", "Rasgos suaves", "Soft features", ["soft features"], "soft features"),
-            _opt("anat_defined", "Rasgos definidos", "Defined features", ["defined features"], "defined features"),
-            _opt("anat_waist_tiny", "Cintura muy estrecha", "Tiny waist", ["tiny waist"], "a tiny waist"),
-            _opt("anat_wide_hips", "Caderas anchas", "Wide hips", ["wide hips"], "wide hips"),
-            _opt("anat_narrow_hips", "Caderas estrechas", "Narrow hips", ["narrow hips"], "narrow hips"),
-            _opt("anat_hourglass", "Silueta de reloj de arena", "Hourglass figure", ["hourglass figure"], "an hourglass figure"),
-            _opt("anat_abs", "Abdominales marcados", "Abs", ["abs", "toned abs"], "toned abs"),
-            _opt("anat_muscle_back", "Espalda musculosa", "Muscular back", ["muscular back"], "a muscular back"),
-            _opt("anat_thighs", "Muslos marcados", "Toned thighs", ["toned thighs"], "toned thighs"),
-            _opt("bust_small", "Pecho pequeño", "Small breasts", ["small breasts"], "a small bust", adult=True),
-            _opt("bust_medium", "Pecho medio", "Medium breasts", ["medium breasts"], "a medium bust", adult=True),
-            _opt("bust_large", "Pecho grande", "Large breasts", ["large breasts"], "a large bust", adult=True),
-            _opt("bust_flat", "Pecho plano", "Flat chest", ["flat chest"], "a flat chest", adult=True),
+            _opt("anat_broad", "Hombros anchos", "Broad shoulders", ["broad shoulders"], "broad shoulders", size="broad"),
+            _opt("anat_waist", "Cintura estrecha", "Narrow waist", ["narrow waist"], "a narrow waist", size="narrow"),
+            _opt("anat_longlegs", "Piernas largas", "Long legs", ["long legs"], "long legs", size="long"),
+            _opt("anat_largehands", "Manos grandes", "Large hands", ["large hands"], "large hands", size="large"),
+            _opt("anat_smallhands", "Manos pequeñas", "Small hands", ["small hands"], "small hands", size="small"),
+            _opt("anat_strongarms", "Brazos fuertes", "Strong arms", ["strong arms", "muscular arms"], "strong arms", shape="strong"),
+            _opt("anat_soft", "Rasgos suaves", "Soft features", ["soft features"], "soft features", shape="soft"),
+            _opt("anat_defined", "Rasgos definidos", "Defined features", ["defined features"], "defined features", shape="defined"),
+            _opt("anat_waist_tiny", "Cintura muy estrecha", "Tiny waist", ["tiny waist"], "a tiny waist", size="tiny"),
+            _opt("anat_wide_hips", "Caderas anchas", "Wide hips", ["wide hips"], "wide hips", size="wide"),
+            _opt("anat_narrow_hips", "Caderas estrechas", "Narrow hips", ["narrow hips"], "narrow hips", size="narrow"),
+            _opt("anat_hourglass", "Silueta de reloj de arena", "Hourglass figure", ["hourglass figure"], "an hourglass figure", shape="hourglass"),
+            _opt("anat_abs", "Abdominales marcados", "Abs", ["abs", "toned abs"], "toned abs", shape="defined"),
+            _opt("anat_muscle_back", "Espalda musculosa", "Muscular back", ["muscular back"], "a muscular back", shape="muscular"),
+            _opt("anat_thighs", "Muslos marcados", "Toned thighs", ["toned thighs"], "toned thighs", shape="toned"),
+            _opt("bust_small", "Pecho pequeño", "Small breasts", ["small breasts"], "a small bust", adult=True, size="small"),
+            _opt("bust_medium", "Pecho medio", "Medium breasts", ["medium breasts"], "a medium bust", adult=True, size="medium"),
+            _opt("bust_large", "Pecho grande", "Large breasts", ["large breasts"], "a large bust", adult=True, size="large"),
+            _opt("bust_flat", "Pecho plano", "Flat chest", ["flat chest"], "a flat chest", adult=True, size="flat"),
+            _opt("bust_very_large", "Pecho muy grande", "Very large breasts", ["very large breasts"], "a very large bust", adult=True, size="very large"),
+            _opt("bust_huge", "Pecho enorme", "Huge breasts", ["huge breasts"], "a huge bust", adult=True, size="huge"),
+            _opt("anat_short_legs", "Piernas cortas", "Short legs", ["short legs"], "short legs", size="short"),
+            _opt("anat_wide_waist", "Cintura ancha", "Wide waist", ["wide waist"], "a wide waist", size="wide"),
+            _opt("anat_thick_thighs", "Muslos gruesos", "Thick thighs", ["thick thighs"], "thick thighs", size="thick"),
+            _opt("anat_pear", "Silueta de pera", "Pear-shaped body", ["pear-shaped body"], "a pear-shaped body", shape="pear"),
+            _opt("anat_apple", "Silueta de manzana", "Apple-shaped body", ["apple-shaped body"], "an apple-shaped body", shape="apple"),
+            _opt("anat_rectangle", "Silueta rectangular", "Rectangle body", ["rectangle body", "straight body"], "a rectangular body", shape="rectangle"),
+            _opt("anat_inverted_triangle", "Silueta de triángulo invertido", "Inverted triangle body", ["inverted triangle body"], "an inverted triangle body", shape="inverted triangle"),
         ],
     ),
     _cat(
@@ -504,13 +585,21 @@ CHARACTER = [
         "Anatomía facial",
         "Facial anatomy",
         [
-            _opt("face_round", "Rostro redondo", "Round face", ["round face"], "a round face"),
-            _opt("face_angular", "Rostro angular", "Angular face", ["angular face"], "an angular face"),
-            _opt("face_jawline", "Mandíbula marcada", "Sharp jawline", ["sharp jawline"], "a sharp jawline"),
+            _opt("face_round", "Rostro redondo", "Round face", ["round face"], "a round face", shape="round"),
+            _opt("face_angular", "Rostro angular", "Angular face", ["angular face"], "an angular face", shape="angular"),
+            _opt("face_jawline", "Mandíbula marcada", "Sharp jawline", ["sharp jawline"], "a sharp jawline", shape="sharp jawline"),
             _opt("face_cheeks", "Pómulos altos", "High cheekbones", ["high cheekbones"], "high cheekbones"),
             _opt("face_freckles", "Pecas", "Freckles", ["freckles"], "freckles"),
             _opt("face_scar", "Cicatriz facial", "Facial scar", ["facial scar", "scar"], "a facial scar"),
             _opt("face_sharp_nose", "Nariz respingada", "Up-turned nose", ["upturned nose", "small nose"], "an upturned nose"),
+            _opt("face_oval", "Rostro ovalado", "Oval face", ["oval face"], "an oval face", shape="oval"),
+            _opt("face_square", "Rostro cuadrado", "Square face", ["square face"], "a square face", shape="square"),
+            _opt("face_heart", "Rostro en forma de corazón", "Heart-shaped face", ["heart-shaped face"], "a heart-shaped face", shape="heart"),
+            _opt("face_diamond", "Rostro en forma de diamante", "Diamond-shaped face", ["diamond-shaped face"], "a diamond-shaped face", shape="diamond"),
+            _opt("face_long", "Rostro alargado", "Long face", ["long face"], "a long face", shape="long"),
+            _opt("face_soft", "Rostro suave", "Soft face", ["soft face"], "a soft face", shape="soft"),
+            _opt("face_small", "Rostro pequeño", "Small face", ["small face"], "a small face", size="small"),
+            _opt("face_wide", "Rostro ancho", "Wide face", ["wide face"], "a wide face", size="wide"),
         ],
     ),
     _cat(
@@ -621,6 +710,94 @@ CHARACTER = [
             _opt("cloth_wet_see_through", "Ropa mojada transparente", "Wet see-through clothes", ["wet clothes", "wet shirt"], "wet clothes clinging to the body", adult=True),
             _opt("cloth_panties_aside", "Bragas apartadas", "Panties aside", ["panties aside"], "panties pulled aside", adult=True, extreme=True),
             _opt("cloth_exposed_thigh", "Muslo al descubierto", "Exposed thigh", ["exposed thigh"], "an exposed thigh"),
+        ],
+    ),
+
+    _cat(
+        "outfit_colors",
+        "Colores de la ropa",
+        "Outfit colors",
+        [
+            _opt("outfit_color_white", "Ropa blanca", "White clothes", ["white clothes", "white outfit"], "wearing white clothes", color="#f8f5ef"),
+            _opt("outfit_color_black", "Ropa negra", "Black clothes", ["black clothes", "black outfit"], "wearing black clothes", color="#111111"),
+            _opt("outfit_color_red", "Ropa roja", "Red clothes", ["red clothes", "red outfit"], "wearing red clothes", color="#dc2626"),
+            _opt("outfit_color_blue", "Ropa azul", "Blue clothes", ["blue clothes", "blue outfit"], "wearing blue clothes", color="#3b82f6"),
+            _opt("outfit_color_green", "Ropa verde", "Green clothes", ["green clothes", "green outfit"], "wearing green clothes", color="#16a34a"),
+            _opt("outfit_color_yellow", "Ropa amarilla", "Yellow clothes", ["yellow clothes", "yellow outfit"], "wearing yellow clothes", color="#facc15"),
+            _opt("outfit_color_pink", "Ropa rosa", "Pink clothes", ["pink clothes", "pink outfit"], "wearing pink clothes", color="#ec4899"),
+            _opt("outfit_color_purple", "Ropa morada", "Purple clothes", ["purple clothes", "purple outfit"], "wearing purple clothes", color="#8b5cf6"),
+            _opt("outfit_color_orange", "Ropa naranja", "Orange clothes", ["orange clothes", "orange outfit"], "wearing orange clothes", color="#f97316"),
+            _opt("outfit_color_brown", "Ropa marrón", "Brown clothes", ["brown clothes", "brown outfit"], "wearing brown clothes", color="#6b4423"),
+            _opt("outfit_color_grey", "Ropa gris", "Grey clothes", ["grey clothes", "grey outfit"], "wearing grey clothes", color="#808080"),
+            _opt("outfit_color_silver", "Ropa plateada", "Silver clothes", ["silver clothes", "silver outfit"], "wearing silver clothes", color="#c0c4cc"),
+            _opt("outfit_color_gold", "Ropa dorada", "Golden clothes", ["gold clothes", "golden outfit"], "wearing golden clothes", color="#d4af37"),
+            _opt("outfit_color_beige", "Ropa beige", "Beige clothes", ["beige clothes", "beige outfit"], "wearing beige clothes", color="#d8c3a5"),
+            _opt("outfit_color_navy", "Ropa azul marino", "Navy clothes", ["navy clothes", "navy outfit"], "wearing navy clothes", color="#1e3a8a"),
+            _opt("outfit_color_teal", "Ropa verde azulado", "Teal clothes", ["teal clothes", "teal outfit"], "wearing teal clothes", color="#0d9488"),
+            _opt("outfit_color_multicolor", "Ropa multicolor", "Colorful clothes", ["colorful clothes", "multicolored outfit"], "wearing colorful clothes", style="multicolor"),
+            _opt("outfit_color_pastel", "Ropa pastel", "Pastel clothes", ["pastel clothes", "pastel outfit"], "wearing pastel clothes", style="pastel"),
+            _opt("outfit_color_neon", "Ropa neón", "Neon clothes", ["neon clothes", "neon outfit"], "wearing neon clothes", style="neon"),
+        ],
+    ),
+    _cat(
+        "outfit_patterns",
+        "Estampados y patrones",
+        "Outfit patterns",
+        [
+            _opt("pattern_striped", "A rayas", "Striped", ["striped", "striped clothes"], "striped clothes", style="pattern"),
+            _opt("pattern_plaid", "Cuadros escoceses", "Plaid", ["plaid", "plaid clothes"], "plaid clothes", style="pattern"),
+            _opt("pattern_polka_dot", "Lunares", "Polka dots", ["polka dot", "polka dot clothes"], "polka-dot clothes", style="pattern"),
+            _opt("pattern_floral", "Floral", "Floral print", ["floral print", "floral clothes"], "floral-patterned clothes", style="pattern"),
+            _opt("pattern_camouflage", "Camuflaje", "Camouflage", ["camouflage"], "camouflage clothing", style="pattern"),
+            _opt("pattern_lace", "Encaje", "Lace", ["lace", "lace clothes"], "lace clothing", style="pattern"),
+            _opt("pattern_gingham", "Cuadros vichy", "Gingham", ["gingham"], "gingham clothes", style="pattern"),
+            _opt("pattern_argyle", "Argyle", "Argyle", ["argyle"], "argyle clothes", style="pattern"),
+            _opt("pattern_leopard", "Estampado de leopardo", "Leopard print", ["leopard print"], "leopard-print clothes", style="pattern"),
+            _opt("pattern_checkered", "Damero", "Checkered", ["checkered", "checkered clothes"], "checkered clothes", style="pattern"),
+        ],
+    ),
+    _cat(
+        "outfit_fit",
+        "Ajuste y tamaño de la ropa",
+        "Outfit fit and size",
+        [
+            _opt("fit_tight", "Ropa ajustada", "Tight clothes", ["tight clothes", "tight outfit"], "tight clothes", size="tight"),
+            _opt("fit_fitted", "Ropa entallada", "Fitted clothes", ["fitted clothes", "fitted outfit"], "fitted clothes", size="fitted"),
+            _opt("fit_loose", "Ropa holgada", "Loose clothes", ["loose clothes", "loose outfit"], "loose clothes", size="loose"),
+            _opt("fit_baggy", "Ropa ancha", "Baggy clothes", ["baggy clothes", "baggy outfit"], "baggy clothes", size="baggy"),
+            _opt("fit_oversized", "Ropa de talla grande", "Oversized clothes", ["oversized clothes", "oversized outfit"], "oversized clothes", size="oversized"),
+            _opt("fit_cropped", "Ropa corta", "Cropped clothes", ["cropped clothes", "cropped top"], "cropped clothes", size="cropped"),
+        ],
+    ),
+    _cat(
+        "outfit_style",
+        "Estilo de la ropa",
+        "Outfit style",
+        [
+            _opt("outfit_style_casual", "Informal", "Casual", ["casual clothes", "casual outfit"], "casual clothes", style="casual"),
+            _opt("outfit_style_formal", "Formal", "Formal", ["formal clothes", "formal outfit"], "formal clothes", style="formal"),
+            _opt("outfit_style_sporty", "Deportivo", "Sporty", ["sporty clothes", "sportswear"], "sporty clothes", style="sporty"),
+            _opt("outfit_style_streetwear", "Streetwear", "Streetwear", ["streetwear"], "streetwear", style="streetwear"),
+            _opt("outfit_style_fantasy", "Fantasía", "Fantasy", ["fantasy clothes", "fantasy outfit"], "fantasy clothes", style="fantasy"),
+            _opt("outfit_style_gothic", "Gótico", "Gothic", ["gothic clothes", "gothic outfit"], "gothic clothes", style="gothic"),
+            _opt("outfit_style_vintage", "Vintage", "Vintage", ["vintage clothes", "vintage outfit"], "vintage clothes", style="vintage"),
+            _opt("outfit_style_futuristic", "Futurista", "Futuristic", ["futuristic clothes", "futuristic outfit"], "futuristic clothes", style="futuristic"),
+            _opt("outfit_style_traditional", "Tradicional", "Traditional", ["traditional clothes", "traditional outfit"], "traditional clothes", style="traditional"),
+            _opt("outfit_style_beachwear", "Playa", "Beachwear", ["beachwear"], "beachwear", style="beachwear", adult=True),
+        ],
+    ),
+    _cat(
+        "outfit_shape",
+        "Forma de la ropa",
+        "Outfit shape",
+        [
+            _opt("outfit_shape_flowy", "Ropa fluida", "Flowy clothes", ["flowy clothes", "flowing clothes"], "flowy clothes", shape="flowy"),
+            _opt("outfit_shape_structured", "Ropa estructurada", "Structured clothes", ["structured clothes", "structured outfit"], "structured clothes", shape="structured"),
+            _opt("outfit_shape_layered", "Ropa en capas", "Layered clothes", ["layered clothes", "layered outfit"], "layered clothes", shape="layered"),
+            _opt("outfit_shape_ruffled", "Ropa con volantes", "Ruffled clothes", ["ruffled clothes", "frilled clothes"], "ruffled clothes", shape="ruffled"),
+            _opt("outfit_shape_longline", "Ropa larga", "Longline clothes", ["longline clothes", "long coat"], "longline clothes", shape="longline"),
+            _opt("outfit_shape_asymmetrical", "Ropa asimétrica", "Asymmetrical clothes", ["asymmetrical clothes", "asymmetrical outfit"], "asymmetrical clothes", shape="asymmetrical"),
+            _opt("outfit_shape_wrap", "Ropa cruzada", "Wrap clothes", ["wrap clothes", "wrap dress"], "wrap clothes", shape="wrap"),
         ],
     ),
 
@@ -1048,6 +1225,49 @@ def validate_taxonomy(data: dict) -> dict:
                 clean_option["label"] = _normalize_label(option.get("label"), option_id)
                 clean_option["tags"] = [tag.strip() for tag in tags if tag.strip()]
                 clean_option["nl"] = nl.strip()
+                for field in ATTRIBUTE_TEXT_FIELDS:
+                    value = option.get(field)
+                    if value is None:
+                        continue
+                    if not isinstance(value, str):
+                        raise ValueError(f"La opción '{option_id}' tiene '{field}' inválido; debe ser texto.")
+                    value = value.strip()
+                    if len(value) > ATTRIBUTE_TEXT_MAX:
+                        raise ValueError(
+                            f"La opción '{option_id}' tiene '{field}' demasiado largo (máximo {ATTRIBUTE_TEXT_MAX} caracteres)."
+                        )
+                    if value:
+                        clean_option[field] = value
+                    else:
+                        clean_option.pop(field, None)
+                color = option.get("color")
+                if color is not None and str(color).strip():
+                    color = str(color).strip()
+                    if not COLOR_PATTERN.match(color):
+                        raise ValueError(
+                            f"La opción '{option_id}' tiene color inválido: '{color}'. Usa hexadecimal #rgb, #rrggbb o #rrggbbaa."
+                        )
+                    clean_option["color"] = color
+                else:
+                    clean_option.pop("color", None)
+                weight = option.get("weight")
+                if weight is not None and str(weight).strip() != "":
+                    if isinstance(weight, bool):
+                        raise ValueError(f"La opción '{option_id}' tiene weight inválido.")
+                    try:
+                        numeric = float(weight)
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError(
+                            f"La opción '{option_id}' tiene weight inválido: '{weight}'."
+                        ) from exc
+                    if not math.isfinite(numeric) or not (ATTRIBUTE_WEIGHT_MIN <= numeric <= ATTRIBUTE_WEIGHT_MAX):
+                        raise ValueError(
+                            f"La opción '{option_id}' tiene weight fuera de rango; usa un número entre "
+                            f"{ATTRIBUTE_WEIGHT_MIN:g} y {ATTRIBUTE_WEIGHT_MAX:g}."
+                        )
+                    clean_option["weight"] = round(numeric, 4)
+                else:
+                    clean_option.pop("weight", None)
                 clean_options.append(clean_option)
             clean_category["options"] = clean_options
             categories.append(clean_category)
