@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -432,6 +433,32 @@ class CheckpointRecipeDefaultsTests(StudioTestBase):
         self.assertIn("Prediction: v_pred", settings_text)
         self.assertIn("defaults_applied", recipe)
         self.assertIn("NoobAI-XL rama vpred", report_text)
+
+    def _safetensors_bytes(self, metadata: dict) -> bytes:
+        header = {"__metadata__": metadata}
+        raw = json.dumps(header).encode("utf-8")
+        return struct.pack("<Q", len(raw)) + raw
+
+    def test_noobai_branch_detected_from_safetensors_metadata(self):
+        content = self._safetensors_bytes(
+            {"modelspec.title": "NoobAI-XL V-Pred 1.0", "ss_base_model_version": "SDXL 1.0"}
+        )
+        upload = SimpleUploadedFile("mystery-checkpoint.safetensors", content, content_type="application/octet-stream")
+        response = self.client.post("/api/hub/upload/", {"file": upload, "asset_type": "checkpoint", "name": ""})
+        self.assertEqual(response.status_code, 200, response.content)
+        asset = response.json()["asset"]
+        self.assertEqual(asset["prediction_variant"], "vpred")
+        self.assertEqual(asset["recommended_profile"], "sdxl_noobai")
+        self.assertEqual(asset["recipe_defaults"]["prediction"], "v_pred")
+
+    def test_noobai_metadata_wins_over_filename(self):
+        content = self._safetensors_bytes({"modelspec.title": "NoobAI-XL epsilon 1.1"})
+        upload = SimpleUploadedFile("noobaiXLVpred1.0.safetensors", content, content_type="application/octet-stream")
+        response = self.client.post("/api/hub/upload/", {"file": upload, "asset_type": "checkpoint", "name": ""})
+        self.assertEqual(response.status_code, 200, response.content)
+        asset = response.json()["asset"]
+        self.assertEqual(asset["prediction_variant"], "epsilon")
+        self.assertEqual(asset["recipe_defaults"]["prediction"], "epsilon")
 
 
 class PagePlannerTests(StudioTestBase):

@@ -72,16 +72,22 @@ def _metadata_from_header(header: dict) -> dict:
     meta = header.get("__metadata__") if isinstance(header.get("__metadata__"), dict) else {}
     base_model = ""
     architecture = ""
+    title = ""
     for key in ("ss_base_model_version", "modelspec.architecture", "modelspec.base_model", "base_model"):
         if key in meta:
             if "architecture" in key:
                 architecture = str(meta[key])
             else:
                 base_model = str(meta[key])
+    for key in ("modelspec.title", "modelspec.name", "modelspec.resource_id"):
+        if key in meta:
+            title = str(meta[key])
+            break
     return {
         "header_keys": sorted(k for k in header.keys() if k != "__metadata__")[:20],
         "base_model": base_model,
         "architecture": architecture,
+        "title": title,
         "raw_metadata": {str(k): str(v)[:1000] for k, v in meta.items()},
     }
 
@@ -120,21 +126,35 @@ VPRED_MARKERS = ("vpred", "v-pred", "v_pred", "v pred", "vp1")
 EPSILON_MARKERS = ("epsilon", "eps", "1.1", "0.5", "0.7", "0.8")
 
 
-def detect_noobai_branch(name: str) -> str:
-    """Return ``"epsilon"``, ``"vpred"`` or ``""`` from a checkpoint name."""
-    text = str(name or "").lower()
-    if not any(marker in text for marker in NOOBAI_MARKERS):
+def detect_noobai_branch(name: str, metadata_hint: str = "") -> str:
+    """Return ``"epsilon"``, ``"vpred"`` or ``""`` from a checkpoint name.
+
+    ``metadata_hint`` carries fields read from the SAFETENSORS header
+    (base model, architecture, title).  Metadata signals are more
+    authoritative than the filename when both are present.
+    """
+    name_text = str(name or "").lower()
+    meta_text = str(metadata_hint or "").lower()
+    is_noobai = any(marker in name_text for marker in NOOBAI_MARKERS) or any(
+        marker in meta_text for marker in NOOBAI_MARKERS
+    )
+    if not is_noobai:
         return ""
-    if any(marker in text for marker in VPRED_MARKERS):
+    if any(marker in meta_text for marker in NOOBAI_MARKERS):
+        if any(marker in meta_text for marker in VPRED_MARKERS):
+            return "vpred"
+        if any(marker in meta_text for marker in EPSILON_MARKERS):
+            return "epsilon"
+    if any(marker in name_text for marker in VPRED_MARKERS):
         return "vpred"
-    if any(marker in text for marker in EPSILON_MARKERS):
+    if any(marker in name_text for marker in EPSILON_MARKERS):
         return "epsilon"
     return ""
 
 
-def recommended_profile_for_checkpoint(name: str) -> str:
-    """Best-effort profile suggestion from a checkpoint name ("" if unknown)."""
-    text = str(name or "").lower()
+def recommended_profile_for_checkpoint(name: str, metadata_hint: str = "") -> str:
+    """Best-effort profile suggestion from a checkpoint name/header ("" if unknown)."""
+    text = f"{metadata_hint} {name}".lower()
     if any(marker in text for marker in NOOBAI_MARKERS):
         return "sdxl_noobai"
     if "illustrious" in text:
@@ -313,9 +333,12 @@ def register_existing_file(
     )
     if asset_type == "checkpoint":
         lookup_name = f"{display_name} {filename}"
-        branch = detect_noobai_branch(lookup_name)
+        metadata_hint = " ".join(
+            part for part in (metadata.get("base_model"), metadata.get("architecture"), metadata.get("title")) if part
+        )
+        branch = detect_noobai_branch(lookup_name, metadata_hint)
         record["prediction_variant"] = branch
-        record["recommended_profile"] = recommended_profile_for_checkpoint(lookup_name)
+        record["recommended_profile"] = recommended_profile_for_checkpoint(lookup_name, metadata_hint)
         record["recipe_defaults"] = recipe_defaults_for_checkpoint(lookup_name, branch)
     if preview_path and preview_path.is_file():
         record["preview"] = _store_preview(record["id"], preview_path)
