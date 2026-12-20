@@ -44,7 +44,7 @@ from .services.repositories import (
 from .services.safety import DISCLAIMER_VERSION, NSFW_COOKIE, validate_safety
 from .services.settings_store import provider_credentials, save_provider_secrets, save_settings
 from .services.storage import ensure_dirs, new_project, read_json, write_json
-from .services.taxonomy import reset_taxonomy
+from .services.taxonomy import reset_taxonomy, save_taxonomy, taxonomy_history
 from .services.tunnel import detect_environment, exposure_report, open_in_browser
 
 
@@ -2056,6 +2056,69 @@ class TaxonomyTests(StudioTestBase):
         compiled = compile_project(project)
         self.assertTrue(compiled["blocked"], compiled["diagnostics"])
         self.assertIn("minor_presentation", {item["code"] for item in compiled["diagnostics"]})
+
+    def test_taxonomy_history_snapshots_diff_and_restore(self):
+        data = self._taxonomy_from_api()
+        base = json.loads(json.dumps(data["taxonomy"]))
+
+        first = json.loads(json.dumps(base))
+        first["scope"]["scene"][0]["options"].append(
+            {"id": "quality_test", "label": {"es": "Prueba", "en": "Test"}, "tags": ["test tag"], "nl": "test"}
+        )
+        saved_first = self.put_json("/api/taxonomy/", first)
+        self.assertEqual(saved_first.status_code, 200, saved_first.content)
+
+        second = json.loads(json.dumps(first))
+        second["scope"]["scene"][1]["options"] = second["scope"]["scene"][1]["options"][1:]
+        second["scope"]["scene"][0]["options"].append(
+            {"id": "quality_test2", "label": {"es": "Prueba 2", "en": "Test 2"}, "tags": [], "nl": ""}
+        )
+        saved_second = self.put_json("/api/taxonomy/", second)
+        self.assertEqual(saved_second.status_code, 200, saved_second.content)
+
+        history = self.client.get("/api/taxonomy/history/").json()
+        self.assertTrue(history["ok"])
+        self.assertTrue(history["snapshots"])
+        snapshot_id = history["snapshots"][0]["id"]
+        detail = self.client.get(f"/api/taxonomy/history/{snapshot_id}/").json()
+        self.assertEqual(detail["ok"], True)
+        added = {item["id"] for item in detail["diff"]["added_options"]}
+        removed = {item["id"] for item in detail["diff"]["removed_options"]}
+        self.assertIn("quality_test2", added)
+        self.assertIn("detail_minimal", removed)
+
+        restored = self.post_json(f"/api/taxonomy/history/{snapshot_id}/restore/", {})
+        self.assertEqual(restored.status_code, 200, restored.content)
+        taxonomy = restored.json()["taxonomy"]
+        scene_ids = {option["id"] for category in taxonomy["scope"]["scene"] for option in category["options"]}
+        self.assertIn("quality_test", scene_ids)
+        self.assertNotIn("quality_test2", scene_ids)
+        self.assertIn("detail_minimal", scene_ids)
+
+        missing = self.post_json("/api/taxonomy/history/does-not-exist/restore/", {})
+        self.assertEqual(missing.status_code, 404)
+        missing_detail = self.client.get("/api/taxonomy/history/does-not-exist/")
+        self.assertEqual(missing_detail.status_code, 404)
+
+    def test_taxonomy_history_respects_limit(self):
+        data = self._taxonomy_from_api()
+        base = json.loads(json.dumps(data["taxonomy"]))
+        with patch("studio.services.taxonomy.HISTORY_LIMIT", 3):
+            for index in range(5):
+                variant = json.loads(json.dumps(base))
+                variant["scope"]["scene"][0]["options"].append(
+                    {"id": f"quality_extra_{index}", "label": {"es": "X", "en": "X"}, "tags": [], "nl": ""}
+                )
+                save_taxonomy(variant)
+            self.assertLessEqual(len(taxonomy_history()), 3)
+
+    def test_settings_page_renders_taxonomy_tree_and_history(self):
+        response = self.client.get("/settings/")
+        self.assertEqual(response.status_code, 200, response.content)
+        content = response.content.decode("utf-8")
+        self.assertIn('id="taxonomy-tree"', content)
+        self.assertIn('id="taxonomy-history"', content)
+        self.assertIn('id="save-taxonomy-visual"', content)
 
 
 class ReferenceAnalysisTests(StudioTestBase):

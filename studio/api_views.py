@@ -80,8 +80,13 @@ from .services.taxonomy import (
     get_taxonomy,
     get_taxonomy_version,
     reset_taxonomy,
+    restore_taxonomy,
     save_taxonomy,
     serializable_taxonomy,
+    snapshot_taxonomy,
+    taxonomy_diff,
+    taxonomy_history,
+    taxonomy_snapshot,
     taxonomy_source,
 )
 
@@ -285,6 +290,41 @@ def api_taxonomy_reset(request):
             "taxonomy": taxonomy,
             "version": get_taxonomy_version(),
             "source": taxonomy_source(),
+        }
+    )
+
+
+@require_GET
+@json_api(("GET",))
+def api_taxonomy_history(request):
+    return JsonResponse({"ok": True, "snapshots": taxonomy_history()})
+
+
+@require_GET
+@json_api(("GET",))
+def api_taxonomy_snapshot(request, snapshot_id: str):
+    snapshot = taxonomy_snapshot(snapshot_id)
+    if snapshot is None:
+        return api_error("Instantánea no encontrada.", 404, code="not_found")
+    return JsonResponse(
+        {"ok": True, "snapshot": snapshot, "diff": taxonomy_diff(snapshot, get_taxonomy())}
+    )
+
+
+@require_POST
+@json_api(("POST",))
+def api_taxonomy_restore(request, snapshot_id: str):
+    try:
+        taxonomy = restore_taxonomy(snapshot_id)
+    except FileNotFoundError:
+        return api_error("Instantánea no encontrada.", 404, code="not_found")
+    return JsonResponse(
+        {
+            "ok": True,
+            "taxonomy": taxonomy,
+            "version": get_taxonomy_version(),
+            "source": taxonomy_source(),
+            "snapshots": taxonomy_history(),
         }
     )
 

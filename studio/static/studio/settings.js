@@ -304,6 +304,18 @@
     target.innerHTML = html ? '<div class="alert alert-' + ESC(type || "info") + ' py-2 mb-0">' + html + "</div>" : "";
   }
 
+  var taxonomyData = null;
+
+  function taxonomyVisualMessage(html, type) {
+    var target = byId("taxonomy-visual-message");
+    if (!target) return;
+    target.innerHTML = html ? '<div class="alert alert-' + ESC(type || "info") + ' py-2 mb-0">' + html + "</div>" : "";
+  }
+
+  function isProtectedOption(optionId) {
+    return optionId === "age_child" || optionId === "age_teen";
+  }
+
   function taxonomySourceLabel(source) {
     if (source === "custom") return T("settings.taxonomy_source_custom", "Custom");
     if (source === "invalid") return T("settings.taxonomy_source_invalid", "Invalid custom file — using built-in");
@@ -320,9 +332,202 @@
   async function loadTaxonomy() {
     try {
       var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.taxonomy);
+      taxonomyData = data.taxonomy || null;
       var editor = byId("taxonomy-editor");
       if (editor) editor.value = JSON.stringify(data.taxonomy || {}, null, 2);
       showTaxonomyMeta(data.version, data.source);
+      renderTaxonomyTree();
+      loadTaxonomyHistory();
+    } catch (error) {
+      taxonomyMessage(ESC(error.message), "danger");
+    }
+  }
+
+  function taxonomyOptionHtml(option) {
+    var protectedId = isProtectedOption(option.id);
+    var label = option.label || {};
+    return '<div class="taxonomy-option" data-option-id="' + ESC(option.id) + '">' +
+      '<div class="row g-1 align-items-center">' +
+      '<div class="col-6 col-md-2"><input class="form-control form-control-sm" data-opt-field="id" value="' + ESC(option.id) + '"' + (protectedId ? " disabled" : "") + '></div>' +
+      '<div class="col-6 col-md-2"><input class="form-control form-control-sm" data-opt-field="label_es" placeholder="es" value="' + ESC(label.es || "") + '"></div>' +
+      '<div class="col-6 col-md-2"><input class="form-control form-control-sm" data-opt-field="label_en" placeholder="en" value="' + ESC(label.en || "") + '"></div>' +
+      '<div class="col-6 col-md-3"><input class="form-control form-control-sm" data-opt-field="tags" value="' + ESC((option.tags || []).join(", ")) + '"></div>' +
+      '<div class="col-6 col-md-2"><input class="form-control form-control-sm" data-opt-field="nl" value="' + ESC(option.nl || "") + '"></div>' +
+      '<div class="col-6 col-md-1 d-grid"><button class="btn btn-sm btn-outline-danger" type="button" data-remove-option' + (protectedId ? ' disabled title="' + ESC(T("settings.taxonomy_protected", "Protected by the safety rule")) + '"' : "") + '><i class="bi bi-x-lg"></i></button></div>' +
+      "</div></div>";
+  }
+
+  function taxonomyCategoryHtml(category, scopeName) {
+    var label = category.label || {};
+    var options = (category.options || []).map(taxonomyOptionHtml).join("");
+    return '<details class="taxonomy-category" data-cat-id="' + ESC(category.id) + '" data-scope="' + ESC(scopeName) + '">' +
+      '<summary><span class="taxonomy-cat-label">' + ESC(label.es || category.id) + "</span> <code>" + ESC(category.id) + '</code> <span class="badge text-bg-secondary">' + (category.options || []).length + "</span></summary>" +
+      '<div class="row g-1 mt-2"><div class="col-6"><input class="form-control form-control-sm" data-cat-field="label_es" placeholder="es" value="' + ESC(label.es || "") + '"></div>' +
+      '<div class="col-6"><input class="form-control form-control-sm" data-cat-field="label_en" placeholder="en" value="' + ESC(label.en || "") + '"></div></div>' +
+      '<div class="taxonomy-options">' + options + "</div>" +
+      '<button class="btn btn-sm btn-outline-accent mt-2" type="button" data-add-option><i class="bi bi-plus-lg me-1"></i>' + ESC(T("settings.taxonomy_add_option", "Add option")) + "</button>" +
+      "</details>";
+  }
+
+  function renderTaxonomyTree() {
+    var target = byId("taxonomy-tree");
+    if (!target) return;
+    if (!taxonomyData) {
+      target.innerHTML = "";
+      return;
+    }
+    var scope = taxonomyData.scope || {};
+    var html = "";
+    [["scene", T("settings.taxonomy_scope_scene", "Scene")], ["character", T("settings.taxonomy_scope_character", "Character")]].forEach(function (entry) {
+      var categories = scope[entry[0]] || [];
+      html += '<div class="studio-section-title small mt-2">' + ESC(entry[1]) + "</div>";
+      html += categories.map(function (category) { return taxonomyCategoryHtml(category, entry[0]); }).join("");
+    });
+    target.innerHTML = html;
+  }
+
+  function collectTaxonomyTree() {
+    var scope = { scene: [], character: [] };
+    document.querySelectorAll("#taxonomy-tree .taxonomy-category").forEach(function (details) {
+      var categoryId = details.getAttribute("data-cat-id");
+      var scopeName = details.getAttribute("data-scope");
+      var labelEs = (details.querySelector("[data-cat-field='label_es']") || {}).value || "";
+      var labelEn = (details.querySelector("[data-cat-field='label_en']") || {}).value || "";
+      var options = [];
+      details.querySelectorAll(".taxonomy-option").forEach(function (row) {
+        options.push({
+          id: ((row.querySelector("[data-opt-field='id']") || {}).value || "").trim(),
+          label: {
+            es: ((row.querySelector("[data-opt-field='label_es']") || {}).value || "").trim(),
+            en: ((row.querySelector("[data-opt-field='label_en']") || {}).value || "").trim()
+          },
+          tags: ((row.querySelector("[data-opt-field='tags']") || {}).value || "").split(",").map(function (part) { return part.trim(); }).filter(Boolean),
+          nl: ((row.querySelector("[data-opt-field='nl']") || {}).value || "").trim()
+        });
+      });
+      scope[scopeName].push({ id: categoryId, label: { es: labelEs.trim(), en: labelEn.trim() }, options: options });
+    });
+    var documentRoot = { scope: scope };
+    if (taxonomyData && taxonomyData.version) documentRoot.version = taxonomyData.version;
+    return documentRoot;
+  }
+
+  async function saveVisualTaxonomy() {
+    var confirm = await Swal.fire({
+      icon: "question",
+      title: T("settings.taxonomy", "Taxonomy"),
+      text: T("settings.taxonomy_confirm_save", "Save this taxonomy?"),
+      showCancelButton: true,
+      confirmButtonText: T("common.yes", "Yes"),
+      cancelButtonText: T("common.cancel", "Cancel")
+    });
+    if (!confirm.isConfirmed) return;
+    var documentRoot = collectTaxonomyTree();
+    try {
+      var data = await window.Studio.apiFetch("PUT", window.STUDIO.urls.taxonomy, documentRoot);
+      taxonomyData = data.taxonomy;
+      var editor = byId("taxonomy-editor");
+      if (editor) editor.value = JSON.stringify(data.taxonomy || {}, null, 2);
+      showTaxonomyMeta(data.version, data.source);
+      renderTaxonomyTree();
+      loadTaxonomyHistory();
+      taxonomyVisualMessage(ESC(T("settings.taxonomy_visual_saved", "Taxonomy saved from the structured editor.")), "success");
+      window.Studio.toast("success", T("settings.taxonomy_saved", "Taxonomy saved."));
+    } catch (error) {
+      taxonomyVisualMessage(ESC(error.message), "danger");
+    }
+  }
+
+  function addOptionToCategory(button) {
+    var details = button.closest(".taxonomy-category");
+    if (!details) return;
+    var container = details.querySelector(".taxonomy-options");
+    if (!container) return;
+    var stamp = Date.now().toString(36);
+    var option = { id: "option_" + stamp, label: { es: "", en: "" }, tags: [], nl: "" };
+    var holder = document.createElement("div");
+    holder.innerHTML = taxonomyOptionHtml(option);
+    container.appendChild(holder.firstElementChild);
+  }
+
+  async function loadTaxonomyHistory() {
+    try {
+      var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.taxonomyHistory);
+      renderTaxonomyHistory(data.snapshots || []);
+    } catch (error) {
+      // History panel simply stays empty.
+    }
+  }
+
+  function renderTaxonomyHistory(snapshots) {
+    var target = byId("taxonomy-history");
+    if (!target) return;
+    if (!snapshots.length) {
+      target.innerHTML = '<div class="text-body-secondary small">' + ESC(T("settings.taxonomy_history_empty", "No snapshots yet; saving the taxonomy creates them.")) + "</div>";
+      return;
+    }
+    target.innerHTML = snapshots.map(function (snapshot) {
+      return '<div class="d-flex flex-wrap align-items-center gap-2 border rounded p-2 mb-1">' +
+        '<code>' + ESC(snapshot.version || snapshot.id) + "</code>" +
+        '<span class="badge text-bg-secondary">' + ESC(snapshot.options) + " " + ESC(T("settings.taxonomy_history_options", "options")) + "</span>" +
+        '<span class="small text-body-secondary">' + ESC(snapshot.saved_at) + "</span>" +
+        '<button class="btn btn-sm btn-outline-secondary ms-auto" type="button" data-diff-snapshot="' + ESC(snapshot.id) + '"><i class="bi bi-arrow-left-right me-1"></i>' + ESC(T("settings.taxonomy_diff", "Compare with current")) + "</button>" +
+        '<button class="btn btn-sm btn-outline-danger" type="button" data-restore-snapshot="' + ESC(snapshot.id) + '"><i class="bi bi-arrow-counterclockwise me-1"></i>' + ESC(T("settings.taxonomy_history_restore", "Restore")) + "</button>" +
+        "</div>";
+    }).join("");
+  }
+
+  function diffSummaryHtml(diff) {
+    var hasChanges = (diff.added_options || []).length + (diff.removed_options || []).length + (diff.changed_options || []).length + (diff.added_categories || []).length + (diff.removed_categories || []).length;
+    if (!hasChanges) {
+      return '<div class="text-body-secondary small">' + ESC(T("settings.taxonomy_diff_none", "No differences with the current taxonomy.")) + "</div>";
+    }
+    var html = "";
+    var section = function (title, items, render) {
+      if (!items || !items.length) return "";
+      return "<div><strong>" + ESC(title) + ":</strong> " + items.map(render).join(" · ") + "</div>";
+    };
+    html += section(T("settings.taxonomy_diff_added", "Added options"), diff.added_options, function (item) { return "<code>" + ESC(item.id) + "</code>"; });
+    html += section(T("settings.taxonomy_diff_removed", "Removed options"), diff.removed_options, function (item) { return "<code>" + ESC(item.id) + "</code>"; });
+    html += section(T("settings.taxonomy_diff_changed", "Changed options"), diff.changed_options, function (item) { return "<code>" + ESC(item.id) + "</code> (" + ESC((item.fields || []).join(", ")) + ")"; });
+    html += section(T("settings.taxonomy_diff_added", "Added categories"), diff.added_categories, function (item) { return "<code>" + ESC(item) + "</code>"; });
+    html += section(T("settings.taxonomy_diff_removed", "Removed categories"), diff.removed_categories, function (item) { return "<code>" + ESC(item) + "</code>"; });
+    return html;
+  }
+
+  async function viewSnapshotDiff(snapshotId) {
+    var target = byId("taxonomy-history-diff");
+    if (!target) return;
+    try {
+      var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.taxonomySnapshot.replace("SNAPSHOT_ID", encodeURIComponent(snapshotId)));
+      target.innerHTML = '<div class="border rounded p-2">' + diffSummaryHtml(data.diff || {}) + "</div>";
+    } catch (error) {
+      target.innerHTML = '<div class="alert alert-danger py-2">' + ESC(error.message) + "</div>";
+    }
+  }
+
+  async function restoreSnapshot(snapshotId) {
+    var confirm = await Swal.fire({
+      icon: "warning",
+      title: T("settings.taxonomy_history_restore", "Restore this version?"),
+      text: T("settings.taxonomy_history_restore_confirm", "The current version is snapshotted first, so the restore can be undone."),
+      showCancelButton: true,
+      confirmButtonText: T("common.yes", "Yes"),
+      cancelButtonText: T("common.cancel", "Cancel"),
+      confirmButtonColor: "#dc3545"
+    });
+    if (!confirm.isConfirmed) return;
+    try {
+      var data = await window.Studio.apiFetch("POST", window.STUDIO.urls.taxonomyRestore.replace("SNAPSHOT_ID", encodeURIComponent(snapshotId)), {});
+      taxonomyData = data.taxonomy;
+      var editor = byId("taxonomy-editor");
+      if (editor) editor.value = JSON.stringify(data.taxonomy || {}, null, 2);
+      showTaxonomyMeta(data.version, data.source);
+      renderTaxonomyTree();
+      renderTaxonomyHistory(data.snapshots || []);
+      var diffTarget = byId("taxonomy-history-diff");
+      if (diffTarget) diffTarget.innerHTML = "";
+      window.Studio.toast("success", T("settings.taxonomy_history_restored", "Taxonomy version restored."));
     } catch (error) {
       taxonomyMessage(ESC(error.message), "danger");
     }
@@ -349,8 +554,11 @@
     if (!confirm.isConfirmed) return;
     try {
       var data = await window.Studio.apiFetch("PUT", window.STUDIO.urls.taxonomy, parsed);
+      taxonomyData = data.taxonomy;
       editor.value = JSON.stringify(data.taxonomy || parsed, null, 2);
       showTaxonomyMeta(data.version, data.source);
+      renderTaxonomyTree();
+      loadTaxonomyHistory();
       taxonomyMessage(ESC(T("settings.taxonomy_saved", "Taxonomy saved.")), "success");
       window.Studio.toast("success", T("settings.taxonomy_saved", "Taxonomy saved."));
     } catch (error) {
@@ -371,9 +579,12 @@
     if (!confirm.isConfirmed) return;
     try {
       var data = await window.Studio.apiFetch("POST", window.STUDIO.urls.taxonomyReset, {});
+      taxonomyData = data.taxonomy;
       var editor = byId("taxonomy-editor");
       if (editor) editor.value = JSON.stringify(data.taxonomy || {}, null, 2);
       showTaxonomyMeta(data.version, data.source);
+      renderTaxonomyTree();
+      loadTaxonomyHistory();
       taxonomyMessage(ESC(T("settings.taxonomy_saved", "Taxonomy saved.")), "success");
     } catch (error) {
       taxonomyMessage(ESC(error.message), "danger");
@@ -410,6 +621,32 @@
     if (resetTaxonomyButton) resetTaxonomyButton.addEventListener("click", resetTaxonomy);
     var downloadTaxonomyButton = byId("download-taxonomy");
     if (downloadTaxonomyButton) downloadTaxonomyButton.addEventListener("click", downloadTaxonomy);
+    var saveVisualButton = byId("save-taxonomy-visual");
+    if (saveVisualButton) saveVisualButton.addEventListener("click", saveVisualTaxonomy);
+    var tree = byId("taxonomy-tree");
+    if (tree) tree.addEventListener("click", function (event) {
+      var addOption = event.target.closest ? event.target.closest("[data-add-option]") : null;
+      if (addOption) {
+        addOptionToCategory(addOption);
+        return;
+      }
+      var removeOption = event.target.closest ? event.target.closest("[data-remove-option]") : null;
+      if (removeOption) {
+        if (removeOption.disabled) return;
+        var row = removeOption.closest(".taxonomy-option");
+        if (row) row.remove();
+      }
+    });
+    var history = byId("taxonomy-history");
+    if (history) history.addEventListener("click", function (event) {
+      var diffButton = event.target.closest ? event.target.closest("[data-diff-snapshot]") : null;
+      if (diffButton) {
+        viewSnapshotDiff(diffButton.getAttribute("data-diff-snapshot"));
+        return;
+      }
+      var restoreButton = event.target.closest ? event.target.closest("[data-restore-snapshot]") : null;
+      if (restoreButton) restoreSnapshot(restoreButton.getAttribute("data-restore-snapshot"));
+    });
     var language = byId("settings-language");
     if (language) language.addEventListener("change", function () {
       // The language selector in the navbar is the immediate switcher; this

@@ -13,7 +13,9 @@ import copy
 import json
 import logging
 import re
+import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 from django.conf import settings
 
@@ -21,6 +23,10 @@ from .storage import ensure_dirs, write_json
 
 TAXONOMY_VERSION = "2026-12-20.1"
 ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+SNAPSHOT_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
+HISTORY_DIR_NAME = "taxonomy_history"
+HISTORY_LIMIT = 20
+PROTECTED_OPTION_IDS = {"age_child", "age_teen"}
 logger = logging.getLogger(__name__)
 
 
@@ -619,6 +625,8 @@ def save_taxonomy(data: dict) -> dict:
         normalized["version"] = datetime.now(timezone.utc).strftime("%Y-%m-%d.%H%M%S")
     else:
         normalized["version"] = provided
+    if taxonomy_source() == "custom":
+        snapshot_taxonomy(get_taxonomy())
     write_json(_taxonomy_path(), normalized)
     refresh_taxonomy()
     return get_taxonomy()
@@ -630,6 +638,150 @@ def reset_taxonomy() -> dict:
         path.unlink()
     except FileNotFoundError:
         pass
+    refresh_taxonomy()
+    return get_taxonomy()
+
+
+# ---------------------------------------------------------------------------
+# Version history (snapshots) with diff and restore
+# ---------------------------------------------------------------------------
+
+
+def _history_dir() -> Path:
+    ensure_dirs()
+    path = settings.STUDIO_CONFIG_DIR / HISTORY_DIR_NAME
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _snapshot_counts(taxonomy: dict) -> dict:
+    scopes = taxonomy.get("scope", {}) if isinstance(taxonomy, dict) else {}
+    counts = {}
+    options = 0
+    for scope_name in ("scene", "character"):
+        categories = scopes.get(scope_name, []) if isinstance(scopes, dict) else []
+        counts[scope_name] = len(categories)
+        options += sum(len(category.get("options", [])) for category in categories)
+    counts["options"] = options
+    return counts
+
+
+def snapshot_taxonomy(taxonomy: dict | None = None) -> dict:
+    """Store a versioned snapshot of the (current) custom taxonomy."""
+    target = copy.deepcopy(taxonomy) if taxonomy is not None else get_taxonomy()
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    filename = f"{stamp}-{uuid.uuid4().hex[:6]}.json"
+    write_json(_history_dir() / filename, target)
+    _trim_history()
+    return {
+        "id": Path(filename).stem,
+        "version": str(target.get("version") or ""),
+        **{key: value for key, value in _snapshot_counts(target).items()},
+    }
+
+
+def _trim_history() -> None:
+    entries = sorted(_history_dir().glob("*.json"))
+    for entry in entries[:-HISTORY_LIMIT]:
+        try:
+            entry.unlink()
+        except OSError:
+            pass
+
+
+def taxonomy_history() -> list[dict]:
+    items: list[dict] = []
+    for entry in sorted(_history_dir().glob("*.json"), reverse=True):
+        try:
+            data = json.loads(entry.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        items.append(
+            {
+                "id": entry.stem,
+                "saved_at": datetime.fromtimestamp(entry.stat().st_mtime, tz=timezone.utc).isoformat(timespec="seconds"),
+                "version": str(data.get("version") or ""),
+                **_snapshot_counts(data),
+            }
+        )
+    return items
+
+
+def taxonomy_snapshot(snapshot_id: str) -> dict | None:
+    snapshot_id = str(snapshot_id or "").strip()
+    if not SNAPSHOT_ID_PATTERN.match(snapshot_id):
+        return None
+    path = _history_dir() / f"{snapshot_id}.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _diff_index(taxonomy: dict) -> dict[str, dict[str, dict]]:
+    index: dict[str, dict[str, dict]] = {"scene": {}, "character": {}}
+    scopes = taxonomy.get("scope", {}) if isinstance(taxonomy, dict) else {}
+    for scope_name in ("scene", "character"):
+        for category in scopes.get(scope_name, []):
+            for option in category.get("options", []):
+                index[scope_name][option["id"]] = {
+                    "category": category.get("id", ""),
+                    "label": option.get("label", {}),
+                    "tags": list(option.get("tags", [])),
+                    "nl": str(option.get("nl") or ""),
+                }
+    return index
+
+
+def taxonomy_diff(old: dict, new: dict) -> dict:
+    """Structural diff between two taxonomy documents (for the history view)."""
+    old_index = _diff_index(old)
+    new_index = _diff_index(new)
+    added: list[dict] = []
+    removed: list[dict] = []
+    changed: list[dict] = []
+    for scope_name in ("scene", "character"):
+        for option_id, new_option in new_index[scope_name].items():
+            if option_id not in old_index[scope_name]:
+                added.append({"id": option_id, "scope": scope_name, "label": new_option["label"]})
+        for option_id, old_option in old_index[scope_name].items():
+            if option_id not in new_index[scope_name]:
+                removed.append({"id": option_id, "scope": scope_name, "label": old_option["label"]})
+            else:
+                fields = []
+                for field in ("label", "tags", "nl"):
+                    if old_option[field] != new_index[scope_name][option_id][field]:
+                        fields.append(field)
+                if fields:
+                    changed.append(
+                        {"id": option_id, "scope": scope_name, "fields": fields, "label": new_index[scope_name][option_id]["label"]}
+                    )
+    added_categories: list[str] = []
+    removed_categories: list[str] = []
+    old_categories = {category["id"] for scope in old.get("scope", {}).values() for category in scope}
+    new_categories = {category["id"] for scope in new.get("scope", {}).values() for category in scope}
+    added_categories = sorted(new_categories - old_categories)
+    removed_categories = sorted(old_categories - new_categories)
+    return {
+        "added_options": added,
+        "removed_options": removed,
+        "changed_options": changed,
+        "added_categories": added_categories,
+        "removed_categories": removed_categories,
+    }
+
+
+def restore_taxonomy(snapshot_id: str) -> dict:
+    snapshot = taxonomy_snapshot(snapshot_id)
+    if snapshot is None:
+        raise FileNotFoundError(snapshot_id)
+    # Snapshot the current effective version first so a restore is reversible.
+    snapshot_taxonomy(get_taxonomy())
+    normalized = validate_taxonomy(snapshot)
+    write_json(_taxonomy_path(), normalized)
     refresh_taxonomy()
     return get_taxonomy()
 

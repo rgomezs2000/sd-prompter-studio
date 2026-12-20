@@ -215,6 +215,18 @@
         </div>
         <textarea class="form-control prompt-box" id="taxonomy-editor" rows="18" spellcheck="false" aria-label="{% tr "settings.taxonomy" %}"></textarea>
         <div id="taxonomy-message" class="mt-2"></div>
+        <div class="studio-section-title mt-3"><i class="bi bi-diagram-3 me-1"></i>{% tr "settings.taxonomy_visual" %}</div>
+        <p class="small text-body-secondary">{% tr "settings.taxonomy_visual_hint" %}</p>
+        <div id="taxonomy-tree"></div>
+        <div class="d-flex flex-wrap gap-2 mt-2">
+          <button class="btn btn-sm btn-accent" type="button" id="save-taxonomy-visual"><i class="bi bi-save me-1"></i>{% tr "settings.taxonomy_save" %}</button>
+        </div>
+        <div id="taxonomy-visual-message" class="mt-2"></div>
+        <hr>
+        <div class="studio-section-title"><i class="bi bi-clock-history me-1"></i>{% tr "settings.taxonomy_history" %}</div>
+        <p class="small text-body-secondary">{% tr "settings.taxonomy_history_hint" %}</p>
+        <div id="taxonomy-history"></div>
+        <div id="taxonomy-history-diff" class="mt-2"></div>
       </div>
     </div>
 
