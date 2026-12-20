@@ -140,6 +140,25 @@
           <div class="tab-pane fade show active" id="tab-scene" role="tabpanel">
             <div class="row g-3">
               <div class="col-12 col-lg-8">
+                <div class="row g-2 mb-3">
+                  <div class="col-6 col-md-4">
+                    <label class="form-label small text-body-secondary" for="quality-mode">{% tr "project.quality_mode" %}</label>
+                    <select class="form-select form-select-sm" id="quality-mode">
+                      <option value="high">{% tr "project.quality_high" %}</option>
+                      <option value="standard">{% tr "project.quality_standard" %}</option>
+                      <option value="low">{% tr "project.quality_low" %}</option>
+                    </select>
+                  </div>
+                  <div class="col-6 col-md-4">
+                    <label class="form-label small text-body-secondary" for="detail-mode">{% tr "project.detail_mode" %}</label>
+                    <select class="form-select form-select-sm" id="detail-mode">
+                      <option value="minimal">{% tr "project.detail_minimal" %}</option>
+                      <option value="normal">{% tr "project.detail_normal" %}</option>
+                      <option value="high">{% tr "project.detail_high" %}</option>
+                    </select>
+                  </div>
+                  <div class="col-12 col-md-4 small text-body-secondary d-flex align-items-end">{% tr "project.quality_hint" %}</div>
+                </div>
                 <div class="studio-section-title">{% tr "project.options" %}</div>
                 <div class="mb-2">
                   <input class="form-control form-control-sm" id="scene-search" type="search" placeholder="{% tr "project.search_options" %}">
@@ -151,6 +170,14 @@
                 </div>
               </div>
               <div class="col-12 col-lg-4">
+                <div class="studio-section-title">{% tr "project.artists" %}</div>
+                <div class="input-group input-group-sm mb-2">
+                  <input class="form-control" id="artist-input" type="text" autocomplete="off" placeholder="{% tr "project.artist_placeholder" %}">
+                  <button class="btn btn-outline-secondary" id="artist-add" type="button">{% tr "project.artist_add" %}</button>
+                  <button class="btn btn-outline-secondary" id="artist-booru" type="button" title="{% tr "project.artist_booru_hint" %}"><i class="bi bi-tags"></i></button>
+                </div>
+                <div id="artist-list" class="d-flex flex-wrap gap-1 mb-1"></div>
+                <p class="small text-body-secondary">{% tr "project.artists_hint" %}</p>
                 <div class="studio-section-title">{% tr "project.raw_positive" %}</div>
                 <div class="prompt-toolbar">
                   <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#raw-positive" title="{% tr "common.copy" %}"><i class="bi bi-clipboard"></i></button>
@@ -175,6 +202,16 @@
                   <button class="btn btn-sm btn-outline-secondary" type="button" data-select-target="#raw-negative" title="{% tr "common.select_all" %}"><i class="bi bi-select-all"></i></button>
                 </div>
                 <textarea class="form-control prompt-box" id="raw-negative"></textarea>
+                <details class="mt-3" id="negative-assistant">
+                  <summary class="small fw-semibold">{% tr "project.negative_assistant" %}</summary>
+                  <p class="small text-body-secondary mt-2 mb-2">{% tr "project.negative_assistant_hint" %}</p>
+                  <div id="negative-presets" class="small"></div>
+                  <div class="d-flex flex-wrap gap-2 mt-2">
+                    <button class="btn btn-sm btn-outline-secondary" id="negative-add-selected" type="button">{% tr "project.negative_add_selected" %}</button>
+                    <button class="btn btn-sm btn-outline-secondary" id="negative-add-recommended" type="button">{% tr "project.negative_add_recommended" %}</button>
+                    <button class="btn btn-sm btn-outline-secondary" id="negative-remove-selected" type="button">{% tr "project.negative_remove_selected" %}</button>
+                  </div>
+                </details>
                 <div class="form-check mt-3">
                   <input class="form-check-input" type="checkbox" id="use-break">
                   <label class="form-check-label" for="use-break">{% tr "project.use_break" %}</label>

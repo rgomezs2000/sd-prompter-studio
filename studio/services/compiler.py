@@ -193,6 +193,23 @@ def _subject_phrase(characters: list[dict]) -> str:
     return " and ".join(words)
 
 
+def _artist_names(project: dict) -> list[str]:
+    raw = project.get("artists") or []
+    if isinstance(raw, str):
+        raw = split_top_level(raw)
+    names = []
+    for entry in raw or []:
+        name = str(entry or "").strip()
+        if name:
+            names.append(name)
+    return _dedupe(names)
+
+
+def _artist_tags(project: dict, profile: dict) -> list[str]:
+    prefix = str(profile.get("artist_prefix") or "")
+    return [f"{prefix}{name}" for name in _artist_names(project)]
+
+
 def _quality_mode(project: dict) -> str:
     options = project.get("scene", {}).get("options") or []
     quality_options = [
@@ -249,6 +266,9 @@ def _compile_tags(project: dict, profile: dict, diagnostics: list[dict]) -> tupl
     quality_tags = _quality_prompt(profile, quality_mode, "tags")
     if quality_tags:
         blocks.append({"id": "quality", "tags": quality_tags})
+    artist_tags = _artist_tags(project, profile)
+    if artist_tags:
+        blocks.append({"id": "artists", "tags": artist_tags})
 
     characters = project.get("characters") or []
     count_tags, _ = _gender_counts(characters)
@@ -369,6 +389,9 @@ def _compile_nl(project: dict, profile: dict, diagnostics: list[dict]) -> tuple[
     quality = _quality_prompt(profile, quality_mode, "nl")
     if quality:
         blocks.append({"id": "quality", "phrases": quality})
+    artists = _artist_names(project)
+    if artists:
+        blocks.append({"id": "artists", "phrases": [", ".join(f"in the style of {name}" for name in artists)]})
 
     characters = project.get("characters") or []
     if characters:

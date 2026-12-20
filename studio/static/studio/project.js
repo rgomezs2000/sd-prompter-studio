@@ -547,6 +547,7 @@
       if (option.category === "quality" && !hasQuality) state.project.scene.options.push("quality_high");
     }
     syncSceneCheckboxes();
+    syncQualityControls();
     renderSceneWeights();
     markDirty();
   }
@@ -1310,6 +1311,7 @@
           }
         });
         renderCharacters();
+        loadNegativePresets();
         markDirty();
       });
       return;
@@ -2136,6 +2138,7 @@
       var character = newCharacter();
       state.project.characters.push(character);
       renderCharacters();
+      loadNegativePresets();
       var select = document.getElementById("silhouette-character");
       if (select) {
         select.value = character.id;
@@ -2192,6 +2195,236 @@
         event.returnValue = "";
       }
     });
+  }
+
+  // ---------------------------------------------------------------------
+  // Quality, detail, artists and negative assistant
+  // ---------------------------------------------------------------------
+
+  var negativePresetData = null;
+
+  function syncQualityControls() {
+    var options = state.project.scene.options || [];
+    var quality = document.getElementById("quality-mode");
+    if (quality) {
+      if (options.indexOf("quality_low") !== -1) quality.value = "low";
+      else if (options.indexOf("quality_standard") !== -1 && options.indexOf("quality_high") === -1) quality.value = "standard";
+      else quality.value = "high";
+    }
+    var detail = document.getElementById("detail-mode");
+    if (detail) {
+      if (options.indexOf("detail_minimal") !== -1) detail.value = "minimal";
+      else if (options.indexOf("detail_high") !== -1) detail.value = "high";
+      else detail.value = "normal";
+    }
+  }
+
+  function setQualityMode(mode) {
+    var map = { high: "quality_high", standard: "quality_standard", low: "quality_low" };
+    var options = state.project.scene.options = state.project.scene.options || [];
+    var next = options.filter(function (id) { return (state.optionMap[id] || {}).category !== "quality"; });
+    next.push(map[mode] || "quality_high");
+    state.project.scene.options = next;
+    renderSceneControls();
+    renderSceneWeights();
+    syncQualityControls();
+    markDirty();
+  }
+
+  function setDetailMode(mode) {
+    var map = { minimal: "detail_minimal", normal: "detail_normal", high: "detail_high" };
+    var options = state.project.scene.options = state.project.scene.options || [];
+    var next = options.filter(function (id) { return (state.optionMap[id] || {}).category !== "detail"; });
+    if (map[mode]) next.push(map[mode]);
+    state.project.scene.options = next;
+    renderSceneControls();
+    renderSceneWeights();
+    syncQualityControls();
+    markDirty();
+  }
+
+  function initQualityControls() {
+    var quality = document.getElementById("quality-mode");
+    if (quality) quality.addEventListener("change", function () { setQualityMode(quality.value); });
+    var detail = document.getElementById("detail-mode");
+    if (detail) detail.addEventListener("change", function () { setDetailMode(detail.value); });
+    syncQualityControls();
+  }
+
+  function localizedText(value) {
+    if (!value) return "";
+    if (typeof value === "string") return value;
+    var lang = (window.STUDIO && window.STUDIO.language) || "es";
+    return value[lang] || value.es || value.en || "";
+  }
+
+  function renderArtists() {
+    var container = document.getElementById("artist-list");
+    if (!container) return;
+    var artists = state.project.artists || [];
+    if (!artists.length) {
+      container.innerHTML = '<span class="small text-body-secondary">' + ESC(T("project.artists_empty", "No artist styles yet.")) + "</span>";
+      return;
+    }
+    var html = "";
+    artists.forEach(function (name) {
+      html += '<span class="badge text-bg-secondary d-inline-flex align-items-center gap-1">' + ESC(name) +
+        '<button type="button" class="btn-close btn-close-white" style="font-size:0.55rem" aria-label="' + ESC(T("common.delete", "Delete")) + '" data-remove-artist="' + ESC(name) + '"></button></span>';
+    });
+    container.innerHTML = html;
+    container.querySelectorAll("[data-remove-artist]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        var name = button.getAttribute("data-remove-artist");
+        state.project.artists = (state.project.artists || []).filter(function (item) { return item !== name; });
+        renderArtists();
+        markDirty();
+        window.Studio.toast("info", T("project.artist_removed", "Artist removed."));
+      });
+    });
+  }
+
+  function appendArtist(name) {
+    name = String(name || "").trim().slice(0, 80);
+    if (!name) return false;
+    if (!Array.isArray(state.project.artists)) state.project.artists = [];
+    if (state.project.artists.indexOf(name) !== -1) return false;
+    if (state.project.artists.length >= 20) {
+      window.Studio.toast("warning", T("project.artists_limit", "You can add up to 20 artist styles."));
+      return false;
+    }
+    state.project.artists.push(name);
+    renderArtists();
+    markDirty();
+    window.Studio.toast("success", T("project.artist_added", "Artist added."));
+    return true;
+  }
+
+  function initArtists() {
+    var add = document.getElementById("artist-add");
+    var input = document.getElementById("artist-input");
+    if (add) add.addEventListener("click", function () {
+      if (appendArtist(input ? input.value : "") && input) input.value = "";
+    });
+    if (input) input.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        if (appendArtist(input.value)) input.value = "";
+      }
+    });
+    var booru = document.getElementById("artist-booru");
+    if (booru) booru.addEventListener("click", function () { openTagBank("artist"); });
+    renderArtists();
+  }
+
+  function splitNegative(value) {
+    return String(value || "").split(",").map(function (part) { return part.trim(); }).filter(Boolean);
+  }
+
+  function addNegativeTags(tags) {
+    var area = document.getElementById("negative");
+    var current = area ? area.value : (state.project.negative || "");
+    var list = splitNegative(current);
+    var lower = list.map(function (tag) { return tag.toLowerCase(); });
+    var changed = false;
+    tags.forEach(function (tag) {
+      var value = String(tag || "").trim();
+      if (value && lower.indexOf(value.toLowerCase()) === -1) {
+        list.push(value);
+        lower.push(value.toLowerCase());
+        changed = true;
+      }
+    });
+    if (!changed) return false;
+    var next = list.join(", ");
+    state.project.negative = next;
+    if (area) area.value = next;
+    markDirty();
+    return true;
+  }
+
+  function removeNegativeTags(tags) {
+    var area = document.getElementById("negative");
+    var current = area ? area.value : (state.project.negative || "");
+    var remove = tags.map(function (tag) { return String(tag || "").trim().toLowerCase(); });
+    var list = splitNegative(current).filter(function (tag) { return remove.indexOf(tag.toLowerCase()) === -1; });
+    var next = list.join(", ");
+    state.project.negative = next;
+    if (area) area.value = next;
+    markDirty();
+  }
+
+  function negativePresetSelectedTags() {
+    var tags = [];
+    document.querySelectorAll("#negative-presets .negative-preset:checked").forEach(function (input) {
+      (input.getAttribute("data-tags") || "").split(",").forEach(function (tag) {
+        var value = tag.trim();
+        if (value) tags.push(value);
+      });
+    });
+    return tags;
+  }
+
+  function renderNegativePresets(data) {
+    var container = document.getElementById("negative-presets");
+    if (!container) return;
+    var html = "";
+    (data.groups || []).forEach(function (group) {
+      var applies = group.applies !== false;
+      html += '<div class="mb-2' + (applies ? "" : " text-body-secondary") + '">';
+      html += '<div class="fw-semibold">' + ESC(localizedText(group.label)) +
+        (group.requires_multiple ? ' <span class="badge text-bg-secondary">' + ESC(T("project.negative_multi_hint", "Only applies with 2 or more characters.")) + "</span>" : "") +
+        "</div>";
+      (group.options || []).forEach(function (option) {
+        html += '<div class="form-check ms-2"><input class="form-check-input negative-preset" type="checkbox" id="np-' + ESC(option.id) + '" value="' + ESC(option.id) +
+          '" data-tags="' + ESC((option.tags || []).join(",")) + '"' + (applies ? "" : " disabled") + ">" +
+          '<label class="form-check-label" for="np-' + ESC(option.id) + '">' + ESC(localizedText(option.label)) +
+          (option.recommended ? ' <span class="badge text-bg-info">' + ESC(T("project.negative_recommended", "Recommended")) + "</span>" : "") +
+          "</label></div>";
+      });
+      html += "</div>";
+    });
+    container.innerHTML = html;
+  }
+
+  async function loadNegativePresets() {
+    var container = document.getElementById("negative-presets");
+    if (!container) return;
+    try {
+      var count = (state.project.characters || []).length;
+      var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.negativesPresets + "?characters=" + count);
+      negativePresetData = data;
+      renderNegativePresets(data);
+    } catch (error) {
+      container.innerHTML = '<div class="alert alert-danger py-2 mb-0">' + ESC(error.message) + "</div>";
+    }
+  }
+
+  function initNegativeAssistant() {
+    var add = document.getElementById("negative-add-selected");
+    if (add) add.addEventListener("click", function () {
+      var tags = negativePresetSelectedTags();
+      if (!tags.length) {
+        window.Studio.toast("warning", T("project.negative_none_selected", "Select at least one option."));
+        return;
+      }
+      if (addNegativeTags(tags)) window.Studio.toast("success", T("project.negative_added", "Negative tags added."));
+    });
+    var recommended = document.getElementById("negative-add-recommended");
+    if (recommended) recommended.addEventListener("click", function () {
+      var tags = (negativePresetData && negativePresetData.recommended_tags) || [];
+      if (!tags.length) return;
+      if (addNegativeTags(tags)) window.Studio.toast("success", T("project.negative_added", "Negative tags added."));
+    });
+    var remove = document.getElementById("negative-remove-selected");
+    if (remove) remove.addEventListener("click", function () {
+      var tags = negativePresetSelectedTags();
+      if (!tags.length) {
+        window.Studio.toast("warning", T("project.negative_none_selected", "Select at least one option."));
+        return;
+      }
+      removeNegativeTags(tags);
+    });
+    loadNegativePresets();
   }
 
   // ---------------------------------------------------------------------
@@ -2269,19 +2502,22 @@
     return true;
   }
 
-  function renderTagBankResults(tags) {
+  function renderTagBankResults(tags, categoryId) {
     var container = document.getElementById("tag-bank-results");
     if (!container) return;
     if (!tags.length) {
       container.innerHTML = '<span class="text-body-secondary">' + ESC(T("project.tag_bank_empty", "No tags found for that search.")) + "</span>";
       return;
     }
+    var artistSearch = String(categoryId || "") === "artist";
     var html = '<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>Tag</th><th class="text-end">' + ESC(T("project.tag_bank_posts", "Posts")) + "</th><th></th></tr></thead><tbody>";
     tags.forEach(function (tag) {
+      var showArtist = artistSearch || Number(tag.category) === 1;
       html += "<tr><td><code>" + ESC(tag.name) + "</code>" + '<div class="text-body-secondary">' + ESC(tag.prompt) + '</div></td><td class="text-end">' + ESC(tag.count) +
         '</td><td class="text-end"><div class="d-flex gap-1 justify-content-end">' +
         '<button class="btn btn-sm btn-outline-secondary" type="button" data-tag-add="prompt" data-tag-value="' + ESC(tag.prompt) + '">' + ESC(T("project.tag_bank_add_prompt", "+ Prompt")) + "</button>" +
         '<button class="btn btn-sm btn-outline-secondary" type="button" data-tag-add="character" data-tag-value="' + ESC(tag.prompt) + '">' + ESC(T("project.tag_bank_add_character", "+ Character")) + "</button>" +
+        (showArtist ? '<button class="btn btn-sm btn-outline-secondary" type="button" data-tag-add="artist" data-tag-value="' + ESC(tag.prompt) + '">' + ESC(T("project.tag_bank_artist", "+ Artist")) + "</button>" : "") +
         "</div></td></tr>";
     });
     html += "</tbody></table></div>";
@@ -2290,8 +2526,11 @@
       button.addEventListener("click", function () {
         var value = button.getAttribute("data-tag-value") || "";
         if (!value) return;
-        if (button.getAttribute("data-tag-add") === "character") {
+        var mode = button.getAttribute("data-tag-add");
+        if (mode === "character") {
           if (appendTagToCharacter(value)) window.Studio.toast("success", T("project.tag_bank_added_character", "Tag added."));
+        } else if (mode === "artist") {
+          appendArtist(value);
         } else {
           appendTagToRawPositive(value);
           window.Studio.toast("success", T("project.tag_bank_added_prompt", "Tag added."));
@@ -2312,19 +2551,26 @@
     }
     container.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>' + ESC(T("common.loading", "Loading…"));
     try {
-      var url = window.STUDIO.urls.booruTags + "?q=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(category ? category.value : "general") + "&limit=25";
+      var categoryValue = category ? category.value : "general";
+      var url = window.STUDIO.urls.booruTags + "?q=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(categoryValue) + "&limit=25";
       var data = await window.Studio.apiFetch("GET", url);
-      renderTagBankResults(data.tags || []);
+      renderTagBankResults(data.tags || [], categoryValue);
     } catch (error) {
       container.innerHTML = '<div class="alert alert-danger py-2 mb-0">' + ESC(error.message) + "</div>";
     }
   }
 
-  function openTagBank() {
+  function openTagBank(category) {
     var warning = document.getElementById("tag-bank-profile-warning");
     if (warning) {
       warning.classList.toggle("d-none", tagBankCompatible());
       warning.textContent = T("project.tag_bank_nl_warning", "Booru tags are for tag-based profiles.");
+    }
+    if (category) {
+      var categorySelect = document.getElementById("tag-bank-category");
+      if (categorySelect) categorySelect.value = category;
+      var input = document.getElementById("tag-bank-query");
+      if (input) input.focus();
     }
     refreshTagBankCharacters();
     showTagBankStatus();
@@ -2340,7 +2586,7 @@
 
   function initTagBank() {
     var openButton = document.getElementById("tag-bank-open");
-    if (openButton) openButton.addEventListener("click", openTagBank);
+    if (openButton) openButton.addEventListener("click", function () { openTagBank(); });
     var searchButton = document.getElementById("tag-bank-search");
     if (searchButton) searchButton.addEventListener("click", searchTagBank);
     var input = document.getElementById("tag-bank-query");
@@ -2371,6 +2617,7 @@
     if (!state.project.profile_overrides || typeof state.project.profile_overrides !== "object") state.project.profile_overrides = {};
     if (!Array.isArray(state.project.pages)) state.project.pages = [];
     if (!Array.isArray(state.project.regions)) state.project.regions = [];
+    if (!Array.isArray(state.project.artists)) state.project.artists = [];
     normalizeLayers();
     state.project.characters.forEach(function (character) {
       if (!character.id) character.id = "c" + Math.random().toString(36).slice(2, 10);
@@ -2392,6 +2639,9 @@
     if (checkpointField) checkpointField.addEventListener("change", applyCheckpointDefaults);
     bindActionButtons();
     initTagBank();
+    initQualityControls();
+    initArtists();
+    initNegativeAssistant();
     initSilhouette();
     document.addEventListener("input", onDocumentInput);
     document.addEventListener("change", onDocumentChange);

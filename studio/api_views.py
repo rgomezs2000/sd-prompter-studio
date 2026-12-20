@@ -43,6 +43,7 @@ from .services.guides import build_guide, guide_availability
 from .services.hardware import hardware_report, low_memory_active
 from .services.hardware_matrix import matrix_report
 from .services.booru import booru_status, search_danbooru_tags
+from .services.negatives import negative_presets
 from .services.hub import download_url, provider_list, register_local_path, resolve_provider_download, search_provider
 from .services.i18n import available_languages
 from .services.importers import extract_image_metadata, import_analysis
@@ -115,6 +116,7 @@ PROJECT_UPDATE_FIELDS = {
     "raw_positive",
     "raw_negative",
     "negative",
+    "artists",
     "weights",
     "profile_overrides",
     "use_break",
@@ -190,6 +192,7 @@ def _check_project_type(data: dict) -> dict:
         "raw_positive": str,
         "raw_negative": str,
         "negative": str,
+        "artists": list,
         "weights": dict,
         "profile_overrides": dict,
         "use_break": bool,
@@ -204,6 +207,24 @@ def _check_project_type(data: dict) -> dict:
         elif not isinstance(value, expected):
             raise ValueError(f"El campo '{key}' tiene un tipo inválido.")
     return data
+
+
+def _normalize_artists(value) -> list[str]:
+    if isinstance(value, str):
+        value = value.split(",")
+    if not isinstance(value, list):
+        raise ValueError("El campo 'artists' debe ser una lista de nombres.")
+    artists: list[str] = []
+    for entry in value:
+        name = str(entry or "").strip()
+        if not name:
+            continue
+        name = name[:80]
+        if name not in artists:
+            artists.append(name)
+        if len(artists) >= 20:
+            break
+    return artists
 
 
 def _project_request_gate(project: dict, request) -> JsonResponse | None:
@@ -273,6 +294,16 @@ def api_hardware_matrix(request):
 @json_api(("GET",))
 def api_booru_status(request):
     return JsonResponse({"ok": True, **booru_status()})
+
+
+@require_GET
+@json_api(("GET",))
+def api_negative_presets(request):
+    try:
+        characters = int(request.GET.get("characters") or 1)
+    except (TypeError, ValueError):
+        characters = 1
+    return JsonResponse({"ok": True, **negative_presets(characters)})
 
 
 @require_GET
@@ -649,6 +680,8 @@ def api_project_detail(request, project_id: str):
         raise ValueError("Modo de contenido inválido.")
     if "content_rating" in incoming and incoming["content_rating"] not in {"safe", "suggestive", "explicit"}:
         raise ValueError("Rating de contenido inválido.")
+    if "artists" in incoming:
+        incoming["artists"] = _normalize_artists(incoming["artists"])
     candidate = deepcopy(current)
     candidate.update(incoming)
     candidate["id"] = project_id
@@ -683,6 +716,8 @@ def api_project_compile(request, project_id: str):
             incoming["pages"] = normalize_pages(incoming["pages"])
         if "regions" in incoming:
             incoming["regions"] = normalize_regions(incoming["regions"])
+        if "artists" in incoming:
+            incoming["artists"] = _normalize_artists(incoming["artists"])
         candidate.update(incoming)
         if "profile_overrides" in incoming:
             apply_profile_overrides(PROFILE_MAP.get(candidate.get("profile")) or PROFILE_MAP["sdxl"], candidate["profile_overrides"])

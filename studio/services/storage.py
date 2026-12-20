@@ -165,6 +165,7 @@ def load_project(project_id: str) -> dict:
     data.setdefault("raw_positive", "")
     data.setdefault("raw_negative", "")
     data.setdefault("negative", "")
+    data.setdefault("artists", [])
     data.setdefault("weights", {})
     data.setdefault("profile_overrides", {})
     data.setdefault("use_break", False)
@@ -246,6 +247,7 @@ def new_project(title: str = "Nuevo proyecto", profile: str = "") -> dict:
         "raw_positive": "",
         "raw_negative": "",
         "negative": "",
+        "artists": [],
         "weights": {},
         "profile_overrides": {},
         "use_break": False,

@@ -2279,6 +2279,94 @@ class HardwareMatrixTests(StudioTestBase):
         self.assertContains(page, "hardware-matrix")
 
 
+class EditorStyleNegativeTests(StudioTestBase):
+    def test_artists_and_theme_options_compile(self):
+        from .services.taxonomy import get_taxonomy, validate_taxonomy
+
+        taxonomy = get_taxonomy()
+        validate_taxonomy(taxonomy)
+        options = {
+            option["id"]
+            for scope in taxonomy["scope"].values()
+            for category in scope
+            for option in category["options"]
+        }
+        for theme in ("theme_anime", "theme_toon", "theme_semi_realistic"):
+            self.assertIn(theme, options)
+        project = new_project("Artists")
+        project["profile"] = "sdxl_illustrious"
+        project["artists"] = ["alice_artist", "bob artist"]
+        project["scene"]["options"] = ["quality_high", "theme_toon"]
+        compiled = compile_project(project)
+        self.assertFalse(compiled["blocked"], compiled["diagnostics"])
+        self.assertIn("alice_artist", compiled["positive"])
+        self.assertIn("bob artist", compiled["positive"])
+        self.assertIn("toon", compiled["positive"])
+        self.assertIn("best quality", compiled["positive"])
+        anima = new_project("Anima artist")
+        anima["profile"] = "anima"
+        anima["artists"] = ["alice_artist"]
+        self.assertIn("@alice_artist", compile_project(anima)["positive"])
+        flux = new_project("Flux artist")
+        flux["profile"] = "flux"
+        flux["artists"] = ["alice_artist"]
+        self.assertIn("in the style of alice_artist", compile_project(flux)["positive"])
+
+    def test_quality_and_detail_modes(self):
+        project = new_project("Quality")
+        project["profile"] = "sdxl_illustrious"
+        project["scene"]["options"] = ["quality_standard"]
+        standard = compile_project(project)
+        self.assertIn("masterpiece", standard["positive"])
+        self.assertNotIn("best quality", standard["positive"])
+        project["scene"]["options"] = ["quality_low"]
+        low = compile_project(project)
+        self.assertNotIn("masterpiece", low["positive"])
+        self.assertNotIn("best quality", low["positive"])
+        project["scene"]["options"] = ["quality_high", "detail_high"]
+        high = compile_project(project)
+        self.assertIn("best quality", high["positive"])
+        self.assertIn("highly detailed", high["positive"])
+
+    def test_negative_presets_service_endpoint_and_compile(self):
+        from .services.negatives import negative_presets
+
+        single = negative_presets(1)
+        self.assertFalse(single["multi_character"])
+        groups = {group["id"]: group for group in single["groups"]}
+        for group_id in ("anatomy", "clothing", "background", "artifacts", "multi_character", "framing", "quality"):
+            self.assertIn(group_id, groups)
+        self.assertFalse(groups["multi_character"]["applies"])
+        self.assertNotIn("merged bodies", single["recommended_tags"])
+        multi = negative_presets(2)
+        self.assertTrue(multi["multi_character"])
+        self.assertIn("merged bodies", multi["recommended_tags"])
+        response = self.client.get("/api/negatives/presets/?characters=2")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(response.json()["multi_character"])
+        project = new_project("Negative preset")
+        project["profile"] = "sdxl_illustrious"
+        project["negative"] = "bad anatomy, merged bodies"
+        compiled = compile_project(project)
+        self.assertIn("bad anatomy", compiled["negative"])
+        self.assertIn("merged bodies", compiled["negative"])
+
+    def test_project_artists_api_and_editor_controls(self):
+        project = self.create_project()
+        response = self.put_json(
+            f"/api/projects/{project['id']}/",
+            {"title": project["title"], "artists": ["alice", " alice ", "bob", ""]},
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["project"]["artists"], ["alice", "bob"])
+        bad = self.put_json(f"/api/projects/{project['id']}/", {"artists": {"not": "a list"}})
+        self.assertEqual(bad.status_code, 400)
+        page = self.client.get(f"/projects/{project['id']}/")
+        self.assertEqual(page.status_code, 200, page.content)
+        for marker in ("artist-input", "negative-presets", "quality-mode", "detail-mode", "negative-assistant"):
+            self.assertContains(page, marker)
+
+
 class ProfileVariantTests(StudioTestBase):
     def test_illustrious_and_anima_variants(self):
         from .services.profiles import PROFILE_MAP, profile_defaults
