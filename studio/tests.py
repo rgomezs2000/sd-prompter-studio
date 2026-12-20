@@ -2393,6 +2393,7 @@ class TaxonomyExpansionTests(StudioTestBase):
             "species_pokemon", "species_digimon", "species_gijinka", "species_dragon", "species_slime",
             "species_fairy", "species_mermaid", "species_yokai",
             "rel_incest", "rel_group_sex", "rel_group_sfw", "rel_family_mother_son", "rel_human_anthro", "rel_interracial",
+            "rel_family_grandparents", "rel_family_great_grandparents", "rel_family_great_great_grandparents", "rel_family_ancestors",
             "ext_bdsm", "ext_coprophilia", "ext_diapers", "ext_inflation", "ext_obesity", "ext_urophilia",
             "ext_exaggeration", "ext_stained_panties", "ext_prolapse", "ext_menstruation",
         ):
@@ -2401,6 +2402,9 @@ class TaxonomyExpansionTests(StudioTestBase):
         self.assertTrue(options["rel_group_sex"].get("adult"))
         self.assertFalse(options["rel_group_sfw"].get("adult"))
         self.assertFalse(options["rel_family_mother_son"].get("adult"))
+        self.assertFalse(options["rel_family_grandparents"].get("adult"))
+        self.assertFalse(options["rel_family_great_grandparents"].get("adult"))
+        self.assertFalse(options["rel_family_ancestors"].get("adult"))
         self.assertTrue(options["ext_bdsm"].get("adult") and options["ext_bdsm"].get("extreme"))
         for option_id in (
             "ext_coprophilia", "ext_diapers", "ext_inflation", "ext_obesity", "ext_urophilia",
