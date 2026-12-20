@@ -2739,6 +2739,118 @@ class EditorStyleNegativeTests(StudioTestBase):
             self.assertContains(page, marker)
 
 
+class RecipeImportTests(StudioTestBase):
+    def _swarmui_recipe(self, **overrides):
+        payload = {
+            "format": "sd-prompter-studio-swarmui-recipe",
+            "format_version": 1,
+            "project_id": "orig",
+            "title": "From SwarmUI",
+            "profile": "sdxl_illustrious",
+            "prompt": "1girl, smile, <lora:x:0.8>",
+            "negative_prompt": "lowres",
+            "model": "model.safetensors",
+            "vae": "vae.safetensors",
+            "prediction": "v_pred",
+            "seed": 123,
+            "steps": 30,
+            "cfg": 5.5,
+            "width": 1024,
+            "height": 1024,
+            "sampler": "Euler a",
+            "scheduler": "Karras",
+            "loras": [{"name": "x.safetensors", "weight": 0.8, "trigger": "x"}],
+            "embeddings": [{"name": "easynegative", "weight": 1.0}],
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_parse_swarmui_recipe_and_warnings(self):
+        from .services.recipe_import import parse_recipe_import
+
+        parsed = parse_recipe_import(json.dumps(self._swarmui_recipe()))
+        self.assertEqual(parsed["kind"], "swarmui_recipe")
+        self.assertEqual(parsed["profile"], "sdxl_illustrious")
+        self.assertEqual(parsed["positive"], "1girl, smile, <lora:x:0.8>")
+        self.assertEqual(parsed["recipe"]["checkpoint"], "model.safetensors")
+        self.assertEqual(parsed["recipe"]["steps"], 30)
+        self.assertEqual(parsed["recipe"]["cfg"], 5.5)
+        self.assertEqual(parsed["recipe"]["loras"][0]["name"], "x.safetensors")
+        self.assertEqual(parsed["recipe"]["embeddings"][0]["name"], "easynegative")
+        parsed2 = parse_recipe_import(
+            json.dumps(self._swarmui_recipe(steps=9999, cfg="bad", prediction="weird", seed="oops"))
+        )
+        self.assertNotIn("steps", parsed2["recipe"])
+        self.assertNotIn("cfg", parsed2["recipe"])
+        self.assertNotIn("prediction", parsed2["recipe"])
+        self.assertNotIn("seed", parsed2["recipe"])
+        self.assertTrue(any("steps" in warning for warning in parsed2["warnings"]))
+        self.assertTrue(any("cfg" in warning for warning in parsed2["warnings"]))
+        with self.assertRaises(ValueError):
+            parse_recipe_import("{}")
+        with self.assertRaises(ValueError):
+            parse_recipe_import("not json")
+        with self.assertRaises(ValueError):
+            parse_recipe_import("")
+
+    def test_apply_recipe_api_replace_and_append(self):
+        project = self.create_project()
+        response = self.post_json(
+            "/api/import/recipe/",
+            {"project_id": project["id"], "recipe": json.dumps(self._swarmui_recipe()), "mode": "replace"},
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = response.json()
+        self.assertEqual(payload["kind"], "swarmui_recipe")
+        saved = payload["project"]
+        self.assertEqual(saved["raw_positive"], "1girl, smile, <lora:x:0.8>")
+        self.assertEqual(saved["raw_negative"], "lowres")
+        self.assertEqual(saved["recipe"]["checkpoint"], "model.safetensors")
+        self.assertEqual(saved["recipe"]["steps"], 30)
+        self.assertEqual(saved["recipe"]["seed"], 123)
+        self.assertEqual(saved["profile"], "sdxl_illustrious")
+        append_payload = self._swarmui_recipe(steps=12, seed=9)
+        response2 = self.post_json(
+            "/api/import/recipe/",
+            {"project_id": project["id"], "recipe": json.dumps(append_payload), "mode": "append"},
+        )
+        self.assertEqual(response2.status_code, 200, response2.content)
+        saved2 = response2.json()["project"]
+        self.assertEqual(saved2["recipe"]["steps"], 30)
+        self.assertEqual(saved2["raw_positive"].count("1girl, smile"), 2)
+        bad = self.post_json("/api/import/recipe/", {"project_id": project["id"], "recipe": "{}"})
+        self.assertEqual(bad.status_code, 400)
+        missing = self.post_json("/api/import/recipe/", {"recipe": json.dumps(self._swarmui_recipe())})
+        self.assertEqual(missing.status_code, 400)
+
+    def test_studio_project_json_import_and_ui(self):
+        from .services.recipe_import import parse_recipe_import
+
+        payload = {
+            "schema_version": "0.1",
+            "title": "Studio project",
+            "profile": "sdxl_noobai",
+            "raw_positive": "1girl",
+            "negative": "lowres",
+            "recipe": {"checkpoint": "x.safetensors", "steps": 28, "sampler": "euler_a"},
+            "scene": {"options": []},
+            "characters": [],
+        }
+        parsed = parse_recipe_import(json.dumps(payload))
+        self.assertEqual(parsed["kind"], "studio_project")
+        self.assertEqual(parsed["positive"], "1girl")
+        self.assertEqual(parsed["negative"], "lowres")
+        self.assertEqual(parsed["recipe"]["checkpoint"], "x.safetensors")
+        self.assertTrue(parsed["warnings"])
+        page = self.client.get("/import/")
+        self.assertEqual(page.status_code, 200, page.content)
+        self.assertContains(page, 'id="recipe-import-text"')
+        self.assertContains(page, 'id="apply-recipe-import"')
+        import_js = Path(settings.BASE_DIR, "studio", "static", "studio", "import.js").read_text(encoding="utf-8")
+        for marker in ("importRecipe", "recipe-import-project", "apply-recipe-import", "applyRecipeImport"):
+            self.assertIn(marker, import_js)
+
+
 class ProfileVariantTests(StudioTestBase):
     def test_illustrious_and_anima_variants(self):
         from .services.profiles import PROFILE_MAP, profile_defaults

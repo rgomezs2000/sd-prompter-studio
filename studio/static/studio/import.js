@@ -98,22 +98,71 @@
   }
 
   async function loadProjects() {
-    var select = byId("import-target-project");
-    if (!select) return;
+    var selects = ["import-target-project", "recipe-import-project"].map(byId).filter(Boolean);
+    if (!selects.length) return;
     try {
       var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.projects);
       var projects = data.projects || [];
-      if (!projects.length) {
-        select.innerHTML = '<option value="">' + ESC(T("import.no_projects", "No projects available. Create one first.")) + "</option>";
-        return;
-      }
-      var previous = select.value;
-      select.innerHTML = projects.map(function (project) {
-        return '<option value="' + ESC(project.id) + '" data-content-mode="' + ESC(project.content_mode) + '">' + ESC(project.title) + " · " + ESC(project.content_mode) + "</option>";
-      }).join("");
-      if (previous && projects.some(function (project) { return project.id === previous; })) select.value = previous;
+      selects.forEach(function (select) {
+        if (!projects.length) {
+          select.innerHTML = '<option value="">' + ESC(T("import.no_projects", "No projects available. Create one first.")) + "</option>";
+          return;
+        }
+        var previous = select.value;
+        select.innerHTML = projects.map(function (project) {
+          return '<option value="' + ESC(project.id) + '" data-content-mode="' + ESC(project.content_mode) + '">' + ESC(project.title) + " · " + ESC(project.content_mode) + "</option>";
+        }).join("");
+        if (previous && projects.some(function (project) { return project.id === previous; })) select.value = previous;
+      });
     } catch (error) {
-      select.innerHTML = '<option value="">' + ESC(error.message) + "</option>";
+      selects.forEach(function (select) {
+        select.innerHTML = '<option value="">' + ESC(error.message) + "</option>";
+      });
+    }
+  }
+
+  function recipeMessage(html, type) {
+    var target = byId("recipe-import-message");
+    if (!target) return;
+    target.innerHTML = html ? '<div class="alert alert-' + ESC(type || "info") + ' py-2 mb-0">' + html + "</div>" : "";
+  }
+
+  async function applyRecipeImport() {
+    var select = byId("recipe-import-project");
+    var projectId = select ? select.value : "";
+    var text = (byId("recipe-import-text").value || "").trim();
+    if (!projectId) {
+      recipeMessage(ESC(T("import.no_projects", "No projects available.")), "warning");
+      return;
+    }
+    if (!text) {
+      recipeMessage(ESC(T("import.recipe_required", "Paste the recipe JSON first.")), "warning");
+      return;
+    }
+    var option = select.querySelector('option[value="' + projectId + '"]');
+    if (option && option.dataset.contentMode === "nsfw" && !window.STUDIO.nsfwAck) {
+      try { await window.Studio.ensureNsfwGate(); }
+      catch (error) { return; }
+    }
+    var button = byId("apply-recipe-import");
+    if (button) button.disabled = true;
+    try {
+      var result = await window.Studio.apiFetch("POST", window.STUDIO.urls.importRecipe, {
+        project_id: projectId,
+        recipe: text,
+        mode: byId("recipe-import-mode").value
+      });
+      var warnings = result.warnings || [];
+      var html = ESC(T("import.recipe_applied", "Recipe applied.")) + " · " + ESC(result.kind || "");
+      if (warnings.length) {
+        html += '<ul class="mb-0 mt-1">' + warnings.map(function (warning) { return "<li>" + ESC(warning) + "</li>"; }).join("") + "</ul>";
+      }
+      recipeMessage(html, "success");
+      setTimeout(function () { window.location.href = "/projects/" + encodeURIComponent(projectId) + "/"; }, 1000);
+    } catch (error) {
+      recipeMessage(ESC(error.message), "danger");
+    } finally {
+      if (button) button.disabled = false;
     }
   }
 
@@ -175,6 +224,8 @@
     if (clearButton) clearButton.addEventListener("click", clearAll);
     var applyButton = byId("apply-import");
     if (applyButton) applyButton.addEventListener("click", apply);
+    var recipeButton = byId("apply-recipe-import");
+    if (recipeButton) recipeButton.addEventListener("click", applyRecipeImport);
     loadProjects();
   });
 })();

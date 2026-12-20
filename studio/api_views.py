@@ -45,6 +45,7 @@ from .services.hardware_matrix import matrix_report
 from .services.booru import booru_status, search_danbooru_tags
 from .services.links import detect_link
 from .services.negatives import negative_presets
+from .services.recipe_import import parse_recipe_import
 from .services.hub import download_url, provider_list, register_local_path, resolve_provider_download, search_provider
 from .services.i18n import available_languages
 from .services.importers import extract_image_metadata, import_analysis
@@ -818,6 +819,56 @@ def api_import_apply(request):
         return gate
     saved = save_project(candidate)
     return JsonResponse({"ok": True, "project": saved, "mode": mode})
+
+
+@require_POST
+@json_api(("POST",))
+def api_import_recipe(request):
+    """Import a SwarmUI recipe JSON or a Studio project.json into a project."""
+    data = parse_json(request)
+    project_id = str(data.get("project_id") or "")
+    if not project_id:
+        raise ValueError("Selecciona un proyecto.")
+    safe_project_id(project_id)
+    mode = str(data.get("mode") or "replace")
+    if mode not in {"replace", "append"}:
+        raise ValueError("Modo de importación inválido.")
+    parsed = parse_recipe_import(data.get("recipe"))
+    project = load_project(project_id)
+    if mode == "replace":
+        project["raw_positive"] = parsed["positive"]
+        project["raw_negative"] = parsed["negative"]
+        project["negative"] = ""
+        project["recipe"] = parsed["recipe"]
+        if parsed.get("profile"):
+            project["profile"] = parsed["profile"]
+    else:
+        existing_positive = str(project.get("raw_positive") or "").strip()
+        project["raw_positive"] = ", ".join(part for part in (existing_positive, parsed["positive"]) if part)
+        existing_negative = str(project.get("raw_negative") or "").strip()
+        project["raw_negative"] = ", ".join(part for part in (existing_negative, parsed["negative"]) if part)
+        recipe = dict(project.get("recipe") or {})
+        for key, value in parsed["recipe"].items():
+            recipe.setdefault(key, value)
+        project["recipe"] = recipe
+        if parsed.get("profile") and not project.get("profile"):
+            project["profile"] = parsed["profile"]
+    candidate = deepcopy(project)
+    candidate["id"] = project_id
+    gate = _project_request_gate(candidate, request)
+    if gate:
+        return gate
+    saved = save_project(candidate)
+    return JsonResponse(
+        {
+            "ok": True,
+            "project": saved,
+            "mode": mode,
+            "kind": parsed["kind"],
+            "warnings": parsed["warnings"],
+            "recipe_fields": sorted(parsed["recipe"].keys()),
+        }
+    )
 
 
 @require_POST
