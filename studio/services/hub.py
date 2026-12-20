@@ -12,7 +12,7 @@ import ipaddress
 import re
 import socket
 from pathlib import Path
-from urllib.parse import quote, unquote, urljoin, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlparse, urlunsplit
 
 import requests
 from django.conf import settings
@@ -623,6 +623,51 @@ def _validate_download_url(url: str) -> None:
             raise ValueError("La URL apunta a una dirección local/privada; descarga bloqueada por seguridad.")
 
 
+# --- Share-link resolvers (Google Drive, Dropbox) ---------------------------
+# Providers without a public API stay on "authorized link or local file", but
+# the two most common share links are converted to their direct download URL
+# transparently.  No access control is bypassed: only public/share links work.
+
+DRIVE_ID_PART_RE = re.compile(r"^[A-Za-z0-9_-]{20,}$")
+
+
+def _drive_file_id(parsed) -> str:
+    path = parsed.path or ""
+    if path.startswith("/file/d/"):
+        parts = [part for part in path.split("/") if part]
+        # ["file", "d", ID, ...]
+        if len(parts) >= 3 and parts[0] == "file" and parts[1] == "d":
+            return parts[2]
+    if path.startswith(("/open", "/uc")):
+        return (parse_qs(parsed.query).get("id") or [""])[0]
+    for part in [piece for piece in path.split("/") if piece]:
+        if DRIVE_ID_PART_RE.match(part):
+            return part
+    return ""
+
+
+def resolve_share_url(url: str) -> str:
+    """Convert common share links (Drive/Dropbox) into direct download URLs."""
+    parsed = urlparse(url or "")
+    host = (parsed.hostname or "").lower()
+    if host in {"drive.google.com", "docs.google.com"}:
+        file_id = _drive_file_id(parsed)
+        if file_id:
+            return f"https://drive.google.com/uc?export=download&id={file_id}"
+        return url
+    if host in {"dropbox.com", "www.dropbox.com"} and (parsed.path or "").startswith(("/s/", "/scl/")):
+        return urlunsplit(("https", "dl.dropboxusercontent.com", parsed.path, parsed.query, ""))
+    return url
+
+
+def _append_query(url: str, params: dict) -> str:
+    parsed = urlparse(url)
+    query = parse_qs(parsed.query, keep_blank_values=True)
+    for key, value in params.items():
+        query[key] = [value]
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query, doseq=True), ""))
+
+
 def _open_download(url: str, headers: dict | None = None):
     """Open a streaming HTTP GET, validating every redirect target.
 
@@ -633,9 +678,15 @@ def _open_download(url: str, headers: dict | None = None):
     operator are attached automatically for CivitAI, Hugging Face and GitHub
     downloads (including GitHub API asset downloads, which need an octet-stream
     Accept header).
+
+    A persistent session keeps cookies across hops, which Google Drive needs
+    for its virus-scan confirmation page on large public files: when the hop
+    returns HTML with a ``confirm`` token, the request is retried with that
+    token (the documented Drive programmatic-download flow).
     """
+    session = requests.Session()
     current = url
-    for _ in range(6):
+    for _ in range(8):
         _validate_download_url(current)
         request_headers = {"User-Agent": USER_AGENT}
         provider_id = provider_for_url(current)
@@ -647,7 +698,7 @@ def _open_download(url: str, headers: dict | None = None):
             request_headers.update(provider_headers)
         if headers:
             request_headers.update(headers)
-        response = requests.get(
+        response = session.get(
             current,
             headers=request_headers,
             stream=True,
@@ -661,6 +712,17 @@ def _open_download(url: str, headers: dict | None = None):
                 raise ValueError("Redirección sin destino.")
             current = urljoin(current, location)
             continue
+        content_type = (response.headers.get("Content-Type") or "").lower()
+        if "text/html" in content_type and (urlparse(current).hostname or "").lower() == "drive.google.com" and "confirm=" not in current:
+            try:
+                body = response.text[:200_000]
+            except Exception:
+                body = ""
+            match = re.search(r"confirm=([A-Za-z0-9]+)", body)
+            if match:
+                response.close()
+                current = _append_query(current, {"confirm": match.group(1)})
+                continue
         response.raise_for_status()
         return response
     raise ValueError("Demasiadas redirecciones al descargar.")
@@ -686,6 +748,7 @@ def download_url(url: str, *, asset_type: str = "other", display_name: str = "",
     contract.
     """
     ensure_dirs()
+    url = resolve_share_url(url)
     _validate_download_url(url)
     timeout = _requests_timeout()
     provider = provider_for_url(url)

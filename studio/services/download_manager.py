@@ -32,6 +32,7 @@ from .hub import (
     _open_download,
     _validate_download_url,
     provider_for_url,
+    resolve_share_url,
 )
 from .settings_store import load_settings
 from .storage import ASSET_TYPES, ensure_dirs, read_json, utc_now, write_json
@@ -323,7 +324,7 @@ class DownloadManager:
             return self._public_locked(self._require_job_locked(job_id))
 
     def enqueue(self, url: str, *, asset_type: str = "checkpoint", display_name: str = "", license: str = "", adult: bool = False) -> dict:
-        url = str(url or "").strip()
+        url = resolve_share_url(str(url or "").strip())
         if asset_type not in ASSET_TYPES:
             raise ValueError("Tipo de asset inválido.")
         _validate_download_url(url)

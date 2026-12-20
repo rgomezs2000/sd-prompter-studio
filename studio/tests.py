@@ -33,7 +33,7 @@ from .services.download_manager import (
 )
 from .services.exporter import export_project_zip
 from .services.hub import _open_download as hub_open_download
-from .services.hub import resolve_provider_download, search_provider
+from .services.hub import download_url, resolve_provider_download, resolve_share_url, search_provider
 from .services.pages import compile_page_plan
 from .services.parser import parse_prompt
 from .services.repositories import (
@@ -1623,34 +1623,53 @@ class HubProviderDownloadTests(StudioTestBase):
 
     def test_open_download_attaches_provider_auth_and_accept(self):
         save_provider_secrets({"huggingface_token": "hf_test", "github_token": "gh_test"})
-        stream = Mock()
-        stream.status_code = 200
-        stream.headers = {"Content-Type": "application/octet-stream"}
-        stream.url = "https://huggingface.co/org/repo/resolve/main/model.safetensors"
 
-        def iter_content(chunk_size=65536):
-            return iter([b"data"])
+        class FakeStream:
+            def __init__(self, url, content_type="application/octet-stream"):
+                self.status_code = 200
+                self.headers = {"Content-Type": content_type}
+                self.url = url
+                self._closed = False
 
-        stream.iter_content = iter_content
+            def iter_content(self, chunk_size=65536):
+                return iter([b"data"])
+
+            def close(self):
+                self._closed = True
+
+            def raise_for_status(self):
+                return None
+
+            @property
+            def text(self):
+                return ""
+
+        class FakeSession:
+            def __init__(self):
+                self.calls = []
+
+            def get(self, url, **kwargs):
+                self.calls.append((url, kwargs.get("headers") or {}))
+                content_type = "application/octet-stream"
+                return FakeStream(url, content_type)
+
+            def close(self):
+                pass
+
+        session = FakeSession()
         with patch("studio.services.hub._validate_download_url", return_value=None), patch(
-            "studio.services.hub.requests.get", return_value=stream
-        ) as getter:
+            "studio.services.hub.requests.Session", return_value=session
+        ):
             response = hub_open_download("https://huggingface.co/org/repo/resolve/main/model.safetensors", headers={"Range": "bytes=0-"})
-            self.assertIs(response, stream)
-            headers = getter.call_args.kwargs.get("headers") or {}
-            self.assertEqual(headers.get("Authorization"), "Bearer hf_test")
-            self.assertEqual(headers.get("Range"), "bytes=0-")
-            stream2 = Mock()
-            stream2.status_code = 200
-            stream2.headers = {}
-            stream2.url = "https://api.github.com/repos/o/r/releases/assets/1"
-            stream2.iter_content = iter_content
-            getter.return_value = stream2
+            self.assertEqual(response.status_code, 200)
+            first_headers = session.calls[0][1]
+            self.assertEqual(first_headers.get("Authorization"), "Bearer hf_test")
+            self.assertEqual(first_headers.get("Range"), "bytes=0-")
             response2 = hub_open_download("https://api.github.com/repos/o/r/releases/assets/1")
-            self.assertIs(response2, stream2)
-            headers2 = getter.call_args.kwargs.get("headers") or {}
-            self.assertEqual(headers2.get("Authorization"), "Bearer gh_test")
-            self.assertEqual(headers2.get("Accept"), "application/octet-stream")
+            self.assertEqual(response2.status_code, 200)
+            github_headers = session.calls[-1][1]
+            self.assertEqual(github_headers.get("Authorization"), "Bearer gh_test")
+            self.assertEqual(github_headers.get("Accept"), "application/octet-stream")
 
     def test_provider_download_endpoint_enqueues_and_completes(self):
         payload = {
@@ -1699,6 +1718,119 @@ class HubProviderDownloadTests(StudioTestBase):
         self.assertContains(page, "provider-token-input")
         self.assertContains(page, "provider-token-toggle")
         self.assertContains(page, 'type="password"', count=1)
+
+    def test_resolve_share_url_drive_and_dropbox(self):
+        drive_id = "1AbCdEfGhIjKlMnOpQrStUv"
+        self.assertEqual(
+            resolve_share_url(f"https://drive.google.com/file/d/{drive_id}/view"),
+            f"https://drive.google.com/uc?export=download&id={drive_id}",
+        )
+        self.assertEqual(
+            resolve_share_url(f"https://docs.google.com/uc?id={drive_id}&export=download"),
+            f"https://drive.google.com/uc?export=download&id={drive_id}",
+        )
+        self.assertEqual(
+            resolve_share_url(f"https://drive.google.com/open?id={drive_id}"),
+            f"https://drive.google.com/uc?export=download&id={drive_id}",
+        )
+        self.assertEqual(
+            resolve_share_url("https://www.dropbox.com/s/abc123/model.safetensors?dl=0"),
+            "https://dl.dropboxusercontent.com/s/abc123/model.safetensors?dl=0",
+        )
+        self.assertEqual(
+            resolve_share_url("https://dropbox.com/scl/fi/x/y.safetensors?dl=0"),
+            "https://dl.dropboxusercontent.com/scl/fi/x/y.safetensors?dl=0",
+        )
+        self.assertEqual(
+            resolve_share_url("https://example.com/model.safetensors"),
+            "https://example.com/model.safetensors",
+        )
+        self.assertEqual(
+            resolve_share_url("https://www.dropbox.com/home/Files"),
+            "https://www.dropbox.com/home/Files",
+        )
+
+    def test_download_url_resolves_drive_share_link(self):
+        captured = []
+
+        class RecordingStore(_FakeDownloadStore):
+            def open(self, url, headers=None):
+                captured.append(url)
+                return super().open(url, headers)
+
+        store = RecordingStore(b"model-bytes" * 1024, filename="model.safetensors")
+        with patch("studio.services.hub._validate_download_url", return_value=None), patch(
+            "studio.services.hub._open_download", side_effect=store.open
+        ):
+            result = download_url("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUv/view", asset_type="lora")
+        self.assertEqual(captured, ["https://drive.google.com/uc?export=download&id=1AbCdEfGhIjKlMnOpQrStUv"])
+        self.assertTrue(result["asset"]["id"])
+
+    def test_queue_enqueue_resolves_dropbox_share_link(self):
+        store = _FakeDownloadStore(b"x" * 1024, filename="drop.safetensors")
+        manager = DownloadManager(str(settings.STUDIO_DATA_DIR))
+        self.addCleanup(manager.shutdown)
+        with patch("studio.services.download_manager._validate_download_url", return_value=None), patch(
+            "studio.services.download_manager._open_download", side_effect=store.open
+        ):
+            job = manager.enqueue("https://www.dropbox.com/s/abc/model.safetensors?dl=0", asset_type="lora")
+            internal = manager.jobs[job["id"]]
+            self.assertEqual(internal["url"], "https://dl.dropboxusercontent.com/s/abc/model.safetensors?dl=0")
+            finished = manager.wait_for_job(job["id"], timeout=15)
+            self.assertEqual(finished["status"], "done", finished)
+        self.assertTrue(store.requests)
+        self.assertNotIn("Range", store.requests[0])
+
+    def test_open_download_follows_drive_confirm_page(self):
+        from .services.hub import _append_query
+
+        class FakeResponse:
+            def __init__(self, status, headers, body, url):
+                self.status_code = status
+                self.headers = headers
+                self._body = body
+                self.url = url
+                self._closed = False
+
+            @property
+            def text(self):
+                return self._body
+
+            def close(self):
+                self._closed = True
+
+            def raise_for_status(self):
+                if self.status_code >= 400:
+                    raise Exception(f"HTTP {self.status_code}")
+
+        class FakeSession:
+            def __init__(self, responses):
+                self.responses = list(responses)
+                self.calls = []
+
+            def get(self, url, **kwargs):
+                self.calls.append(url)
+                return self.responses.pop(0)
+
+            def close(self):
+                pass
+
+        base = "https://drive.google.com/uc?export=download&id=1AbCdEfGhIjKlMnOpQrStUv"
+        session = FakeSession(
+            [
+                FakeResponse(200, {"Content-Type": "text/html"}, f'<a href="{base}&confirm=t">Download</a>', base),
+                FakeResponse(200, {"Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="m.safetensors"'}, b"", base),
+            ]
+        )
+        with patch("studio.services.hub._validate_download_url", return_value=None), patch(
+            "studio.services.hub.requests.Session", return_value=session
+        ):
+            response = hub_open_download(base)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(len(session.calls), 2)
+            self.assertIn("confirm=", session.calls[1])
+            self.assertIn("id=1AbCdEfGhIjKlMnOpQrStUv", session.calls[1])
+            self.assertEqual(_append_query(base, {"confirm": "t"}), base + "&confirm=t")
 
     def test_civitai_token_roundtrip_via_secrets_api(self):
         saved = self.post_json("/api/settings/secrets/", {"civitai_api_key": "civ_123"})
