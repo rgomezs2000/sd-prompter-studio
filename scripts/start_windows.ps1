@@ -1,6 +1,7 @@
 param(
     [string]$Bind = "",
-    [int]$Port = 0
+    [int]$Port = 0,
+    [switch]$NoBrowser
 )
 $ErrorActionPreference = "Stop"
 
@@ -30,5 +31,7 @@ if ($Port -eq 0) {
     if ($env:STUDIO_PORT) { $Port = [int]$env:STUDIO_PORT } else { $Port = 8000 }
 }
 
-Write-Host "Iniciando SD Prompter Studio en http://${Bind}:${Port}/"
-& $Python manage.py runserver "${Bind}:${Port}"
+$StartArgs = @("manage.py", "studio_start", "--bind", $Bind, "--port", "$Port")
+if ($NoBrowser -or $env:STUDIO_OPEN_BROWSER -eq "0") { $StartArgs += "--no-browser" }
+Write-Host "Iniciando SD Prompter Studio (abre el navegador del sistema al estar listo)..."
+& $Python @StartArgs

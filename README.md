@@ -25,10 +25,10 @@ La versión de desarrollo **0.1.0** ya es ejecutable. Incluye:
 - Descifrado asistido por imagen en la página **Referencia**: análisis local de paleta/iluminación, aceptación/rechazo de controles y tags candidatos; VLM externo OpenAI-compatible opcional, solo mediante botón explícito, con caption y tags.
 - **Planificador de páginas de cómic/manga** en el editor de proyecto: layouts de 1, 2, 3 o 4 paneles, wireframe por página, orden de lectura LTR/RTL, personajes por panel, entorno, diálogo, cartela, prompt y negativo por viñeta, coordenadas editables y exportación de `pages.json` más un archivo de prompt compilado por panel dentro del ZIP.
 - **Prompting regional (fase inicial)**: regiones rectangulares con peso, prompt, negativo y personajes asociados, edición visual en el editor y exportación de `regions.json`, máscara PNG y un recetario **experimental para A1111/Forge Regional Prompter** (modo Mask) con `alwayson_scripts`.
-- **Arranque y producción**: scripts para Windows y macOS/Linux, `manage.py studio_doctor` (diálogo/JSON) para diagnosticar el entorno, estáticos con WhiteNoise, `Procfile`, `requirements-prod.txt`, `Dockerfile` y `.env.example`.
+- **Arranque y producción**: instaladores y actualizadores por OS (Windows/macOS/Linux con `.venv` y dependencias), launchers de doble clic, `manage.py studio_start` (arranque con apertura del navegador en local, proxy de puertos en Colab/Lightning.ai y túnel opcional cloudflared/ngrok en Kaggle), cuadernos para Colab/Kaggle/Lightning.ai, `manage.py studio_update`, `manage.py studio_doctor` (diálogo/JSON) para diagnosticar el entorno, estáticos con WhiteNoise, `Procfile`, `requirements-prod.txt`, `Dockerfile` y `.env.example`.
 - UI con Bootstrap 5, CSS3, jQuery 3, AJAX, SweetAlert2, DataTables, **PhotoSwipe 5** (galería con zoom para previsualizaciones), portapapeles, descargas TXT/JSON y paquete ZIP A1111/Forge.
 
-Las pruebas actuales son 79 y cubren ausencia de base de datos/login, render de páginas, compilación, overrides de perfil y de checkpoint, defaults de receta y detección NoobAI (nombre y metadatos SAFETENSORS), planificador de páginas, prompting regional, seguridad de contenido, conversión, importación, catálogo (incluida la paginación server-side), tokens, NSFW, previsualizaciones adultas, diagnóstico, cola de descargas con pausa/reanudación Range, modo worker de la cola (`studio_queue_worker`, control cross-process y recuperación de trabajos huérfanos), descargas por API de CivitAI/Hugging Face/GitHub/Internet Archive con tokens y puerta de edad, guardado/borrado de tokens de proveedor y el campo de token del Hub, recorte guiado de referencia, integración PhotoSwipe, taxonomía editable, descifrado por imagen (heurística local y adaptador VLM simulado), diagnóstico de entorno, WhiteNoise en modo producción y clonado real de un repositorio Mercurial local.
+Las pruebas actuales son 85 y cubren ausencia de base de datos/login, render de páginas, compilación, overrides de perfil y de checkpoint, defaults de receta y detección NoobAI (nombre y metadatos SAFETENSORS), planificador de páginas, prompting regional, seguridad de contenido, conversión, importación, catálogo (incluida la paginación server-side), tokens, NSFW, previsualizaciones adultas, diagnóstico, cola de descargas con pausa/reanudación Range, modo worker de la cola (`studio_queue_worker`, control cross-process y recuperación de trabajos huérfanos), descargas por API de CivitAI/Hugging Face/GitHub/Internet Archive con tokens y puerta de edad, guardado/borrado de tokens de proveedor y el campo de token del Hub, recorte guiado de referencia, integración PhotoSwipe, detección de entorno y exposición local/túnel, `studio_start`, `studio_update --dry-run`, validez de los cuadernos Colab/Kaggle/Lightning.ai, taxonomía editable, descifrado por imagen (heurística local y adaptador VLM simulado), diagnóstico de entorno, WhiteNoise en modo producción y clonado real de un repositorio Mercurial local.
 
 ## Stack
 
@@ -71,7 +71,7 @@ python manage.py runserver 127.0.0.1:8000
 
 Abrir `http://127.0.0.1:8000/`. En una instalación local privada se puede usar `STUDIO_DEBUG=1`; para exponerlo en nube, túnel o red, definir `STUDIO_DEBUG=0`, `STUDIO_SECRET_KEY`, `STUDIO_ALLOWED_HOSTS` y `STUDIO_CSRF_TRUSTED_ORIGINS`, y proteger el acceso en la red/túnel porque la aplicación no tiene login.
 
-Atajos que crean/usan `.venv`, instalan dependencias, ejecutan el chequeo y el diagnóstico, y arrancan el servidor:
+Atajos que crean/usan `.venv`, instalan dependencias, ejecutan el chequeo y el diagnóstico, y arrancan el servidor (el arranque abre la URL en una ventana del navegador del sistema; `STUDIO_OPEN_BROWSER=0` lo desactiva):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\start_windows.ps1
@@ -80,6 +80,20 @@ powershell -ExecutionPolicy Bypass -File scripts\start_windows.ps1
 ```bash
 bash scripts/start_macos_linux.sh
 ```
+
+**Instaladores y actualizadores** (misma base de código, pasos por OS):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1   # instala .venv + dependencias
+powershell -ExecutionPolicy Bypass -File scripts\update_windows.ps1    # git pull + pip --upgrade + verificación
+```
+
+```bash
+bash scripts/install_macos_linux.sh   # instala .venv + dependencias
+bash scripts/update_macos_linux.sh    # git pull + pip --upgrade + verificación
+```
+
+Launchers de doble clic: `start-sd-prompter.bat` (Windows), `start-sd-prompter.command` (macOS) y `scripts/sd-prompter-studio.desktop` (Linux). El actualizador (`manage.py studio_update`, con `--dry-run` y `--skip-deps`) actualiza código y dependencias y se verifica solo con `collectstatic` + `check` + `studio_doctor`; nunca sobrescribe cambios locales sin commitear.
 
 Definir `STUDIO_SKIP_INSTALL=1` para omitir la instalación, y `STUDIO_BIND`/`STUDIO_PORT` para cambiar la dirección. El diagnóstico también puede ejecutarse solo:
 
@@ -93,6 +107,18 @@ Los datos locales se guardan en `data/` (ignorada por Git): proyectos JSON, conf
 Variables de entorno relevantes: `STUDIO_DATA_DIR`, `STUDIO_DEBUG`, `STUDIO_SECRET_KEY`, `STUDIO_ALLOWED_HOSTS`, `STUDIO_CSRF_TRUSTED_ORIGINS`, `STUDIO_TIME_ZONE`, `STUDIO_LANGUAGE`. Para apuntar a ejecutables concretos de los clientes VCS se pueden usar `STUDIO_HG_COMMAND` y `STUDIO_SVN_COMMAND` (por ejemplo, la ruta absoluta a `svn.exe`).
 
 Los repositorios privados usan las credenciales que estén configuradas en `hg`/`svn` en este equipo. El Studio no guarda esas credenciales.
+
+## Cuadernos en la nube: Colab, Kaggle y Lightning.ai
+
+Los cuadernos `notebooks/colab.ipynb`, `notebooks/kaggle.ipynb` y `notebooks/lightning.ipynb` traen celdas de clonado, instalación, configuración y arranque con `python manage.py studio_start`. **No usan Gradio** (el stack es Django): la exposición del backend es:
+
+- **Colab:** el proxy de puertos del propio Colab (`google.colab.kernel.proxyPort(8000)`, activarlo en Environment/Ports); el cuaderno fija `STUDIO_CSRF_TRUSTED_ORIGINS` con el origen del proxy.
+- **Lightning.ai:** la URL del Studio (`LIGHTNING_APP_STATE_URL`), que ya lleva el control de acceso de tu cuenta.
+- **Kaggle y hosts sin proxy:** `studio_start` levanta un **túnel desde el backend** con los binarios `cloudflared`/`ngrok` del operador (`STUDIO_TUNNEL`, `STUDIO_CLOUDFLARED_BIN`, `STUDIO_NGROK_BIN`); el cuaderno de Kaggle descarga `cloudflared` a `/tmp` y el arranque imprime la URL `*.trycloudflare.com`. Nunca se instala un binario automáticamente y el túnel se detiene con el proceso.
+
+En **local** no hay túnel: se imprime `http://127.0.0.1:8000/` y se abre en una ventana del navegador del sistema. El túnel en local solo se crea si se pide explícitamente (`studio_start --tunnel cloudflared`), porque la app no tiene login.
+
+En todos los casos la puerta de edad NSFW y la regla dura de menores siguen activas, y el disco efímero de la nube hace recomendable exportar los proyectos como ZIP.
 
 ## Producción, contenedor y nube
 

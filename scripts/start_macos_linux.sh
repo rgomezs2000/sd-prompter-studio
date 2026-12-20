@@ -20,5 +20,9 @@ fi
 
 BIND="${STUDIO_BIND:-127.0.0.1}"
 PORT="${STUDIO_PORT:-8000}"
-echo "Iniciando SD Prompter Studio en http://${BIND}:${PORT}/"
-exec "$PYTHON" manage.py runserver "${BIND}:${PORT}"
+ARGS=(manage.py studio_start --bind "$BIND" --port "$PORT")
+if [ "${STUDIO_OPEN_BROWSER:-1}" = "0" ] || [ "${1:-}" = "--no-browser" ]; then
+  ARGS+=(--no-browser)
+fi
+echo "Iniciando SD Prompter Studio (abre el navegador del sistema al estar listo)..."
+exec "$PYTHON" "${ARGS[@]}"

@@ -17,7 +17,7 @@ from urllib.parse import quote
 
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.core.management import call_command
+from django.core.management import call_command, load_command_class
 from django.test import Client, SimpleTestCase, override_settings
 from PIL import Image
 
@@ -45,6 +45,7 @@ from .services.safety import DISCLAIMER_VERSION, NSFW_COOKIE, validate_safety
 from .services.settings_store import provider_credentials, save_provider_secrets, save_settings
 from .services.storage import ensure_dirs, new_project, read_json, write_json
 from .services.taxonomy import reset_taxonomy
+from .services.tunnel import detect_environment, exposure_report, open_in_browser
 
 
 class StudioTestBase(SimpleTestCase):
@@ -1648,6 +1649,81 @@ class AssetsServerSideTests(StudioTestBase):
         legacy = self.client.get("/api/assets/").json()
         self.assertTrue(legacy["ok"])
         self.assertEqual(legacy["count"], 25)
+
+
+class LauncherAndUpdateTests(StudioTestBase):
+    def test_tunnel_detects_environments(self):
+        with patch.dict(
+            os.environ,
+            {"COLAB_GPU": "", "COLAB_TPU_ADDR": "", "KAGGLE_KERNEL_RUN_TYPE": "InteractiveSession", "LIGHTNING_APP_STATE_URL": ""},
+            clear=False,
+        ):
+            self.assertEqual(detect_environment(), "kaggle")
+        with patch.dict(os.environ, {"COLAB_GPU": "1", "KAGGLE_KERNEL_RUN_TYPE": ""}, clear=False):
+            self.assertEqual(detect_environment(), "colab")
+        with patch.dict(
+            os.environ,
+            {"COLAB_GPU": "", "KAGGLE_KERNEL_RUN_TYPE": "", "LIGHTNING_APP_STATE_URL": "https://app.lightning.ai/x"},
+            clear=False,
+        ):
+            self.assertEqual(detect_environment(), "lightning")
+        with patch.dict(
+            os.environ, {"COLAB_GPU": "", "KAGGLE_KERNEL_RUN_TYPE": "", "LIGHTNING_APP_STATE_URL": ""}, clear=False
+        ):
+            self.assertEqual(detect_environment(), "local")
+
+    def test_open_in_browser_local_and_disabled(self):
+        with patch.dict(os.environ, {"STUDIO_OPEN_BROWSER": "1"}, clear=False), patch(
+            "studio.services.tunnel.webbrowser.open", return_value=True
+        ) as opener:
+            self.assertTrue(open_in_browser("http://127.0.0.1:8000/"))
+            self.assertTrue(opener.called)
+        with patch.dict(os.environ, {"STUDIO_OPEN_BROWSER": "0"}, clear=False), patch(
+            "studio.services.tunnel.webbrowser.open"
+        ) as opener:
+            self.assertFalse(open_in_browser("http://127.0.0.1:8000/"))
+            self.assertFalse(opener.called)
+
+    def test_exposure_report_local_without_tunnel_and_kaggle_with_tunnel(self):
+        with patch.dict(os.environ, {"STUDIO_OPEN_BROWSER": "0"}, clear=False):
+            report = exposure_report(8123)
+            self.assertEqual(report["environment"], "local")
+            self.assertEqual(report["public_url"], "http://127.0.0.1:8123/")
+            self.assertIsNone(report["tunnel_process"])
+        with patch.dict(
+            os.environ, {"KAGGLE_KERNEL_RUN_TYPE": "x", "STUDIO_OPEN_BROWSER": "0"}, clear=False
+        ), patch("studio.services.tunnel.start_tunnel", return_value=("https://abc.trycloudflare.com", None)):
+            report = exposure_report(8123)
+            self.assertEqual(report["environment"], "kaggle")
+            self.assertEqual(report["public_url"], "https://abc.trycloudflare.com")
+
+    def test_studio_update_dry_run_reports_state(self):
+        output = io.StringIO()
+        call_command("studio_update", "--dry-run", stdout=output)
+        text = output.getvalue()
+        self.assertIn("SD Prompter Studio — actualización", text)
+        self.assertIn("al día", text)
+
+    def test_studio_start_registers_options(self):
+        command = load_command_class("studio", "studio_start")
+        parser = command.create_parser("manage.py", "studio_start")
+        destinations = {action.dest for action in parser._actions}
+        for expected in ("bind", "port", "no_browser", "tunnel"):
+            self.assertIn(expected, destinations)
+
+    def test_notebooks_present_and_valid(self):
+        for name in ("colab", "kaggle", "lightning"):
+            path = settings.BASE_DIR / "notebooks" / f"{name}.ipynb"
+            self.assertTrue(path.is_file(), path)
+            notebook = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(notebook.get("nbformat"), 4)
+            sources = " ".join("".join(cell.get("source", [])) for cell in notebook["cells"])
+            code_sources = " ".join(
+                "".join(cell.get("source", [])) for cell in notebook["cells"] if cell.get("cell_type") == "code"
+            )
+            self.assertIn("studio_start", sources)
+            self.assertIn("requirements.txt", code_sources)
+            self.assertNotIn("gradio", code_sources.lower())
 
 
 class TaxonomyTests(StudioTestBase):

@@ -678,7 +678,7 @@
     var asset = (data.assets || []).find(function (item) {
       return [item.name, item.filename].map(function (name) { return String(name || "").toLowerCase(); }).indexOf(value.toLowerCase()) !== -1;
     });
-    if (!asset || !asset.recipe_defaults) return;
+    if (!asset || !asset.recipe_defaults && !asset.recommended_profile) return;
     var defaults = asset.recipe_defaults || {};
     var filled = [];
     [["sampler", "recipe-sampler"], ["scheduler", "recipe-scheduler"], ["steps", "recipe-steps"], ["cfg", "recipe-cfg"], ["prediction", "recipe-prediction"]].forEach(function (entry) {
@@ -697,6 +697,34 @@
       if (hint) {
         hint.textContent = asset.name + " · " + filled.join(", ");
         hint.classList.remove("d-none");
+      }
+    }
+    var profileHint = document.getElementById("recipe-profile-hint");
+    if (profileHint) {
+      profileHint.innerHTML = "";
+      profileHint.classList.add("d-none");
+      if (asset.recommended_profile && asset.recommended_profile !== state.project.profile) {
+        profileHint.classList.remove("d-none");
+        var span = document.createElement("span");
+        span.className = "text-body-secondary";
+        span.textContent = T("project.recommended_profile_hint", "This checkpoint recommends the profile") + " ";
+        var code = document.createElement("code");
+        code.textContent = asset.recommended_profile;
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn btn-sm btn-outline-accent ms-2";
+        button.innerHTML = '<i class="bi bi-arrow-repeat me-1"></i>' + ESC(T("project.apply_recommended_profile", "Apply profile"));
+        button.addEventListener("click", function () {
+          var select = document.getElementById("project-profile");
+          if (!select) return;
+          select.value = asset.recommended_profile;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+          profileHint.classList.add("d-none");
+          window.Studio.toast("success", T("project.profile_applied", "Profile applied."));
+        });
+        profileHint.appendChild(span);
+        profileHint.appendChild(code);
+        profileHint.appendChild(button);
       }
     }
   }
