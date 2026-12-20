@@ -2390,6 +2390,8 @@ class TaxonomyExpansionTests(StudioTestBase):
         for option_id in (
             "id_lesbian", "id_gay", "id_femboy", "id_trans_woman", "id_futan_trans", "id_pansexual",
             "species_anthro", "species_xeno", "species_robot", "species_mecha",
+            "species_pokemon", "species_digimon", "species_gijinka", "species_dragon", "species_slime",
+            "species_fairy", "species_mermaid", "species_yokai",
             "rel_incest", "rel_group_sex", "rel_group_sfw", "rel_family_mother_son", "rel_human_anthro", "rel_interracial",
             "ext_bdsm", "ext_coprophilia", "ext_diapers", "ext_inflation", "ext_obesity", "ext_urophilia",
             "ext_exaggeration", "ext_stained_panties", "ext_prolapse", "ext_menstruation",
