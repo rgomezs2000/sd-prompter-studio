@@ -91,6 +91,7 @@
       fill("settings-vision-model", prefs.vision_model);
       renderTokenFields(data.secret_presence || {});
       showGateStatus(data);
+      loadExtremeConsent();
     } catch (error) {
       alertBox(ESC(error.message), "danger");
     }
@@ -200,8 +201,68 @@
     try {
       await window.Studio.ensureNsfwGate();
       updateNsfwBadge(true);
+      loadExtremeConsent();
     } catch (error) {
       if (error.code !== "nsfw_cancelled") alertBox(ESC(error.message), "danger");
+    }
+  }
+
+  async function loadExtremeConsent() {
+    var checkbox = byId("settings-extreme-consent");
+    var versionNode = byId("extreme-disclaimer-version");
+    try {
+      var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.nsfwExtremeDisclaimer);
+      var ack = Boolean(window.STUDIO && window.STUDIO.nsfwAck);
+      if (versionNode) versionNode.textContent = (data.payload && data.payload.version) || data.version || "—";
+      if (checkbox) {
+        checkbox.disabled = !ack;
+        checkbox.checked = Boolean(data.enabled) && ack;
+      }
+      if (window.STUDIO) window.STUDIO.extremeConsent = Boolean(data.enabled) && ack;
+    } catch (error) {
+      if (checkbox) checkbox.disabled = true;
+    }
+  }
+
+  async function toggleExtremeConsent() {
+    var checkbox = byId("settings-extreme-consent");
+    if (!checkbox) return;
+    if (checkbox.checked) {
+      if (!window.STUDIO.nsfwAck) {
+        try { await window.Studio.ensureNsfwGate(); }
+        catch (error) { checkbox.checked = false; return; }
+        updateNsfwBadge(true);
+      }
+      try {
+        var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.nsfwExtremeDisclaimer);
+        var payload = data.payload || {};
+        var confirm = await Swal.fire({
+          icon: "warning",
+          title: payload.title || T("settings.extreme_consent", "Allow extreme content (additional disclaimer)"),
+          text: payload.text || "",
+          showCancelButton: true,
+          confirmButtonText: payload.accept || T("common.yes", "Yes"),
+          cancelButtonText: payload.cancel || T("common.cancel", "Cancel"),
+          confirmButtonColor: "#dc3545"
+        });
+        if (!confirm.isConfirmed) { checkbox.checked = false; return; }
+        var result = await window.Studio.apiFetch("POST", window.STUDIO.urls.nsfwExtreme, { accept: true });
+        if (window.STUDIO) window.STUDIO.extremeConsent = Boolean(result.extreme_consent);
+        checkbox.checked = Boolean(result.extreme_consent);
+        window.Studio.toast("success", payload.on || T("settings.extreme_consent", "Extreme content enabled."));
+      } catch (error) {
+        checkbox.checked = false;
+        alertBox(ESC(error.message), "danger");
+      }
+    } else {
+      try {
+        var result2 = await window.Studio.apiFetch("POST", window.STUDIO.urls.nsfwExtreme, { accept: false });
+        if (window.STUDIO) window.STUDIO.extremeConsent = Boolean(result2.extreme_consent);
+        checkbox.checked = Boolean(result2.extreme_consent);
+        window.Studio.toast("success", T("settings.extreme_consent_off", "Extreme content disabled."));
+      } catch (error) {
+        alertBox(ESC(error.message), "danger");
+      }
     }
   }
 
@@ -686,6 +747,8 @@
     if (view) view.addEventListener("click", viewRiskNotice);
     var accept = byId("accept-risk-notice");
     if (accept) accept.addEventListener("click", acceptRisk);
+    var extremeToggle = byId("settings-extreme-consent");
+    if (extremeToggle) extremeToggle.addEventListener("change", toggleExtremeConsent);
     var reset = byId("reset-protections");
     if (reset) reset.addEventListener("click", resetProtections);
     var forget = byId("forget-tokens");

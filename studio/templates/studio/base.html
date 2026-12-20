@@ -84,6 +84,7 @@
     window.STUDIO = {
       language: "{{ studio_language|escapejs }}",
       nsfwAck: {{ studio_nsfw_ack|yesno:"true,false" }},
+      extremeConsent: {{ studio_extreme_consent|yesno:"true,false" }},
       nsfwGate: "{{ studio_settings.nsfw_gate|escapejs }}",
       blurThumbnails: {{ studio_settings.blur_thumbnails|yesno:"true,false" }},
       showAdultResults: {{ studio_settings.show_adult_results|yesno:"true,false" }},
@@ -110,6 +111,8 @@
         projectCreate: "{% url 'studio:api_project_create' %}",
         nsfwDisclaimer: "{% url 'studio:api_nsfw_disclaimer' %}",
         nsfwAck: "{% url 'studio:api_nsfw_ack' %}",
+        nsfwExtreme: "{% url 'studio:api_nsfw_extreme' %}",
+        nsfwExtremeDisclaimer: "{% url 'studio:api_nsfw_extreme_disclaimer' %}",
         nsfwReset: "{% url 'studio:api_nsfw_reset' %}",
         protectionsReset: "{% url 'studio:api_reset_protections' %}",
         providerSecrets: "{% url 'studio:api_provider_secrets' %}",

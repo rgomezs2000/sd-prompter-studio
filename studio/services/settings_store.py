@@ -94,6 +94,7 @@ def _normalise(values: dict) -> dict:
         "show_content_flags",
         "auto_segment",
         "token_warnings",
+        "extreme_consent",
     ):
         value = merged.get(key)
         if not isinstance(value, bool):
@@ -101,6 +102,7 @@ def _normalise(values: dict) -> dict:
                 merged[key] = value.strip().lower() in {"1", "true", "on", "yes"}
             else:
                 merged[key] = bool(value)
+    merged["extreme_consent_version"] = str(merged.get("extreme_consent_version") or "").strip()[:40]
     return merged
 
 

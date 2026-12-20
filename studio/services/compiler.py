@@ -84,16 +84,26 @@ BODY_SHAPE_MIN = 0.2
 
 
 def _note_adult_option(project: dict, option: dict, diagnostics: list[dict], seen: set[str]) -> None:
+    option_id = str(option.get("id") or "")
+    labels = option.get("label") or {}
+    label = labels.get("es") or labels.get("en") or option_id
+    if option.get("extreme"):
+        extreme_key = "extreme:" + option_id
+        if extreme_key not in seen:
+            seen.add(extreme_key)
+            _diag(
+                diagnostics,
+                "warning",
+                "extreme_option",
+                f"La opción '{label}' es de contenido extremo; requiere aceptar el descargo adicional de contenido extremo en Configuración.",
+            )
     if not option.get("adult"):
         return
     if str(project.get("content_mode") or "sfw").lower() == "nsfw":
         return
-    option_id = str(option.get("id") or "")
     if option_id in seen:
         return
     seen.add(option_id)
-    labels = option.get("label") or {}
-    label = labels.get("es") or labels.get("en") or option_id
     _diag(
         diagnostics,
         "warning",

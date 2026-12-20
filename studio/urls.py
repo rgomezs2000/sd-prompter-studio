@@ -34,6 +34,8 @@ urlpatterns = [
     path("api/nsfw/status/", api_views.api_nsfw_status, name="api_nsfw_status"),
     path("api/nsfw/ack/", api_views.api_nsfw_ack, name="api_nsfw_ack"),
     path("api/nsfw/reset/", api_views.api_nsfw_reset, name="api_nsfw_reset"),
+    path("api/nsfw/extreme/", api_views.api_nsfw_extreme, name="api_nsfw_extreme"),
+    path("api/nsfw/extreme/disclaimer/", api_views.api_nsfw_extreme_disclaimer, name="api_nsfw_extreme_disclaimer"),
     path("api/protections/reset/", api_views.api_reset_protections, name="api_reset_protections"),
     # Projects
     path("api/projects/", api_views.api_projects, name="api_projects"),

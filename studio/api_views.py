@@ -55,8 +55,11 @@ from .services.regions import normalize_regions
 from .services.repositories import fetch_repository, repository_tool_status
 from .services.safety import (
     DISCLAIMER_VERSION,
+    EXTREME_DISCLAIMER_VERSION,
     NSFW_COOKIE,
     disclaimer_payload,
+    extreme_consent_valid,
+    extreme_disclaimer_payload,
     is_sexual_content,
     issue_nsfw_ack,
     nsfw_ack_valid,
@@ -505,6 +508,45 @@ def api_nsfw_reset(request):
     return response
 
 
+@require_GET
+@json_api(("GET",))
+def api_nsfw_extreme_disclaimer(request):
+    language = request.GET.get("language") or load_settings().get("language", "es")
+    return JsonResponse(
+        {
+            "ok": True,
+            "payload": extreme_disclaimer_payload(language),
+            "version": EXTREME_DISCLAIMER_VERSION,
+            "enabled": extreme_consent_valid(load_settings()),
+        }
+    )
+
+
+@require_POST
+@json_api(("POST",))
+def api_nsfw_extreme(request):
+    if not nsfw_ack_valid(request):
+        return api_error(
+            "Supera la puerta de edad NSFW antes de habilitar contenido extremo.",
+            403,
+            code="nsfw_gate_required",
+        )
+    data = parse_json(request)
+    accept = data.get("accept") is True
+    if accept:
+        save_settings({"extreme_consent": True, "extreme_consent_version": EXTREME_DISCLAIMER_VERSION})
+    else:
+        save_settings({"extreme_consent": False, "extreme_consent_version": ""})
+    prefs = load_settings()
+    return JsonResponse(
+        {
+            "ok": True,
+            "extreme_consent": extreme_consent_valid(prefs),
+            "version": EXTREME_DISCLAIMER_VERSION,
+        }
+    )
+
+
 @require_POST
 @json_api(("POST",))
 def api_reset_protections(request):
@@ -517,6 +559,8 @@ def api_reset_protections(request):
             "show_content_flags": True,
             "nsfw_gate": "session",
             "show_adult_results": True,
+            "extreme_consent": False,
+            "extreme_consent_version": "",
         }
     )
     response = JsonResponse({"ok": True, "settings": load_settings()})

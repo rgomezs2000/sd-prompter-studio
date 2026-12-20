@@ -26,6 +26,47 @@ NSFW_COOKIE = "studio_nsfw_ack"
 NSFW_COOKIE_SALT = "sd-prompter-studio.nsfw-gate"
 NSFW_COOKIE_MAX_AGE = 60 * 60 * 24 * 30
 DISCLAIMER_VERSION = "2026-12-20.1"
+EXTREME_DISCLAIMER_VERSION = "2026-12-20.1"
+EXTREME_DISCLAIMER_TEXTS = {
+    "es": {
+        "title": "Contenido extremo (NSFW): descargo adicional",
+        "text": (
+            "Al habilitar los conceptos extremos aceptas que eres mayor de edad, que el contenido va dirigido a adultos "
+            "y que asumes la responsabilidad de su uso. La puerta de edad, el descargo general y la regla dura de menores "
+            "(contenido sexual con personajes menores, de edad desconocida o con presentación infantil siempre bloqueado) "
+            "siguen activos y no se pueden desactivar. Este permiso es local y puedes revocarlo en Configuración."
+        ),
+        "accept": "Aceptar contenido extremo",
+        "cancel": "Cancelar",
+        "on": "Contenido extremo habilitado.",
+        "off": "Contenido extremo deshabilitado.",
+        "needs_nsfw": "Primero debes superar la puerta de edad NSFW.",
+    },
+    "en": {
+        "title": "Extreme content (NSFW): additional disclaimer",
+        "text": (
+            "By enabling extreme concepts you confirm that you are of legal age, that the content is intended for adults "
+            "and that you accept responsibility for its use. The age gate, the general disclaimer and the hard rule for "
+            "minors (sexual content with minor characters, unknown-age characters or childlike presentation is always "
+            "blocked) stay active and cannot be disabled. This permission is local and can be revoked in Settings."
+        ),
+        "accept": "Accept extreme content",
+        "cancel": "Cancel",
+        "on": "Extreme content enabled.",
+        "off": "Extreme content disabled.",
+        "needs_nsfw": "You must pass the NSFW age gate first.",
+    },
+}
+
+
+def extreme_disclaimer_payload(language: str) -> dict:
+    texts = EXTREME_DISCLAIMER_TEXTS.get(language) or EXTREME_DISCLAIMER_TEXTS["es"]
+    return {"version": EXTREME_DISCLAIMER_VERSION, **texts}
+
+
+def extreme_consent_valid(preferences: dict) -> bool:
+    prefs = preferences or {}
+    return bool(prefs.get("extreme_consent")) and str(prefs.get("extreme_consent_version") or "") == EXTREME_DISCLAIMER_VERSION
 
 MINOR_AGE_CLASSES = {"minor", "unknown", "", None}
 MINOR_PRESENTATION_IDS = {"age_child", "age_teen", "age_minor"}

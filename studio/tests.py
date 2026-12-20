@@ -41,8 +41,8 @@ from .services.repositories import (
     build_repository_command,
     repository_tool_status,
 )
-from .services.safety import DISCLAIMER_VERSION, NSFW_COOKIE, validate_safety
-from .services.settings_store import provider_credentials, save_provider_secrets, save_settings
+from .services.safety import DISCLAIMER_VERSION, EXTREME_DISCLAIMER_VERSION, NSFW_COOKIE, validate_safety
+from .services.settings_store import load_settings, provider_credentials, save_provider_secrets, save_settings
 from .services.storage import ensure_dirs, new_project, read_json, write_json
 from .services.taxonomy import reset_taxonomy, save_taxonomy, taxonomy_history
 from .services.tunnel import detect_environment, exposure_report, open_in_browser
@@ -2346,6 +2346,75 @@ class TaxonomyExpansionTests(StudioTestBase):
         response = self.client.get(f"/projects/{project['id']}/")
         self.assertEqual(response.status_code, 200, response.content)
         self.assertContains(response, 'data-zone="neck"')
+
+    def test_extended_anatomy_fluids_and_pregnancy_options_exist(self):
+        from .services.taxonomy import get_taxonomy, validate_taxonomy
+
+        taxonomy = get_taxonomy()
+        validate_taxonomy(taxonomy)
+        options = {}
+        for scope in taxonomy["scope"].values():
+            for category in scope:
+                for option in category["options"]:
+                    options[option["id"]] = option
+        for option_id in (
+            "back_visible", "back_bare", "nape", "glutes", "glutes_exposed", "perineum", "anus",
+            "genitalia_female", "genitalia_male", "cloth_underwear_visible", "cloth_nipple_covered",
+            "cloth_nipple_slip", "fluid_saliva", "fluid_sweat", "fluid_semen", "fluid_vaginal",
+            "fluid_precum", "fluid_blood", "fluid_breath", "preg_visible", "preg_late",
+        ):
+            self.assertIn(option_id, options)
+        self.assertTrue(options["perineum"].get("adult"))
+        self.assertTrue(options["anus"].get("adult"))
+        self.assertTrue(options["cloth_nipple_covered"].get("adult"))
+        self.assertTrue(options["fluid_semen"].get("extreme"))
+        self.assertTrue(options["fluid_vaginal"].get("extreme"))
+        self.assertTrue(options["fluid_semen"].get("adult"))
+        self.assertFalse(options["preg_visible"].get("adult"))
+        self.assertFalse(options["preg_visible"].get("extreme"))
+
+    def test_extreme_option_warns_and_pregnancy_compiles_sfw(self):
+        project = new_project("Extreme option")
+        project["profile"] = "sdxl_illustrious"
+        project["content_mode"] = "nsfw"
+        project["content_rating"] = "explicit"
+        project["characters"] = [
+            {"id": "c1", "name": "Hero", "gender": "female", "age_class": "adult", "options": ["age_adult", "fluid_semen"]}
+        ]
+        compiled = compile_project(project)
+        self.assertFalse(compiled["blocked"], compiled["diagnostics"])
+        codes = {item["code"] for item in compiled["diagnostics"]}
+        self.assertIn("extreme_option", codes)
+        self.assertIn("semen", compiled["positive"])
+        pregnancy = new_project("Pregnancy sfw")
+        pregnancy["profile"] = "sdxl_illustrious"
+        pregnancy["characters"] = [
+            {"id": "c1", "name": "Hero", "gender": "female", "age_class": "adult", "options": ["preg_visible"]}
+        ]
+        compiled_preg = compile_project(pregnancy)
+        self.assertFalse(compiled_preg["blocked"], compiled_preg["diagnostics"])
+        self.assertIn("pregnant", compiled_preg["positive"])
+
+    def test_extreme_consent_api_requires_age_gate_and_persists(self):
+        denied = self.post_json("/api/nsfw/extreme/", {"accept": True})
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(denied.json()["code"], "nsfw_gate_required")
+        self.ack_nsfw()
+        accepted = self.post_json("/api/nsfw/extreme/", {"accept": True})
+        self.assertEqual(accepted.status_code, 200, accepted.content)
+        self.assertTrue(accepted.json()["extreme_consent"])
+        self.assertTrue(load_settings().get("extreme_consent"))
+        self.assertEqual(load_settings().get("extreme_consent_version"), EXTREME_DISCLAIMER_VERSION)
+        disclaimer = self.client.get("/api/nsfw/extreme/disclaimer/")
+        self.assertEqual(disclaimer.status_code, 200)
+        self.assertTrue(disclaimer.json()["ok"])
+        self.assertIn("version", disclaimer.json()["payload"])
+        page = self.client.get("/")
+        self.assertIn("extremeConsent: true", page.content.decode("utf-8"))
+        revoked = self.post_json("/api/nsfw/extreme/", {"accept": False})
+        self.assertEqual(revoked.status_code, 200)
+        self.assertFalse(revoked.json()["extreme_consent"])
+        self.assertEqual(load_settings().get("extreme_consent_version"), "")
 
 
 class TaxonomyTests(StudioTestBase):

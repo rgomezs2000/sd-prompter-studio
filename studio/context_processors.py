@@ -5,12 +5,13 @@ from __future__ import annotations
 from django.conf import settings
 
 from .services.i18n import available_languages, get_translations
-from .services.safety import nsfw_ack_valid
+from .services.safety import extreme_consent_valid, nsfw_ack_valid
 
 
 def ui_context(request):
     prefs = getattr(request, "studio_settings", None) or {}
     language = prefs.get("language", "es")
+    nsfw_ack = nsfw_ack_valid(request)
     return {
         "studio_settings": prefs,
         "studio_language": language,
@@ -21,6 +22,7 @@ def ui_context(request):
         "studio_density": prefs.get("density", "comfortable"),
         "studio_font_size": prefs.get("font_size", 14),
         "studio_reduced_motion": prefs.get("reduced_motion", False),
-        "studio_nsfw_ack": nsfw_ack_valid(request),
+        "studio_nsfw_ack": nsfw_ack,
+        "studio_extreme_consent": nsfw_ack and extreme_consent_valid(prefs),
         "studio_data_dir": str(settings.STUDIO_DATA_DIR),
     }

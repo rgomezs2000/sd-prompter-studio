@@ -136,6 +136,8 @@ STUDIO_DEFAULT_SETTINGS = {
     "default_style_preset": "balanced",
     "content_mode": "sfw",
     "nsfw_gate": "session",
+    "extreme_consent": False,
+    "extreme_consent_version": "",
     "show_adult_results": True,
     "blur_thumbnails": True,
     "warn_before_open": True,

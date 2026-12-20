@@ -556,6 +556,14 @@ CHARACTER = [
             _opt("cloth_partial", "Parcialmente desvestido", "Partially undressed", ["partially undressed", "undressing"], "partially undressed", adult=True),
             _opt("cloth_towel", "Con toalla", "In a towel", ["towel"], "wrapped in a towel", adult=True),
             _opt("cloth_bedsheet", "Con sábana", "Under a bedsheet", ["bedsheet"], "covered by a bedsheet", adult=True),
+            _opt("cloth_underwear_visible", "Ropa interior visible", "Visible underwear", ["panties visible", "bra visible"], "visible underwear", adult=True),
+            _opt("cloth_bra_strap", "Tirante de sujetador visible", "Visible bra strap", ["bra strap"], "a visible bra strap", adult=True),
+            _opt("cloth_nipple_covered", "Pezones cubiertos por la ropa", "Nipples covered", ["covered nipples"], "nipples covered by fabric", adult=True),
+            _opt("cloth_nipple_slip", "Descuido de pezón", "Nipple slip", ["nipple slip"], "a nipple slip", adult=True, extreme=True),
+            _opt("cloth_see_through", "Ropa transparente", "See-through clothing", ["see-through", "transparent clothing"], "see-through clothing", adult=True),
+            _opt("cloth_wet_see_through", "Ropa mojada transparente", "Wet see-through clothes", ["wet clothes", "wet shirt"], "wet clothes clinging to the body", adult=True),
+            _opt("cloth_panties_aside", "Bragas apartadas", "Panties aside", ["panties aside"], "panties pulled aside", adult=True, extreme=True),
+            _opt("cloth_exposed_thigh", "Muslo al descubierto", "Exposed thigh", ["exposed thigh"], "an exposed thigh"),
         ],
     ),
 
@@ -759,6 +767,65 @@ CHARACTER = [
             _opt("state_glow", "Brillo mágico", "Magical glow", ["glowing", "magical glow"], "with a soft magical glow"),
             _opt("state_tired", "Cansancio", "Tired", ["tired", "exhausted"], "looking tired"),
             _opt("state_blush", "Rubor", "Blush", ["blush", "blushing"], "blushing"),
+        ],
+    ),
+
+    _cat(
+        "anatomy_back",
+        "Espalda y nuca",
+        "Back and nape",
+        [
+            _opt("back_visible", "Espalda visible", "Back visible", ["back view"], "seen from the back"),
+            _opt("back_bare", "Espalda descubierta", "Bare back", ["bare back"], "a bare back", adult=True),
+            _opt("back_defined", "Espalda marcada", "Defined back", ["defined back", "back muscles"], "a defined back"),
+            _opt("nape", "Nuca", "Nape", ["nape"], "the nape of the neck"),
+            _opt("nape_hair", "Vello en la nuca", "Nape hair", ["nape hair"], "fine hair at the nape"),
+            _opt("shoulder_blades", "Omóplatos", "Shoulder blades", ["shoulder blades"], "visible shoulder blades"),
+            _opt("back_tattoo", "Tatuaje en la espalda", "Back tattoo", ["back tattoo"], "a tattoo on the back"),
+        ],
+    ),
+
+    _cat(
+        "anatomy_lower",
+        "Glúteos y zona íntima",
+        "Glutes and intimate area",
+        [
+            _opt("glutes", "Glúteos", "Buttocks", ["buttocks", "glutes"], "rounded buttocks"),
+            _opt("glutes_defined", "Glúteos marcados", "Defined glutes", ["defined buttocks"], "firm defined buttocks"),
+            _opt("glutes_exposed", "Glúteos al descubierto", "Exposed buttocks", ["exposed buttocks"], "exposed buttocks", adult=True),
+            _opt("perineum", "Entrepierna", "Perineum", ["perineum", "crotch"], "the perineum", adult=True),
+            _opt("anus", "Ano", "Anus", ["anus"], "the anus", adult=True),
+            _opt("genitalia_female", "Genitales femeninos", "Female genitalia", ["vulva", "pussy"], "female genitalia", adult=True),
+            _opt("genitalia_male", "Genitales masculinos", "Male genitalia", ["penis", "testicles"], "male genitalia", adult=True),
+            _opt("lower_body_hair", "Vello púbico", "Pubic hair", ["pubic hair"], "pubic hair", adult=True),
+        ],
+    ),
+
+    _cat(
+        "fluids",
+        "Reacciones y fluidos (NSFW)",
+        "Reactions and fluids (NSFW)",
+        [
+            _opt("fluid_breath", "Aliento visible", "Visible breath", ["breath"], "visible breath"),
+            _opt("fluid_saliva", "Saliva", "Saliva", ["saliva", "drool"], "saliva", adult=True),
+            _opt("fluid_sweat", "Sudor corporal", "Body sweat", ["sweat", "sweating"], "glistening sweat", adult=True),
+            _opt("fluid_semen", "Semen", "Semen", ["semen", "cum"], "semen", adult=True, extreme=True),
+            _opt("fluid_vaginal", "Flujo vaginal", "Vaginal fluids", ["vaginal fluids"], "vaginal fluids", adult=True, extreme=True),
+            _opt("fluid_precum", "Líquido preseminal", "Precum", ["precum"], "precum", adult=True, extreme=True),
+            _opt("fluid_blood", "Sangre (menstruación)", "Blood (menstruation)", ["blood", "menstruation"], "menstrual blood", adult=True),
+            _opt("fluid_tears_face", "Lágrimas en el rostro", "Tears on face", ["tears", "streaked tears"], "tears streaking down the face"),
+        ],
+    ),
+
+    _cat(
+        "pregnancy",
+        "Embarazo",
+        "Pregnancy",
+        [
+            _opt("preg_visible", "Embarazo visible", "Visible pregnancy", ["pregnant", "pregnant belly"], "a visibly pregnant belly"),
+            _opt("preg_early", "Embarazo temprano", "Early pregnancy", ["early pregnancy"], "an early-stage pregnant belly"),
+            _opt("preg_late", "Embarazo avanzado", "Late pregnancy", ["late pregnancy", "heavily pregnant"], "a heavily pregnant belly"),
+            _opt("preg_belly", "Vientre de embarazo", "Baby bump", ["pregnant belly", "baby bump"], "a rounded baby bump"),
         ],
     ),
 ]

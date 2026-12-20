@@ -35,6 +35,10 @@
     return Boolean(window.STUDIO && window.STUDIO.nsfwAck) && String(state.project.content_mode || "sfw").toLowerCase() === "nsfw";
   }
 
+  function extremeOptionsVisible() {
+    return adultOptionsVisible() && Boolean(window.STUDIO && window.STUDIO.extremeConsent);
+  }
+
   var LAYER_DEFAULTS = {
     hat: { width: 160, height: 86, color: "#c084fc", label: "Hat" },
     sword: { width: 42, height: 190, color: "#d7e1ee", label: "Sword" },
@@ -352,6 +356,7 @@
       html += '<div class="studio-chip-grid">';
       (category.options || []).forEach(function (option) {
         if (option.adult && !adultOptionsVisible()) return;
+        if (option.extreme && !extremeOptionsVisible()) return;
         html += optionChipHtml(option, { "data-scene-option": "1", "data-category": category.id }, (state.project.scene.options || []).indexOf(option.id) !== -1);
       });
       html += "</div></div>";
@@ -364,7 +369,7 @@
     var target = document.getElementById("scene-weights");
     if (!target) return;
     var selected = (state.project.scene.options || []).map(function (id) { return state.optionMap[id]; }).filter(function (option) {
-      return option && option.category !== "quality" && (!option.adult || adultOptionsVisible());
+      return option && option.category !== "quality" && (!option.adult || adultOptionsVisible()) && (!option.extreme || extremeOptionsVisible());
     });
     if (!selected.length) {
       target.innerHTML = '<span class="text-body-secondary">' + ESC(T("project.no_weights", "Select options to adjust their weights.")) + "</span>";
@@ -423,7 +428,7 @@
 
   function characterWeightsHtml(character) {
     var selected = (character.options || []).map(function (id) { return state.optionMap[id]; }).filter(function (option) {
-      return option && option.scope === "character" && (!option.adult || adultOptionsVisible());
+      return option && option.scope === "character" && (!option.adult || adultOptionsVisible()) && (!option.extreme || extremeOptionsVisible());
     });
     if (!selected.length) {
       return '<span class="text-body-secondary">' + ESC(T("project.no_weights", "Select options to adjust their weights.")) + "</span>";
@@ -474,6 +479,7 @@
       html += '<div class="controls-category mb-2" data-character-category="' + ESC(category.id) + '"><div class="category-title">' + ESC(categoryLabel(category)) + '</div><div class="studio-chip-grid">';
       (category.options || []).forEach(function (option) {
         if (option.adult && !adultOptionsVisible()) return;
+        if (option.extreme && !extremeOptionsVisible()) return;
         html += characterOptionChipHtml(character, category, option);
       });
       html += "</div></div>";
@@ -795,6 +801,7 @@
       html += '<div class="controls-category mb-2" data-character-category="' + ESC(categoryId) + '"><div class="category-title">' + ESC(categoryLabel(category)) + '</div><div class="studio-chip-grid">';
       (category.options || []).forEach(function (option) {
         if (option.adult && !adultOptionsVisible()) return;
+        if (option.extreme && !extremeOptionsVisible()) return;
         html += characterOptionChipHtml(character, category, option);
       });
       html += "</div></div>";
