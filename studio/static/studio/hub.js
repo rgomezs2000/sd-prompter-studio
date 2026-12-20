@@ -222,6 +222,8 @@
       byId("download-name").value = "";
       byId("download-license").value = "";
       byId("download-adult").checked = false;
+      var sourceHint = byId("download-url-source");
+      if (sourceHint) sourceHint.innerHTML = "";
       await loadQueue();
     } catch (error) {
       message(ESC(error.message), "danger");
@@ -857,12 +859,68 @@
     }
   }
 
+  var linkDetectTimer = null;
+
+  function localizedValue(value) {
+    if (!value) return "";
+    if (typeof value === "string") return value;
+    var lang = (window.STUDIO && window.STUDIO.language) || "es";
+    return value[lang] || value.es || value.en || "";
+  }
+
+  function renderLinkDetection(data) {
+    var target = byId("download-url-source");
+    if (!target) return;
+    if (!data || !data.provider) {
+      target.innerHTML = "";
+      return;
+    }
+    var route = data.route || "authorized_link";
+    var badgeClass = { api: "text-bg-success", share_url: "text-bg-info", authorized_link: "text-bg-warning" }[route] || "text-bg-secondary";
+    var routeLabel = T("hub.link_route_" + route, route);
+    var html = '<span class="badge ' + badgeClass + ' me-1">' + ESC(data.label) + " · " + ESC(routeLabel) + "</span>";
+    html += '<span class="text-body-secondary">' + ESC(localizedValue(data.guidance)) + "</span>";
+    if (data.resolved_url) {
+      html += '<div class="mt-1"><span class="badge text-bg-secondary me-1">' + ESC(T("hub.link_resolved", "Direct URL")) +
+        '</span><code class="text-break">' + ESC(data.resolved_url) + "</code></div>";
+    }
+    if (data.suggest_search) {
+      html += '<div class="mt-1 text-body-secondary">' + ESC(T("hub.link_suggest_search", "This provider also has a search tab.")) + "</div>";
+    }
+    target.innerHTML = html;
+  }
+
+  async function detectUrlSource() {
+    var input = byId("download-url-input");
+    var target = byId("download-url-source");
+    if (!input || !target) return;
+    var url = input.value.trim();
+    if (!/^https?:\/\//i.test(url)) {
+      target.innerHTML = "";
+      return;
+    }
+    try {
+      var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.hubLink + "?url=" + encodeURIComponent(url));
+      renderLinkDetection(data);
+    } catch (error) {
+      target.innerHTML = "";
+    }
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     loadAssets();
     var upload = byId("upload-asset");
     if (upload) upload.addEventListener("click", uploadAsset);
     var download = byId("download-url");
     if (download) download.addEventListener("click", downloadUrl);
+    var urlInput = byId("download-url-input");
+    if (urlInput) {
+      urlInput.addEventListener("input", function () {
+        if (linkDetectTimer) clearTimeout(linkDetectTimer);
+        linkDetectTimer = setTimeout(detectUrlSource, 400);
+      });
+      urlInput.addEventListener("blur", detectUrlSource);
+    }
     var local = byId("register-local-path");
     if (local) local.addEventListener("click", registerLocalPath);
     var search = byId("provider-search-run");

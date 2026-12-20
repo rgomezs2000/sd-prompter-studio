@@ -43,6 +43,7 @@ from .services.guides import build_guide, guide_availability
 from .services.hardware import hardware_report, low_memory_active
 from .services.hardware_matrix import matrix_report
 from .services.booru import booru_status, search_danbooru_tags
+from .services.links import detect_link
 from .services.negatives import negative_presets
 from .services.hub import download_url, provider_list, register_local_path, resolve_provider_download, search_provider
 from .services.i18n import available_languages
@@ -306,6 +307,13 @@ def api_negative_presets(request):
     except (TypeError, ValueError):
         characters = 1
     return JsonResponse({"ok": True, **negative_presets(characters)})
+
+
+@require_GET
+@json_api(("GET",))
+def api_hub_link(request):
+    url = request.GET.get("url") or ""
+    return JsonResponse({"ok": True, "url": url, **detect_link(url)})
 
 
 @require_GET

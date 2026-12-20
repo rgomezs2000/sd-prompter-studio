@@ -2279,6 +2279,60 @@ class HardwareMatrixTests(StudioTestBase):
         self.assertContains(page, "hardware-matrix")
 
 
+class HubLinkAssistantTests(StudioTestBase):
+    def test_detect_link_routes(self):
+        from .services.links import detect_link
+
+        civitai = detect_link("https://civitai.com/models/123")
+        self.assertEqual(civitai["provider"], "civitai")
+        self.assertEqual(civitai["route"], "api")
+        self.assertTrue(civitai["suggest_search"])
+        hf = detect_link("https://huggingface.co/org/model/resolve/main/model.safetensors")
+        self.assertEqual(hf["provider"], "huggingface")
+        self.assertEqual(hf["route"], "api")
+        self.assertEqual(hf["credential_provider"], "huggingface")
+        gh = detect_link("https://github.com/org/repo/releases/download/v1/model.safetensors")
+        self.assertEqual(gh["provider"], "github")
+        ia = detect_link("https://archive.org/download/item/model.safetensors")
+        self.assertEqual(ia["provider"], "internetarchive")
+        drive = detect_link("https://drive.google.com/file/d/ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/view")
+        self.assertEqual(drive["provider"], "googledrive")
+        self.assertEqual(drive["route"], "share_url")
+        self.assertIn("uc?export=download", drive["resolved_url"])
+        dropbox = detect_link("https://www.dropbox.com/s/abc123/model.safetensors")
+        self.assertEqual(dropbox["provider"], "dropbox")
+        self.assertIn("dl.dropboxusercontent.com", dropbox["resolved_url"])
+        mega = detect_link("https://mega.nz/folder/abc")
+        self.assertEqual(mega["provider"], "mega")
+        self.assertEqual(mega["route"], "authorized_link")
+        self.assertIn("MEGA", mega["guidance"]["es"])
+        discord = detect_link("https://cdn.discordapp.com/attachments/1/2/model.safetensors")
+        self.assertEqual(discord["provider"], "discord")
+        unknown = detect_link("https://example.com/file.safetensors")
+        self.assertFalse(unknown["recognized"])
+        self.assertEqual(unknown["provider"], "generic")
+        with self.assertRaises(ValueError):
+            detect_link("")
+        with self.assertRaises(ValueError):
+            detect_link("ftp://example.com/file")
+
+    def test_hub_link_api_and_ui(self):
+        response = self.client.get("/api/hub/link/?url=" + quote("https://mega.nz/file/abc", safe=""))
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = response.json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["provider"], "mega")
+        self.assertEqual(payload["route"], "authorized_link")
+        bad = self.client.get("/api/hub/link/?url=not-a-url")
+        self.assertEqual(bad.status_code, 400)
+        page = self.client.get("/hub/")
+        self.assertEqual(page.status_code, 200, page.content)
+        self.assertContains(page, 'id="download-url-source"')
+        hub_js = Path(settings.BASE_DIR, "studio", "static", "studio", "hub.js").read_text(encoding="utf-8")
+        for marker in ("hubLink", "download-url-source", "link_route_"):
+            self.assertIn(marker, hub_js)
+
+
 class SettingsTokenManagerTests(StudioTestBase):
     def test_settings_api_exposes_all_token_definitions(self):
         from .services.settings_store import SECRET_KEYS, TOKEN_DEFINITIONS

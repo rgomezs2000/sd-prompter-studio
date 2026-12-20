@@ -38,7 +38,7 @@
           </div>
           <div class="tab-pane fade" id="hub-tab-url">
             <p class="small text-body-secondary">{% tr "hub.url_hint" %}</p>
-            <div class="mb-2"><label class="form-label" for="download-url-input">{% tr "hub.url_label" %}</label><input class="form-control" id="download-url-input" placeholder="https://..."></div>
+            <div class="mb-2"><label class="form-label" for="download-url-input">{% tr "hub.url_label" %}</label><input class="form-control" id="download-url-input" placeholder="https://..."><div id="download-url-source" class="small mt-1" role="status" aria-live="polite"></div></div>
             <div class="row g-2">
               <div class="col-12 col-md-5"><label class="form-label" for="download-type">{% tr "hub.asset_type" %}</label><select class="form-select" id="download-type">{% for type in asset_types %}<option value="{{ type }}" {% if type == "checkpoint" %}selected{% endif %}>{{ type }}</option>{% endfor %}</select></div>
               <div class="col-12 col-md-7"><label class="form-label" for="download-name">{% tr "hub.asset_name" %}</label><input class="form-control" id="download-name"></div>
