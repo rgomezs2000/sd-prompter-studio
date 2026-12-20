@@ -52,11 +52,14 @@ Humo automático con Docker (requiere Docker Engine y `curl`):
 bash scripts/docker_smoke.sh   # build + run + /api/health/ + / + studio_smoke dentro del contenedor
 ```
 
-> **Estado de verificación:** el build del contenedor y su arranque no se han podido ejecutar en este
-> equipo de desarrollo (no hay Docker disponible). El `Dockerfile`, `docker-compose.yml` y el script
-> se han revisado y el smoke equivalente se ejecuta en local con `studio_smoke`. El workflow de
-> GitHub Actions (`.github/workflows/ci.yml`) ejecuta los tests en Ubuntu/Windows y el build+arranque
-> Docker con `studio_smoke`; queda pendiente su primera ejecución real en GitHub.
+> **Estado de verificación:** el workflow de GitHub Actions
+> (`.github/workflows/ci.yml`) se ejecutó en GitHub (run `50677596230`, commit `4cae67a`): tests en
+> Ubuntu y Windows, build del contenedor, arranque, `/api/health/`, `/` y `studio_smoke` dentro del
+> contenedor, todo en verde. Esa primera ejecución real encontró dos fallos que se corrigieron: la
+> carrera de persistencia de la cola web/worker (ahora fusión bajo lock) y la redirección HTTPS/cookies
+> seguras del contenedor con `STUDIO_DEBUG=0` (el Dockerfile fija `STUDIO_HTTPS_REDIRECT=0`; las
+> cookies seguras se activan con `STUDIO_SECURE_COOKIES=1`). El despliegue en un Linux/cloud real sigue
+> pendiente de un host (este entorno no tiene Docker ni WSL para pruebas locales).
 
 ## 2.1 CI en GitHub Actions
 
@@ -65,7 +68,10 @@ bash scripts/docker_smoke.sh   # build + run + /api/health/ + / + studio_smoke d
 - **tests**: matriz `ubuntu-latest` + `windows-latest`; `pip install -r requirements.txt`, `manage.py check`,
   `manage.py test studio`, `collectstatic`, `studio_doctor`, `studio_smoke` y `node --check` de los JS.
 - **docker**: `docker build`, arranque del contenedor, `/api/health/` y `/` por HTTP y
-  `docker exec … python manage.py studio_smoke`.
+  `docker exec … python manage.py studio_smoke`. Ejecutado en verde en la run `50677596230`.
+- El Dockerfile escucha en HTTP (`STUDIO_HTTPS_REDIRECT=0`) y desactiva cookies `Secure` por defecto
+  cuando no hay TLS; detrás de un proxy TLS define `STUDIO_SECURE_COOKIES=1` (y `STUDIO_PROXY_SSL=1` si
+  terminas TLS fuera). No hay Docker local en el equipo de desarrollo; la verificación real vino del CI.
 
 ## 2.2 Validación real de analizadores (hecho en este equipo)
 
@@ -145,6 +151,7 @@ Detrás de un proxy con TLS (`nginx`, Caddy, túnel):
 | `STUDIO_CSRF_TRUSTED_ORIGINS` | Orígenes HTTPS del proxy/dominio |
 | `STUDIO_HTTPS_REDIRECT` | `0` para desactivar la redirección cuando el proxy ya fuerza HTTPS |
 | `STUDIO_PROXY_SSL` | `1` detrás de proxy TLS |
+| `STUDIO_SECURE_COOKIES` | `1`/`0` para cookies `Secure` con `STUDIO_DEBUG=0`; por defecto sigue a `STUDIO_HTTPS_REDIRECT` (Docker lo deja en 0 para HTTP local) |
 | `STUDIO_QUEUE_MODE` | `inline` (hilos en el web) o `worker` (con `studio_queue_worker`) |
 | `STUDIO_DATA_DIR` | Directorio de datos (proyectos, assets, tokens, settings); en Docker `/app/data` |
 | `STUDIO_UPLOAD_MEMORY_LIMIT` / `STUDIO_UPLOAD_FILE_LIMIT` | Límites de subida |
@@ -200,9 +207,9 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
 
 ## 8. Pendientes honestos
 
-- Build/arranque real del contenedor en un host con Docker y despliegue real en Linux/cloud (los
-  cuadernos se validan estáticamente aquí; este equipo no tiene Docker ni WSL). El workflow de GitHub
-  Actions está listo, pero no se ha hecho push ni primera ejecución.
+- Despliegue real en un Linux/cloud concreto (este equipo no tiene Docker ni WSL; el build, arranque y
+  smoke del contenedor sí se validaron en el CI de GitHub, run `50677596230`, verde en Ubuntu, Windows y
+  Docker).
 - Envío automático a SwarmUI: implementado contra la API oficial (`GetNewSession` + `ListT2IParams` +
   `AddNewPreset`) y cubierto con pruebas simuladas; falta probarlo contra una instancia SwarmUI real.
 - Nodos de terceros de ComfyUI: existe el hook de extensiones del operador con ejemplo ADetailer/Impact
