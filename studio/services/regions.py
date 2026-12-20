@@ -163,6 +163,70 @@ def _selected_characters(project: dict, region: dict) -> list[dict]:
     return [by_id[character_id] for character_id in region.get("characters", []) if character_id in by_id]
 
 
+def _matrix_layout(regions: list[dict]) -> list[list[int | None]]:
+    """Arrange arbitrary region boxes into a coarse grid for Matrix mode.
+
+    Regions are clustered into columns by their horizontal centre (within 25%
+    of the canvas) and each column is ordered by vertical centre.  The result
+    is a list of rows; each cell is a region index or ``None``.  Heuristic and
+    marked experimental, like the rest of the adapter.
+    """
+    indexed = sorted(
+        range(len(regions)),
+        key=lambda index: regions[index]["x"] + regions[index]["width"] / 2,
+    )
+    columns: list[list[int]] = []
+    column_centers: list[float] = []
+    for index in indexed:
+        center = regions[index]["x"] + regions[index]["width"] / 2
+        placed = False
+        for column_index, column_center in enumerate(column_centers):
+            if abs(center - column_center) <= 0.25:
+                columns[column_index].append(index)
+                placed = True
+                break
+        if not placed:
+            columns.append([index])
+            column_centers.append(center)
+    for column in columns:
+        column.sort(key=lambda index: regions[index]["y"] + regions[index]["height"] / 2)
+    rows = max(len(column) for column in columns)
+    grid: list[list[int | None]] = []
+    for row in range(rows):
+        grid.append([column[row] if row < len(column) else None for column in columns])
+    return grid
+
+
+def _matrix_prompt(base_prompt: str, region_prompt_texts: list[str], grid: list[list[int | None]]) -> str:
+    rows_text = []
+    for row in grid:
+        cells = [region_prompt_texts[index] if index is not None else "" for index in row]
+        rows_text.append(" ADDCOL ".join(cells))
+    body = " ADDROW ".join(rows_text)
+    return " BREAK ".join([base_prompt, body]) if base_prompt else body
+
+
+def _matrix_args(use_base: bool) -> list:
+    return [
+        True,
+        False,
+        "Matrix",
+        "Vertical",
+        "Mask",
+        "Prompt",
+        "1,1,1",
+        "0.2" if use_base else "",
+        use_base,
+        False,
+        False,
+        "Attention",
+        False,
+        "0",
+        "0",
+        "0",
+    ]
+
+
 def build_region_export(project: dict, compiled: dict, recipe: dict | None = None) -> dict | None:
     regions = normalize_regions(project.get("regions") or [])
     if not regions:
@@ -229,7 +293,7 @@ def build_region_export(project: dict, compiled: dict, recipe: dict | None = Non
         "negative_prompt": negative_prompt,
         "mask_file": mask_file,
         "mask_dimensions": {"width": width, "height": height},
-        "adapter": {"file": adapter_file, "type": "a1111-forge-regional-prompter", "status": "experimental"},
+        "adapter": {"file": adapter_file, "type": "a1111-forge-regional-prompter", "status": "experimental", "matrix_file": "regions/a1111_matrix.json"},
         "regions": [
             {
                 "id": region["id"],
@@ -307,10 +371,52 @@ def build_region_export(project: dict, compiled: dict, recipe: dict | None = Non
             "alwayson_scripts": {"Regional Prompter": {"args": mask_args}},
         },
     }
+    grid = _matrix_layout(regions)
+    matrix_prompt = _matrix_prompt(base_prompt, region_prompt_texts, grid)
+    matrix_args = _matrix_args(use_base)
+    matrix_adapter = {
+        "adapter": "a1111-forge-regional-prompter",
+        "mode": "Matrix",
+        "status": "experimental",
+        "notes": reasoning
+        + [
+            "Modo Matrix: las regiones se ordenan en una cuadrícula aproximada (columnas por centro X, filas por centro Y). Revisa el orden en la extensión.",
+        ],
+        "prompt": matrix_prompt,
+        "negative_prompt": negative_prompt,
+        "base_prompt": base_prompt,
+        "region_prompts": region_prompt_texts,
+        "grid": [[(index if index is not None else -1) for index in row] for row in grid],
+        "settings": {
+            "active": True,
+            "mode": "Matrix",
+            "direction": "Vertical",
+            "use_base": use_base,
+            "base_ratio": "0.2" if use_base else "",
+            "use_common": False,
+            "use_negative_common": False,
+            "calc_mode": "Attention",
+        },
+        "alwayson_scripts": {"Regional Prompter": {"args": matrix_args}},
+        "api_payload_example": {
+            "prompt": matrix_prompt,
+            "negative_prompt": negative_prompt,
+            "width": width,
+            "height": height,
+            "steps": recipe.get("steps"),
+            "cfg_scale": recipe.get("cfg"),
+            "sampler_name": recipe.get("sampler"),
+            "scheduler": recipe.get("scheduler"),
+            "seed": recipe.get("seed"),
+            "alwayson_scripts": {"Regional Prompter": {"args": matrix_args}},
+        },
+    }
     files = {
         "regions.json": (json.dumps(plan, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
         "regions/regional_mask.png": mask_bytes,
         "regions/a1111_regional_prompter.json": (json.dumps(adapter, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
         "regions/a1111_prompt.txt": (combined_prompt + "\n\nNegative prompt:\n" + negative_prompt + "\n").encode("utf-8"),
+        "regions/a1111_matrix.json": (json.dumps(matrix_adapter, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+        "regions/a1111_matrix_prompt.txt": (matrix_prompt + "\n\nNegative prompt:\n" + negative_prompt + "\n").encode("utf-8"),
     }
-    return {"plan": plan, "adapter": adapter, "files": files, "warnings": warnings}
+    return {"plan": plan, "adapter": adapter, "matrix_adapter": matrix_adapter, "files": files, "warnings": warnings}

@@ -672,6 +672,43 @@ class RegionalPromptingTests(StudioTestBase):
         self.assertEqual(mask.getpixel((int(width * 0.25), int(height * 0.5))), (128, 64, 64))
         self.assertEqual(mask.getpixel((int(width * 0.75), int(height * 0.25))), (64, 128, 128))
         self.assertEqual(mask.getpixel((int(width * 0.75), int(height * 0.75))), (255, 255, 255))
+        # Matrix mode (experimental alternative for Regional Prompter).
+        self.assertIn("regions/a1111_matrix.json", names)
+        self.assertIn("regions/a1111_matrix_prompt.txt", names)
+        matrix = json.loads(archive.read("regions/a1111_matrix.json"))
+        self.assertEqual(matrix["mode"], "Matrix")
+        self.assertEqual(matrix["grid"], [[0, 1]])
+        self.assertIn("ADDCOL", matrix["prompt"])
+        self.assertIn("forest", matrix["prompt"])
+        self.assertIn("castle", matrix["prompt"])
+        matrix_args = matrix["alwayson_scripts"]["Regional Prompter"]["args"]
+        self.assertEqual(matrix_args[2], "Matrix")
+        manifest = json.loads(archive.read("manifest.json"))
+        self.assertEqual(manifest["regional_prompting"]["matrix"], "regions/a1111_matrix.json")
+
+    def test_matrix_layout_clusters_columns_and_rows(self):
+        from .services.regions import _matrix_layout, _matrix_prompt
+
+        regions = [
+            {"x": 0.0, "y": 0.0, "width": 0.45, "height": 0.45},   # left-top
+            {"x": 0.0, "y": 0.5, "width": 0.45, "height": 0.45},   # left-bottom
+            {"x": 0.55, "y": 0.0, "width": 0.45, "height": 0.9},   # right
+        ]
+        grid = _matrix_layout(regions)
+        self.assertEqual(grid, [[0, 2], [1, None]])
+        prompt = _matrix_prompt("", ["A", "B", "C"], grid)
+        self.assertIn("A ADDCOL C", prompt)
+        self.assertIn("B ADDCOL", prompt)
+        self.assertIn("ADDROW", prompt)
+
+    def test_editor_renders_regions_on_silhouette(self):
+        project, _saved = self._project_with_regions()
+        response = self.client.get(f"/projects/{project['id']}/")
+        self.assertEqual(response.status_code, 200, response.content)
+        content = response.content.decode("utf-8")
+        self.assertIn('id="silhouette-regions"', content)
+        self.assertIn('id="silhouette-region-mode"', content)
+        self.assertIn("project.draw_region", content)
 
     def test_regions_are_normalized(self):
         project = self.create_project()

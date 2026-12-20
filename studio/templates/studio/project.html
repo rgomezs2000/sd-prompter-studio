@@ -240,7 +240,9 @@
                   <button class="btn btn-sm btn-outline-accent" id="add-layer"><i class="bi bi-plus-lg me-1"></i>{% tr "project.add_layer" %}</button>
                   <button class="btn btn-sm btn-outline-secondary" id="undo-layer" title="Undo"><i class="bi bi-arrow-counterclockwise"></i></button>
                   <button class="btn btn-sm btn-outline-secondary" id="redo-layer" title="Redo"><i class="bi bi-arrow-clockwise"></i></button>
+                  <button class="btn btn-sm btn-outline-info" id="silhouette-region-mode" type="button"><i class="bi bi-bounding-box me-1"></i>{% tr "project.draw_region" %}</button>
                 </div>
+                <div class="small text-body-secondary mb-2 d-none" id="silhouette-region-hint">{% tr "project.draw_region_hint" %}</div>
                 <div class="silhouette-stage" id="silhouette-stage">
                   <svg viewBox="0 0 520 760" id="silhouette-svg" aria-label="Interactive silhouette">
                     <defs>
@@ -259,6 +261,7 @@
                       <text class="silhouette-zone-label" x="250" y="530">legs</text>
                     </g>
                     <g id="silhouette-layers"></g>
+                    <g id="silhouette-regions"></g>
                   </svg>
                 </div>
               </div>

@@ -83,6 +83,46 @@ img.studio-zoomable {
   cursor: nwse-resize;
 }
 
+/* Region overlays on the silhouette (same model as the Regions tab). */
+.silhouette-region-box {
+  stroke: rgba(255, 255, 255, 0.85);
+  stroke-width: 2;
+  opacity: 0.35;
+  cursor: move;
+}
+
+.silhouette-region.selected .silhouette-region-box {
+  opacity: 0.5;
+  stroke: #ffffff;
+  stroke-dasharray: 8 5;
+}
+
+.silhouette-region-label {
+  fill: #ffffff;
+  font-size: 20px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.silhouette-region-handle {
+  fill: #ffffff;
+  stroke: var(--studio-accent);
+  stroke-width: 3;
+  cursor: nwse-resize;
+}
+
+.silhouette-region-preview {
+  fill: rgba(110, 168, 254, 0.15);
+  stroke: #ffffff;
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  pointer-events: none;
+}
+
+#silhouette-svg.drawing-region {
+  cursor: crosshair;
+}
+
 .studio-body[data-density="compact"] {
   --studio-gap: 0.55rem;
 }

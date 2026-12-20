@@ -170,6 +170,7 @@ def export_project_zip(project: dict) -> tuple[bytes, str]:
             "plan": "regions.json",
             "mask": region_export["plan"]["mask_file"],
             "adapter": region_export["plan"]["adapter"]["file"],
+            "matrix": region_export["plan"]["adapter"].get("matrix_file", ""),
             "adapter_status": region_export["plan"]["adapter"]["status"],
             "regions": len(region_export["plan"]["regions"]),
         }

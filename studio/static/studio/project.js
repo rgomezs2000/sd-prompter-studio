@@ -1012,6 +1012,7 @@
     initializeLayerHistory();
     renderLayers();
     renderZoneOptions();
+    initSilhouetteRegions();
   }
 
   function updateActiveLayerFromEditor() {
@@ -1603,6 +1604,145 @@
     document.getElementById("regions-empty").classList.toggle("d-none", regions.length > 0);
     canvas.innerHTML = regionWireframeHtml(regions);
     list.innerHTML = regions.map(function (region, index) { return regionCardHtml(region, index, characters); }).join("");
+    renderSilhouetteRegions();
+  }
+
+  // ---------------------------------------------------------------------
+  // Regions overlaid on the silhouette (same model as the Regions tab)
+  // ---------------------------------------------------------------------
+
+  var SILHOUETTE_WIDTH = 520;
+  var SILHOUETTE_HEIGHT = 760;
+  var SILHOUETTE_REGION_MIN = 24; // svg units
+
+  function renderSilhouetteRegions() {
+    var group = document.getElementById("silhouette-regions");
+    if (!group) return;
+    var regions = state.project.regions || [];
+    group.innerHTML = regions.map(function (region, index) {
+      var x = pageClamp(region.x) * SILHOUETTE_WIDTH;
+      var y = pageClamp(region.y) * SILHOUETTE_HEIGHT;
+      var w = Math.max(pageClamp(region.width) * SILHOUETTE_WIDTH, SILHOUETTE_REGION_MIN);
+      var h = Math.max(pageClamp(region.height) * SILHOUETTE_HEIGHT, SILHOUETTE_REGION_MIN);
+      var selected = state.activeSilRegion === region.id;
+      return '<g class="silhouette-region' + (selected ? " selected" : "") + '" data-sil-region="' + ESC(region.id) + '">' +
+        '<rect class="silhouette-region-box" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="6" fill="' + regionColor(index) + '"></rect>' +
+        '<text class="silhouette-region-label" x="' + (x + 12) + '" y="' + (y + 28) + '">' + (index + 1) + "</text>" +
+        (selected ? '<rect class="silhouette-region-handle" data-sil-resize="1" x="' + (x + w - 10) + '" y="' + (y + h - 10) + '" width="20" height="20" rx="4"></rect>' : "") +
+        "</g>";
+    }).join("");
+  }
+
+  function regionModeButtonState() {
+    var button = document.getElementById("silhouette-region-mode");
+    var hint = document.getElementById("silhouette-region-hint");
+    if (button) {
+      button.classList.toggle("active", Boolean(state.regionDrawMode));
+      button.classList.toggle("btn-outline-info", !state.regionDrawMode);
+      button.classList.toggle("btn-info", Boolean(state.regionDrawMode));
+    }
+    if (hint) hint.classList.toggle("d-none", !state.regionDrawMode);
+  }
+
+  function silhouetteRegionDrag() {
+    var svg = document.getElementById("silhouette-svg");
+    if (!svg) return;
+    svg.addEventListener("pointerdown", function (event) {
+      var resizeHandle = event.target.closest ? event.target.closest("[data-sil-resize]") : null;
+      var regionGroup = event.target.closest ? event.target.closest(".silhouette-region") : null;
+      if (!resizeHandle && !regionGroup && !state.regionDrawMode) return;
+      event.preventDefault();
+      event.stopPropagation();
+      var start = clientToSvg(svg, event.clientX, event.clientY);
+      var regions = state.project.regions || [];
+
+      if (!resizeHandle && !regionGroup && state.regionDrawMode) {
+        // Create: drag an empty area while in draw mode.
+        var preview = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        preview.setAttribute("class", "silhouette-region-preview");
+        preview.setAttribute("rx", "6");
+        preview.setAttribute("x", start.x);
+        preview.setAttribute("y", start.y);
+        svg.appendChild(preview);
+        function moveCreate(moveEvent) {
+          var current = clientToSvg(svg, moveEvent.clientX, moveEvent.clientY);
+          var x = Math.min(start.x, current.x);
+          var y = Math.min(start.y, current.y);
+          var w = Math.abs(current.x - start.x);
+          var h = Math.abs(current.y - start.y);
+          preview.setAttribute("x", x);
+          preview.setAttribute("y", y);
+          preview.setAttribute("width", w);
+          preview.setAttribute("height", h);
+        }
+        function endCreate() {
+          window.removeEventListener("pointermove", moveCreate);
+          window.removeEventListener("pointerup", endCreate);
+          preview.remove();
+          var x = Number(preview.getAttribute("x"));
+          var y = Number(preview.getAttribute("y"));
+          var w = Number(preview.getAttribute("width"));
+          var h = Number(preview.getAttribute("height"));
+          if (w >= SILHOUETTE_REGION_MIN && h >= SILHOUETTE_REGION_MIN) {
+            if (!Array.isArray(state.project.regions)) state.project.regions = [];
+            var box = [
+              Math.max(0, Math.min(1, x / SILHOUETTE_WIDTH)),
+              Math.max(0, Math.min(1, y / SILHOUETTE_HEIGHT)),
+              Math.max(0.05, Math.min(1, w / SILHOUETTE_WIDTH)),
+              Math.max(0.05, Math.min(1, h / SILHOUETTE_HEIGHT))
+            ];
+            state.project.regions.push(makeRegion(box, state.project.regions.length));
+            state.activeSilRegion = state.project.regions[state.project.regions.length - 1].id;
+            markDirty();
+            renderRegions();
+          }
+          state.regionDrawMode = false;
+          regionModeButtonState();
+        }
+        window.addEventListener("pointermove", moveCreate);
+        window.addEventListener("pointerup", endCreate, { once: true });
+        return;
+      }
+
+      var regionId = regionGroup ? regionGroup.getAttribute("data-sil-region") : null;
+      var region = regions.find(function (item) { return item.id === regionId; });
+      if (!region) return;
+      state.activeSilRegion = region.id;
+      renderSilhouetteRegions();
+      var mode = resizeHandle ? "resize" : "move";
+      var origin = { x: Number(region.x) || 0, y: Number(region.y) || 0, width: Number(region.width) || 0.2, height: Number(region.height) || 0.2 };
+      function moveRegion(moveEvent) {
+        var current = clientToSvg(svg, moveEvent.clientX, moveEvent.clientY);
+        var dx = (current.x - start.x) / SILHOUETTE_WIDTH;
+        var dy = (current.y - start.y) / SILHOUETTE_HEIGHT;
+        if (mode === "move") {
+          region.x = Math.max(0, Math.min(1 - origin.width, origin.x + dx));
+          region.y = Math.max(0, Math.min(1 - origin.height, origin.y + dy));
+        } else {
+          region.width = Math.max(0.05, Math.min(1 - origin.x, origin.width + dx));
+          region.height = Math.max(0.05, Math.min(1 - origin.y, origin.height + dy));
+        }
+        renderSilhouetteRegions();
+      }
+      function endRegion() {
+        window.removeEventListener("pointermove", moveRegion);
+        window.removeEventListener("pointerup", endRegion);
+        markDirty();
+        renderRegions();
+      }
+      window.addEventListener("pointermove", moveRegion);
+      window.addEventListener("pointerup", endRegion, { once: true });
+    });
+  }
+
+  function initSilhouetteRegions() {
+    var button = document.getElementById("silhouette-region-mode");
+    if (button) button.addEventListener("click", function () {
+      state.regionDrawMode = !state.regionDrawMode;
+      regionModeButtonState();
+    });
+    silhouetteRegionDrag();
+    renderSilhouetteRegions();
   }
 
   function findRegion(regionId) {
