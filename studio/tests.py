@@ -2930,6 +2930,87 @@ class ProviderRateLimitAndLicenseTests(StudioTestBase):
         self.assertEqual(entry["license"], "MIT")
 
 
+class PromptReaderTests(StudioTestBase):
+    def test_prompt_reader_api_detects_positive_and_negative(self):
+        positive = "anime style, (anime style:1.2), <lora:detail:0.8>, embedding:badhand, BREAK, highly detailed, artist:someone"
+        negative = "lowres, bad anatomy, lowres"
+        response = self.post_json(
+            "/api/prompts/analyze/",
+            {"positive": positive, "negative": negative, "source_ui": "a1111"},
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        analysis = response.json()["analysis"]
+        positive_items = analysis["items"]["positive"]
+        self.assertEqual(len(positive_items), 6)
+        first = positive_items[0]
+        self.assertTrue(first["known"])
+        self.assertIn("style_anime", {match["option"] for match in first["taxonomy"]})
+        lora = next(item for item in positive_items if item["kind"] == "lora")
+        self.assertEqual(lora["name"], "detail")
+        self.assertAlmostEqual(lora["weight"], 0.8)
+        embedding = next(item for item in positive_items if item["kind"] == "embedding")
+        self.assertEqual(embedding["name"], "badhand")
+        artist = next(item for item in positive_items if item["kind"] == "artist")
+        self.assertEqual(artist["name"], "someone")
+        self.assertEqual(positive_items[-1]["segment"], 1)
+        summary = analysis["summary"]
+        self.assertEqual(summary["positive_entries"], 6)
+        self.assertEqual(summary["negative_entries"], 3)
+        self.assertEqual(summary["positive_segments"], 2)
+        self.assertEqual(summary["loras"], 1)
+        self.assertEqual(summary["embeddings"], 1)
+        self.assertEqual(summary["artists"], 1)
+        self.assertGreaterEqual(summary["known"], 2)
+        codes = {item["code"] for item in analysis["diagnostics"]}
+        self.assertIn("duplicate_tag", codes)
+        self.assertIn("duplicate_negative", codes)
+        self.assertIn("BREAK", analysis["clean_positive"])
+        self.assertEqual(analysis["clean_negative"].count("lowres"), 1)
+
+    def test_prompt_reader_api_parses_a1111_infotext(self):
+        text = (
+            "masterpiece, (anime style:1.2)\n"
+            "Negative prompt: lowres, bad anatomy\n"
+            "Steps: 20, Sampler: Euler a, CFG scale: 7, Seed: 123, Size: 512x512"
+        )
+        response = self.post_json("/api/prompts/analyze/", {"positive": text, "source_ui": "a1111"})
+        self.assertEqual(response.status_code, 200, response.content)
+        analysis = response.json()["analysis"]
+        self.assertEqual(analysis["settings"].get("steps"), "20")
+        self.assertEqual(analysis["settings"].get("sampler"), "Euler a")
+        self.assertGreaterEqual(len(analysis["items"]["positive"]), 2)
+        self.assertGreaterEqual(len(analysis["items"]["negative"]), 2)
+        self.assertIn("lowres", analysis["clean_negative"])
+
+    def test_prompt_reader_api_validation_and_editor_ui(self):
+        empty = self.post_json("/api/prompts/analyze/", {"positive": "", "negative": ""})
+        self.assertEqual(empty.status_code, 400, empty.content)
+        self.assertIn("Pega un prompt", empty.json()["error"])
+        bad_source = self.post_json("/api/prompts/analyze/", {"positive": "tag", "source_ui": "unknown"})
+        self.assertEqual(bad_source.status_code, 400, bad_source.content)
+        self.assertIn("Interfaz", bad_source.json()["error"])
+        long_text = self.post_json("/api/prompts/analyze/", {"positive": "x" * 200001})
+        self.assertEqual(long_text.status_code, 400, long_text.content)
+        project = self.create_project()
+        page = self.client.get(f"/projects/{project['id']}/")
+        for marker in (
+            'id="prompt-reader-open"',
+            'id="prompt-reader-modal"',
+            'id="prompt-reader-positive"',
+            'id="prompt-reader-negative"',
+            'id="prompt-reader-apply-button"',
+            'id="copy-both-prompts"',
+            'data-clipboard-target="#compiled-positive"',
+            'data-clipboard-target="#compiled-negative"',
+        ):
+            self.assertContains(page, marker)
+        project_js = Path(settings.BASE_DIR, "studio", "static", "studio", "project.js").read_text(encoding="utf-8")
+        for marker in ("initPromptReader", "analyzeReader", "renderAnalysis", "window.STUDIO.urls.promptAnalyze", "appendOrReplace"):
+            self.assertIn(marker, project_js)
+        base_html = Path(settings.BASE_DIR, "studio", "templates", "studio", "base.html").read_text(encoding="utf-8")
+        self.assertIn("promptAnalyze", base_html)
+
+
 class SwarmUIPresetTests(StudioTestBase):
     def test_send_preset_uses_official_api_and_maps_params(self):
         from .services.swarmui import send_swarmui_preset
@@ -3203,6 +3284,7 @@ class ReleaseToolingTests(StudioTestBase):
         browser_smoke = (base / "scripts" / "browser_smoke.py").read_text(encoding="utf-8")
         self.assertIn("tag-bank-open", browser_smoke)
         self.assertIn("restored_to_trigger", browser_smoke)
+        self.assertIn("prompt-reader-analyze", browser_smoke)
         self.assertIn("390", browser_smoke)
         workflow = (base / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("studio_smoke", workflow)

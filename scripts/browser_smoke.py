@@ -9,9 +9,10 @@ Requires Selenium and a Chromium-based browser (Microsoft Edge by default):
 
 It emulates a 390x844 mobile viewport through CDP and checks every main page
 for horizontal overflow, the skip link/main landmark, severe console errors and
-(optionally) the modal focus flow on the project page. Screenshots and a JSON
-report are written to ``data/browser-smoke/``. This is not part of the base
-test suite because it needs Selenium/Edge and a running server.
+(optionally) the modal focus flow and the pasted-prompt reader on the project
+page (analyze, detection chips, clean prompts and apply-to-project). Screenshots
+and a JSON report are written to ``data/browser-smoke/``. This is not part of
+the base test suite because it needs Selenium/Edge and a running server.
 """
 
 from __future__ import annotations
@@ -151,6 +152,58 @@ def main() -> int:
                 failures.append("El modal no enfoca un campo al abrirse")
             if after.get("id") != "tag-bank-open":
                 failures.append("El foco no vuelve al botón que abrió el modal")
+            reader_open = WebDriverWait(driver, 20).until(EC.presence_of_element_located((By.ID, "prompt-reader-open")))
+            driver.execute_script("arguments[0].click();", reader_open)
+            reader_modal = WebDriverWait(driver, 10).until(EC.visibility_of_element_located((By.ID, "prompt-reader-modal")))
+            driver.execute_script(
+                "var p=document.getElementById('prompt-reader-positive'); p.value=arguments[0];"
+                " p.dispatchEvent(new Event('input',{bubbles:true}));",
+                "anime style, (anime style:1.2), <lora:detail:0.8>, embedding:badhand, BREAK, highly detailed, artist:someone",
+            )
+            driver.execute_script(
+                "var n=document.getElementById('prompt-reader-negative'); n.value=arguments[0];"
+                " n.dispatchEvent(new Event('input',{bubbles:true}));",
+                "lowres, bad anatomy, lowres",
+            )
+            driver.find_element(By.ID, "prompt-reader-analyze").click()
+            clean_positive = WebDriverWait(driver, 20).until(EC.presence_of_element_located((By.ID, "prompt-reader-clean-positive")))
+            clean_negative = WebDriverWait(driver, 10).until(EC.presence_of_element_located((By.ID, "prompt-reader-clean-negative")))
+            detected = {
+                "clean_positive": clean_positive.get_attribute("value"),
+                "clean_negative": clean_negative.get_attribute("value"),
+                "known_chips": driver.execute_script(
+                    "return document.querySelectorAll('#prompt-reader-result .badge.text-bg-success').length;"
+                ),
+                "lora_chips": driver.execute_script(
+                    "return document.querySelectorAll('#prompt-reader-result .badge.text-bg-primary').length;"
+                ),
+                "embedding_chips": driver.execute_script(
+                    "return document.querySelectorAll('#prompt-reader-result .badge.text-bg-info').length;"
+                ),
+            }
+            results["prompt_reader"] = detected
+            if "BREAK" not in detected["clean_positive"] or "<lora:detail:0.8>" not in detected["clean_positive"]:
+                failures.append("El lector no detectó BREAK/LoRA en el positivo pegado")
+            if detected["clean_negative"] != "lowres, bad anatomy":
+                failures.append("El lector no limpió el negativo pegado")
+            if detected["lora_chips"] < 1 or detected["embedding_chips"] < 1 or detected["known_chips"] < 2:
+                failures.append("El lector no marcó taxonomía/LoRA/embedding")
+            if not args.no_screenshots:
+                driver.save_screenshot(str(out_dir / "prompt-reader-mobile.png"))
+            driver.find_element(By.ID, "prompt-reader-apply-button").click()
+            WebDriverWait(driver, 10).until(EC.invisibility_of_element(reader_modal))
+            time.sleep(0.4)
+            applied_positive = driver.find_element(By.ID, "raw-positive").get_attribute("value")
+            applied_negative = driver.find_element(By.ID, "raw-negative").get_attribute("value")
+            results["prompt_reader"]["applied_positive"] = applied_positive
+            results["prompt_reader"]["applied_negative"] = applied_negative
+            if "anime style" not in applied_positive or "lowres" not in applied_negative:
+                failures.append("Aplicar el prompt detectado no actualizó los campos extra")
+            for log in driver.get_log("browser"):
+                if log.get("level") == "SEVERE":
+                    message = log.get("message", "")[:300]
+                    results["console_severe"].append({"page": "project-prompt-reader", "message": message})
+                    failures.append(f"project-prompt-reader: error de consola: {message}")
     except Exception as error:  # noqa: BLE001 - report and fail
         results["error"] = f"{type(error).__name__}: {error}"
         failures.append(results["error"])

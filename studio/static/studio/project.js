@@ -2651,6 +2651,266 @@
     });
   }
 
+  function initPromptReader() {
+    var modalNode = document.getElementById("prompt-reader-modal");
+    if (!modalNode) return;
+    var positiveField = document.getElementById("prompt-reader-positive");
+    var negativeField = document.getElementById("prompt-reader-negative");
+    var sourceSelect = document.getElementById("prompt-reader-source");
+    var resultEl = document.getElementById("prompt-reader-result");
+    var applyPanel = document.getElementById("prompt-reader-apply");
+    var analyzeButton = document.getElementById("prompt-reader-analyze");
+    var current = null;
+
+    function fillSourceSelect() {
+      if (!sourceSelect) return;
+      var interfaces = state.interfaces && state.interfaces.length
+        ? state.interfaces
+        : [{ id: "a1111", label: "A1111 / Forge" }, { id: "swarmui", label: "SwarmUI" }, { id: "comfyui", label: "ComfyUI" }];
+      sourceSelect.innerHTML = interfaces.map(function (item) {
+        return '<option value="' + ESC(item.id) + '">' + ESC(item.label || item.id) + "</option>";
+      }).join("");
+    }
+
+    function setSourceDefault() {
+      if (!sourceSelect) return;
+      if (!sourceSelect.value && state.project.interface) sourceSelect.value = state.project.interface;
+    }
+
+    function readerBadge(label, value) {
+      return '<span class="badge text-bg-light border text-body-secondary me-1 mb-1">' + ESC(label) + ": " + ESC(String(value)) + "</span>";
+    }
+
+    function itemChip(item) {
+      var kind = item.kind || "tag";
+      var cls = "text-bg-secondary";
+      var titles = [];
+      if (kind === "tag") {
+        cls = item.known ? "text-bg-success" : "text-bg-secondary";
+        (item.taxonomy || []).forEach(function (match) {
+          var title = localizedText(match.category_label) + " · " + localizedText(match.label);
+          if (match.option) title += " (" + match.option + ")";
+          if (match.adult) title += " · adult";
+          if (match.extreme) title += " · extreme";
+          titles.push(title);
+        });
+      } else if (kind === "artist") {
+        cls = "text-bg-dark";
+      } else if (kind === "embedding") {
+        cls = "text-bg-info";
+      } else {
+        cls = "text-bg-primary";
+      }
+      var text = kind === "tag" ? item.text : (item.raw || item.text);
+      var weight = Number(item.weight);
+      if ((kind === "tag" || kind === "artist") && isFinite(weight) && Math.abs(weight - 1) > 0.001) {
+        text += " ×" + String(Math.round(weight * 1000) / 1000);
+      }
+      return '<span class="badge ' + cls + ' me-1 mb-1" title="' + ESC(titles.join("\n")) + '">' + ESC(text) + "</span>";
+    }
+
+    function itemsHtml(items) {
+      if (!items || !items.length) {
+        return '<div class="small text-body-secondary">' + ESC(T("project.prompt_reader_no_items", "No entries detected.")) + "</div>";
+      }
+      var multipleSegments = items.some(function (item) { return Number(item.segment || 0) > 0; });
+      var html = '<div class="d-flex flex-wrap">';
+      var segment = -1;
+      items.forEach(function (item) {
+        var currentSegment = Number(item.segment || 0);
+        if (multipleSegments && currentSegment !== segment) {
+          segment = currentSegment;
+          html += '<span class="badge text-bg-warning me-1 mb-1">BREAK ' + (currentSegment + 1) + "</span>";
+        }
+        html += itemChip(item);
+      });
+      return html + "</div>";
+    }
+
+    function cleanHtml(channel, labelKey, fallback, text, tokenEstimate) {
+      var id = "prompt-reader-clean-" + channel;
+      var label = T(labelKey, fallback) + " · " + String(tokenEstimate || 0) + " " + T("project.prompt_reader_token_estimate", "tokens (est.)");
+      return (
+        '<div class="studio-section-title mt-2">' + ESC(label) + "</div>" +
+        '<div class="prompt-toolbar"><button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#' + id + '"><i class="bi bi-clipboard me-1"></i>' + ESC(T("common.copy", "Copy")) + "</button></div>" +
+        '<textarea class="form-control prompt-box" id="' + id + '" readonly>' + ESC(text || "") + "</textarea>"
+      );
+    }
+
+    function diagnosticsHtml(diagnostics) {
+      if (!diagnostics || !diagnostics.length) return "";
+      var items = diagnostics.map(function (diagnostic) {
+        var cls = diagnostic.severity === "warning" ? "warning" : (diagnostic.severity === "error" ? "danger" : "secondary");
+        return '<li><span class="badge text-bg-' + cls + ' me-1">' + ESC(String(diagnostic.severity || "info")) + "</span>" + ESC(diagnostic.message || diagnostic.code || "") + "</li>";
+      }).join("");
+      return '<div class="alert alert-secondary py-2 small"><strong>' + ESC(T("project.prompt_reader_diagnostics", "Diagnostics")) + '</strong><ul class="mb-0 ps-3 mt-1">' + items + "</ul></div>";
+    }
+
+    function settingsHtml(settings) {
+      if (!settings || !Object.keys(settings).length) return "";
+      return (
+        '<details class="small mb-2"><summary>' + ESC(T("project.prompt_reader_settings", "Generation parameters detected (not applied)")) + "</summary>" +
+        '<pre class="small mt-2 mb-0">' + ESC(JSON.stringify(settings, null, 2)) + "</pre></details>"
+      );
+    }
+
+    function renderAnalysis(analysis) {
+      var summary = analysis.summary || {};
+      var badges = [
+        readerBadge(T("project.prompt_reader_badge_positive", "Positive"), summary.positive_entries || 0),
+        readerBadge(T("project.prompt_reader_badge_negative", "Negative"), summary.negative_entries || 0),
+        readerBadge(T("project.prompt_reader_known", "Taxonomy"), summary.known || 0),
+        readerBadge(T("project.prompt_reader_unknown", "Unknown"), summary.unknown || 0),
+        readerBadge(T("project.prompt_reader_weighted", "With weight"), summary.weighted || 0)
+      ];
+      if (summary.loras) badges.push(readerBadge(T("project.prompt_reader_loras", "LoRA"), summary.loras));
+      if (summary.embeddings) badges.push(readerBadge(T("project.prompt_reader_embeddings", "Embeddings"), summary.embeddings));
+      if (summary.artists) badges.push(readerBadge(T("project.prompt_reader_artists", "Artists"), summary.artists));
+      badges.push(readerBadge(T("project.prompt_reader_token_estimate", "tokens (est.)"), (summary.positive_token_estimate || 0) + " / " + (summary.negative_token_estimate || 0)));
+      var items = analysis.items || {};
+      var html = '<div class="d-flex flex-wrap">' + badges.join("") + "</div>";
+      html += diagnosticsHtml(analysis.diagnostics);
+      html += settingsHtml(analysis.settings);
+      html += '<div class="row g-3">';
+      html += '<div class="col-12 col-lg-6">';
+      html += '<div class="studio-section-title">' + ESC(T("project.prompt_reader_positive_detected", "Detected positive")) + "</div>";
+      html += itemsHtml(items.positive);
+      html += cleanHtml("positive", "project.prompt_reader_clean_positive", "Clean positive", analysis.clean_positive, summary.positive_token_estimate);
+      html += "</div>";
+      html += '<div class="col-12 col-lg-6">';
+      html += '<div class="studio-section-title">' + ESC(T("project.prompt_reader_negative_detected", "Detected negative")) + "</div>";
+      html += itemsHtml(items.negative);
+      html += cleanHtml("negative", "project.prompt_reader_clean_negative", "Clean negative", analysis.clean_negative, summary.negative_token_estimate);
+      html += "</div>";
+      html += "</div>";
+      resultEl.innerHTML = html;
+      window.Studio.bindPromptTools(resultEl);
+    }
+
+    async function analyzeReader() {
+      var positive = positiveField ? positiveField.value.trim() : "";
+      var negative = negativeField ? negativeField.value.trim() : "";
+      if (!positive && !negative) {
+        resultEl.innerHTML = '<div class="alert alert-warning small mb-0">' + ESC(T("project.prompt_reader_empty", "Paste a positive or negative prompt to analyze.")) + "</div>";
+        if (applyPanel) applyPanel.classList.add("d-none");
+        current = null;
+        return;
+      }
+      if (analyzeButton) analyzeButton.disabled = true;
+      resultEl.innerHTML = '<div class="small text-body-secondary">' + ESC(T("project.prompt_reader_working", "Detecting...")) + "</div>";
+      try {
+        var data = await window.Studio.apiFetch("POST", window.STUDIO.urls.promptAnalyze, {
+          positive: positive,
+          negative: negative,
+          source_ui: sourceSelect ? sourceSelect.value : "a1111"
+        });
+        current = data.analysis;
+        renderAnalysis(current);
+        if (applyPanel) {
+          applyPanel.classList.remove("d-none");
+          var applyPositive = document.getElementById("prompt-reader-apply-positive");
+          var applyNegative = document.getElementById("prompt-reader-apply-negative");
+          if (applyPositive) applyPositive.checked = Boolean(String(current.clean_positive || "").trim());
+          if (applyNegative) applyNegative.checked = Boolean(String(current.clean_negative || "").trim());
+        }
+      } catch (error) {
+        current = null;
+        if (applyPanel) applyPanel.classList.add("d-none");
+        resultEl.innerHTML = '<div class="alert alert-danger small mb-0">' + ESC(error.message || T("project.prompt_reader_failed", "Could not read the prompt.")) + "</div>";
+      } finally {
+        if (analyzeButton) analyzeButton.disabled = false;
+      }
+    }
+
+    function appendOrReplace(target, value, mode) {
+      if (!target) return;
+      var clean = String(value || "").trim();
+      if (!clean) return;
+      if (mode === "append" && target.value.trim()) {
+        target.value = target.value.trim().replace(/[\s,]+$/, "") + ", " + clean;
+      } else {
+        target.value = clean;
+      }
+      target.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+
+    function applyReader() {
+      if (!current) return;
+      var applyPositive = document.getElementById("prompt-reader-apply-positive");
+      var applyNegative = document.getElementById("prompt-reader-apply-negative");
+      var modeSelect = document.getElementById("prompt-reader-mode");
+      var mode = modeSelect ? modeSelect.value : "replace";
+      var changed = false;
+      if (applyPositive && applyPositive.checked && String(current.clean_positive || "").trim()) {
+        appendOrReplace(document.getElementById("raw-positive"), current.clean_positive, mode);
+        changed = true;
+      }
+      if (applyNegative && applyNegative.checked && String(current.clean_negative || "").trim()) {
+        appendOrReplace(document.getElementById("raw-negative"), current.clean_negative, mode);
+        changed = true;
+      }
+      if (!changed) {
+        window.Studio.toast("warning", T("project.prompt_reader_apply_none", "Select at least one prompt to apply."));
+        return;
+      }
+      window.Studio.toast("success", T("project.prompt_reader_applied", "Prompt applied to the project."));
+      compileProject(false);
+      if (window.bootstrap && window.bootstrap.Modal) {
+        var instance = window.bootstrap.Modal.getInstance(modalNode);
+        if (instance) instance.hide();
+      }
+    }
+
+    async function copyBothPrompts() {
+      var positive = (document.getElementById("compiled-positive") || {}).value || "";
+      var negative = (document.getElementById("compiled-negative") || {}).value || "";
+      var content = T("project.copy_both_positive_label", "Positive prompt:") + "\n" + positive + "\n\n" + T("project.copy_both_negative_label", "Negative prompt:") + "\n" + negative;
+      try {
+        var ok = await window.Studio.copyText(content);
+        if (ok) window.Studio.toast("success", T("project.copy_both_done", "Positive and negative prompts copied."));
+      } catch (error) {
+        window.Studio.showError(error.message || T("project.copy_both_failed", "Could not copy the prompts."));
+      }
+    }
+
+    fillSourceSelect();
+    var openButton = document.getElementById("prompt-reader-open");
+    if (openButton) {
+      openButton.addEventListener("click", function () {
+        setSourceDefault();
+        if (window.bootstrap && window.bootstrap.Modal) {
+          window.bootstrap.Modal.getOrCreateInstance(modalNode).show();
+        }
+        setTimeout(function () {
+          if (positiveField && !positiveField.value) positiveField.focus();
+        }, 250);
+      });
+    }
+    var copyBoth = document.getElementById("copy-both-prompts");
+    if (copyBoth) copyBoth.addEventListener("click", copyBothPrompts);
+    if (analyzeButton) analyzeButton.addEventListener("click", analyzeReader);
+    [positiveField, negativeField].forEach(function (field) {
+      if (!field) return;
+      field.addEventListener("keydown", function (event) {
+        if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+          event.preventDefault();
+          analyzeReader();
+        }
+      });
+    });
+    modalNode.addEventListener("click", function (event) {
+      var clearButton = event.target && event.target.closest ? event.target.closest("[data-prompt-reader-clear]") : null;
+      if (!clearButton) return;
+      var target = document.querySelector(clearButton.getAttribute("data-prompt-reader-clear") || "");
+      if (target) target.value = "";
+      current = null;
+      resultEl.innerHTML = "";
+      if (applyPanel) applyPanel.classList.add("d-none");
+    });
+    var applyButton = document.getElementById("prompt-reader-apply-button");
+    if (applyButton) applyButton.addEventListener("click", applyReader);
+  }
+
   // ---------------------------------------------------------------------
   // Init
   // ---------------------------------------------------------------------
@@ -2692,6 +2952,7 @@
     if (checkpointField) checkpointField.addEventListener("change", applyCheckpointDefaults);
     bindActionButtons();
     initTagBank();
+    initPromptReader();
     initQualityControls();
     initArtists();
     initNegativeAssistant();

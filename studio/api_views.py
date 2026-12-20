@@ -78,6 +78,7 @@ from .services.settings_store import (
     save_settings,
     token_definitions,
 )
+from .services.prompt_reader import analyze_prompt_text
 from .services.swarmui import send_swarmui_preset
 from .services.storage import (
     delete_project,
@@ -796,6 +797,17 @@ def api_project_swarmui(request, project_id: str):
 # ---------------------------------------------------------------------------
 # Conversion / import / diagnosis
 # ---------------------------------------------------------------------------
+
+
+@require_POST
+@json_api(("POST",))
+def api_prompt_analyze(request):
+    data = parse_json(request)
+    positive = str(data.get("positive") or data.get("text") or "")
+    negative = str(data.get("negative") or "")
+    source_ui = str(data.get("source_ui") or "a1111")
+    result = analyze_prompt_text(positive, negative, source_ui=source_ui)
+    return JsonResponse({"ok": True, "analysis": result})
 
 
 @require_POST

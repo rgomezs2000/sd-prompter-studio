@@ -50,6 +50,7 @@ urlpatterns = [
     path("api/projects/<str:project_id>/export/", api_views.api_project_export, name="api_project_export"),
     path("api/projects/<str:project_id>/swarmui/", api_views.api_project_swarmui, name="api_project_swarmui"),
     path("api/convert/", api_views.api_convert, name="api_convert"),
+    path("api/prompts/analyze/", api_views.api_prompt_analyze, name="api_prompt_analyze"),
     path("api/import/parse/", api_views.api_import_parse, name="api_import_parse"),
     path("api/import/png/", api_views.api_import_png, name="api_import_png"),
     path("api/import/apply/", api_views.api_import_apply, name="api_import_apply"),

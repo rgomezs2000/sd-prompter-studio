@@ -114,8 +114,10 @@ python scripts/browser_smoke.py --base-url http://127.0.0.1:8000 --project-id <i
 
 Usa Selenium con Microsoft Edge (o `--browser chrome`) headless y emula 390×844 por CDP. Verifica 8
 páginas, ausencia de desbordes horizontales, enlace "Saltar al contenido", `<main>`, errores severos de
-consola, botón de navegación móvil y foco del modal del banco de tags (apertura y retorno al botón al
-cerrar). En este equipo pasó con 0 fallos, `console_severe=[]` y `restored_to_trigger=true`; capturas y
+consola, botón de navegación móvil, foco del modal del banco de tags (apertura y retorno al botón al
+cerrar) y el lector de prompts pegados (detecta BREAK/LoRA/embedding/taxonomía y aplica positivo y
+negativo al proyecto). En este equipo pasó con 0 fallos, `console_severe=[]`,
+`restored_to_trigger=true` y el bloque `prompt_reader` con el positivo/negativo limpio aplicado; capturas y
 `results.json` en `data/browser-smoke/` (ignorado). No requiere Selenium para la app ni la suite base.
 
 ## 3. Linux sin Docker
