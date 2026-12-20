@@ -24,6 +24,7 @@ urlpatterns = [
     path("api/taxonomy/history/", api_views.api_taxonomy_history, name="api_taxonomy_history"),
     path("api/taxonomy/history/<str:snapshot_id>/", api_views.api_taxonomy_snapshot, name="api_taxonomy_snapshot"),
     path("api/taxonomy/history/<str:snapshot_id>/restore/", api_views.api_taxonomy_restore, name="api_taxonomy_restore"),
+    path("api/taxonomy/preview/", api_views.api_taxonomy_preview, name="api_taxonomy_preview"),
     # Settings / NSFW
     path("api/settings/", api_views.api_settings, name="api_settings"),
     path("api/settings/secrets/", api_views.api_provider_secrets, name="api_provider_secrets"),

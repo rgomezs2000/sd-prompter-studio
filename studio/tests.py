@@ -2361,6 +2361,35 @@ class TaxonomyTests(StudioTestBase):
         self.assertIn('id="taxonomy-tree"', content)
         self.assertIn('id="taxonomy-history"', content)
         self.assertIn('id="save-taxonomy-visual"', content)
+        self.assertIn('id="taxonomy-import-file"', content)
+
+    def test_taxonomy_preview_returns_diff_without_saving(self):
+        data = self._taxonomy_from_api()
+        current = json.loads(json.dumps(data["taxonomy"]))
+        candidate = json.loads(json.dumps(current))
+        candidate["scope"]["scene"][0]["options"].append(
+            {"id": "quality_imported", "label": {"es": "Importada", "en": "Imported"}, "tags": ["imported"], "nl": "imported"}
+        )
+        preview = self.post_json("/api/taxonomy/preview/", candidate)
+        self.assertEqual(preview.status_code, 200, preview.content)
+        payload = preview.json()
+        self.assertIn("quality_imported", {item["id"] for item in payload["diff"]["added_options"]})
+        self.assertIn(
+            "quality_imported",
+            {option["id"] for category in payload["taxonomy"]["scope"]["scene"] for option in category["options"]},
+        )
+        after = self._taxonomy_from_api()
+        self.assertNotIn(
+            "quality_imported",
+            {option["id"] for category in after["taxonomy"]["scope"]["scene"] for option in category["options"]},
+        )
+        self.assertEqual(after["source"], "default")
+        bad = json.loads(json.dumps(current))
+        age_category = next(category for category in bad["scope"]["character"] if category["id"] == "age_presentation")
+        age_category["options"] = [option for option in age_category["options"] if option["id"] != "age_child"]
+        rejected = self.post_json("/api/taxonomy/preview/", bad)
+        self.assertEqual(rejected.status_code, 400)
+        self.assertIn("age_child", rejected.json()["error"])
 
 
 class ReferenceAnalysisTests(StudioTestBase):

@@ -506,6 +506,53 @@
     }
   }
 
+  async function importTaxonomyFile(event) {
+    var file = event.target.files && event.target.files[0];
+    if (!file) return;
+    var text = await file.text();
+    event.target.value = "";
+    var parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      taxonomyMessage(ESC(T("settings.taxonomy_import_invalid", "The file is not a valid taxonomy JSON.")), "danger");
+      return;
+    }
+    var preview;
+    try {
+      preview = await window.Studio.apiFetch("POST", window.STUDIO.urls.taxonomyPreview, parsed);
+    } catch (error) {
+      taxonomyMessage(ESC(error.message), "danger");
+      return;
+    }
+    var diffTarget = byId("taxonomy-history-diff");
+    if (diffTarget) {
+      diffTarget.innerHTML = '<div class="border rounded p-2">' + diffSummaryHtml(preview.diff || {}) + "</div>";
+    }
+    var confirm = await Swal.fire({
+      icon: "question",
+      title: T("settings.taxonomy_import", "Import JSON file"),
+      text: T("settings.taxonomy_import_confirm", "Apply this imported taxonomy? The current version is snapshotted first."),
+      showCancelButton: true,
+      confirmButtonText: T("common.yes", "Yes"),
+      cancelButtonText: T("common.cancel", "Cancel")
+    });
+    if (!confirm.isConfirmed) return;
+    try {
+      var data = await window.Studio.apiFetch("PUT", window.STUDIO.urls.taxonomy, preview.taxonomy || parsed);
+      taxonomyData = data.taxonomy;
+      var editor = byId("taxonomy-editor");
+      if (editor) editor.value = JSON.stringify(data.taxonomy || {}, null, 2);
+      showTaxonomyMeta(data.version, data.source);
+      renderTaxonomyTree();
+      loadTaxonomyHistory();
+      taxonomyMessage(ESC(T("settings.taxonomy_import_applied", "Taxonomy imported.")), "success");
+      window.Studio.toast("success", T("settings.taxonomy_import_applied", "Taxonomy imported."));
+    } catch (error) {
+      taxonomyMessage(ESC(error.message), "danger");
+    }
+  }
+
   async function restoreSnapshot(snapshotId) {
     var confirm = await Swal.fire({
       icon: "warning",
@@ -623,6 +670,8 @@
     if (downloadTaxonomyButton) downloadTaxonomyButton.addEventListener("click", downloadTaxonomy);
     var saveVisualButton = byId("save-taxonomy-visual");
     if (saveVisualButton) saveVisualButton.addEventListener("click", saveVisualTaxonomy);
+    var taxonomyImport = byId("taxonomy-import-file");
+    if (taxonomyImport) taxonomyImport.addEventListener("change", importTaxonomyFile);
     var tree = byId("taxonomy-tree");
     if (tree) tree.addEventListener("click", function (event) {
       var addOption = event.target.closest ? event.target.closest("[data-add-option]") : null;

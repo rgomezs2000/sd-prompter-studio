@@ -89,6 +89,7 @@ from .services.taxonomy import (
     taxonomy_history,
     taxonomy_snapshot,
     taxonomy_source,
+    validate_taxonomy,
 )
 
 logger = logging.getLogger(__name__)
@@ -327,6 +328,17 @@ def api_taxonomy_restore(request, snapshot_id: str):
             "source": taxonomy_source(),
             "snapshots": taxonomy_history(),
         }
+    )
+
+
+@require_POST
+@json_api(("POST",))
+def api_taxonomy_preview(request):
+    body = parse_json(request)
+    data = body.get("taxonomy") if isinstance(body.get("taxonomy"), dict) else body
+    normalized = validate_taxonomy(data)
+    return JsonResponse(
+        {"ok": True, "taxonomy": normalized, "diff": taxonomy_diff(get_taxonomy(), normalized)}
     )
 
 

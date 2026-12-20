@@ -210,6 +210,7 @@
           <span class="badge text-bg-secondary">{% tr "settings.taxonomy_version" %}: <span id="taxonomy-version-badge">—</span></span>
           <span class="badge text-bg-secondary" id="taxonomy-source-badge">—</span>
           <button class="btn btn-sm btn-outline-secondary" type="button" id="download-taxonomy"><i class="bi bi-download me-1"></i>{% tr "common.download_json" %}</button>
+          <label class="btn btn-sm btn-outline-secondary mb-0"><i class="bi bi-upload me-1"></i>{% tr "settings.taxonomy_import" %}<input type="file" id="taxonomy-import-file" accept=".json,application/json" class="d-none"></label>
           <button class="btn btn-sm btn-accent" type="button" id="save-taxonomy"><i class="bi bi-save me-1"></i>{% tr "settings.taxonomy_save" %}</button>
           <button class="btn btn-sm btn-outline-danger" type="button" id="reset-taxonomy"><i class="bi bi-arrow-counterclockwise me-1"></i>{% tr "settings.taxonomy_reset" %}</button>
         </div>
