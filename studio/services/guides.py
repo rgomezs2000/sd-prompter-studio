@@ -3,9 +3,11 @@
 The brief's structural view offers pose skeleton, depth and edge maps as
 input-guide layers.  The **edge map is always available**: it is computed
 locally with a deterministic Sobel filter (Pillow, CPU only) and never leaves
-the machine.  **Depth and pose require optional heavy extras** (PyTorch/
-transformers for a MiDaS-style depth model, ONNX Runtime for a pose model);
-until those extras are installed the endpoints answer with a clear,
+the machine.  **Depth and pose are optional heavy extras** and run in a
+separate worker (``manage.py studio_guide``) so the web process never loads a
+model: depth needs ``onnxruntime`` + ``numpy`` and an ONNX depth model
+(``STUDIO_DEPTH_MODEL`` or ``data/config/depth_model.onnx``); pose needs
+``mediapipe`` + ``numpy``.  Without them the endpoints answer with a clear,
 actionable error instead of pretending the map exists.
 
 Guides are scaled to at most 1024 px on the long side so the 4 GB budget and
@@ -14,16 +16,24 @@ large uploads stay safe.
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import math
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 from typing import Any
 
+from django.conf import settings
 from PIL import Image, ImageFilter, UnidentifiedImageError
 
 from .reference_analysis import MAX_IMAGE_BYTES, _open_image
 
 GUIDE_MAX_EDGE = 1024
 EDGE_THRESHOLD = 64
+GUIDE_WORKER_TIMEOUT_SECONDS = 180
 
 SOBEL_X = (-1, 0, 1, -2, 0, 2, -1, 0, 1)
 SOBEL_Y = (-1, -2, -1, 0, 0, 0, 1, 2, 1)
@@ -59,29 +69,46 @@ def build_edge_map(data: bytes) -> bytes:
     return buffer.getvalue()
 
 
+def _module_available(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except Exception:  # noqa: BLE001 - optional dependency detection
+        return False
+
+
+def _depth_model_path() -> Path:
+    configured = str(os.environ.get("STUDIO_DEPTH_MODEL") or "").strip()
+    if configured:
+        return Path(configured)
+    return Path(settings.STUDIO_CONFIG_DIR) / "depth_model.onnx"
+
+
 def optional_guide_info(kind: str) -> dict[str, Any]:
     if kind == "depth":
         return {
             "kind": "depth",
-            "packages": ["torch", "transformers"],
-            "model": "Intel/dpt-hybrid-midas (o equivalente declarado en la matriz)",
+            "packages": ["onnxruntime", "numpy"],
+            "model": "modelo ONNX de profundidad tipo Depth Anything/MiDaS (define STUDIO_DEPTH_MODEL o coloca data/config/depth_model.onnx)",
+            "model_path": str(_depth_model_path()),
             "ram": "8 GB+ recomendados",
+            "worker": "python manage.py studio_guide --kind depth --image <ruta> --output <png>",
         }
     if kind == "pose":
         return {
             "kind": "pose",
-            "packages": ["onnxruntime"],
-            "model": "estimador de pose ONNX (p. ej. openpose-coco) declarado en la matriz",
+            "packages": ["mediapipe", "numpy"],
+            "model": "MediaPipe Pose (incluido en el extra mediapipe)",
             "ram": "8 GB+ recomendados",
+            "worker": "python manage.py studio_guide --kind pose --image <ruta> --output <png>",
         }
     raise ValueError(f"Tipo de guía desconocido: {kind}")
 
 
 def _optional_available(kind: str) -> bool:
-    try:
-        for package in optional_guide_info(kind)["packages"]:
-            __import__(package)
-    except ImportError:
+    info = optional_guide_info(kind)
+    if not all(_module_available(package) for package in info["packages"]):
+        return False
+    if kind == "depth" and not _depth_model_path().is_file():
         return False
     return True
 
@@ -98,7 +125,7 @@ def guide_availability() -> dict[str, Any]:
             {
                 "kind": kind,
                 "available": available,
-                "device": "cpu/gpu (extras)",
+                "device": "cpu en worker separado (extras)",
                 "reason": "" if available else _optional_reason(kind),
                 **info,
             }
@@ -108,11 +135,75 @@ def guide_availability() -> dict[str, Any]:
 
 def _optional_reason(kind: str) -> str:
     info = optional_guide_info(kind)
+    missing_packages = [package for package in info["packages"] if not _module_available(package)]
+    if kind == "depth" and not missing_packages and not _depth_model_path().is_file():
+        return (
+            "Falta el modelo ONNX de profundidad: define STUDIO_DEPTH_MODEL o coloca "
+            "depth_model.onnx en data/config. Consulta requirements-extra.txt."
+        )
     return (
         f"El mapa de {kind} requiere los extras opcionales ({', '.join(info['packages'])}) "
         f"y el modelo {info['model']} ({info['ram']}). Consulta requirements-extra.txt; "
         "hasta entonces solo el mapa de bordes está disponible."
     )
+
+
+def _run_guide_worker(kind: str, data: bytes) -> bytes:
+    temp_input = ""
+    temp_output = ""
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as handle:
+            handle.write(data)
+            temp_input = handle.name
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as handle:
+            temp_output = handle.name
+        base_dir = str(settings.BASE_DIR)
+        command = [
+            sys.executable,
+            str(Path(base_dir) / "manage.py"),
+            "studio_guide",
+            "--kind",
+            kind,
+            "--image",
+            temp_input,
+            "--output",
+            temp_output,
+        ]
+        env = dict(os.environ)
+        env.setdefault("DJANGO_SETTINGS_MODULE", str(settings.SETTINGS_MODULE))
+        try:
+            completed = subprocess.run(
+                command,
+                cwd=base_dir,
+                capture_output=True,
+                text=True,
+                timeout=GUIDE_WORKER_TIMEOUT_SECONDS,
+                env=env,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError("El worker del mapa tardó demasiado; inténtalo de nuevo o usa una imagen más pequeña.") from exc
+        except OSError as exc:
+            raise ValueError("No se pudo lanzar el worker del mapa de guía.") from exc
+        if completed.returncode != 0:
+            lines = (completed.stderr or completed.stdout or "").strip().splitlines()
+            message = lines[-1] if lines else "El worker del mapa de guía falló."
+            if message.startswith("CommandError: "):
+                message = message[len("CommandError: ") :]
+            raise ValueError(message)
+        try:
+            result = Path(temp_output).read_bytes()
+        except OSError as exc:
+            raise ValueError("El worker del mapa no generó la imagen de salida.") from exc
+        if not result:
+            raise ValueError("El worker del mapa devolvió una imagen vacía.")
+        return result
+    finally:
+        for path in (temp_input, temp_output):
+            if path:
+                try:
+                    Path(path).unlink()
+                except OSError:
+                    pass
 
 
 def build_guide(kind: str, data: bytes) -> tuple[bytes, str]:
@@ -123,8 +214,5 @@ def build_guide(kind: str, data: bytes) -> tuple[bytes, str]:
     if kind in {"depth", "pose"}:
         if not _optional_available(kind):
             raise ValueError(_optional_reason(kind))
-        # Placeholder for the optional heavy backends (worker phase); the
-        # availability gate above guarantees this branch is unreachable until
-        # the extras declare a real model in the compatibility matrix.
-        raise ValueError(f"El backend de {kind} aún no está integrado en esta fase.")
+        return _run_guide_worker(kind, data), "image/png"
     raise ValueError(f"Tipo de guía desconocido: {kind}")

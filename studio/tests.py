@@ -3109,6 +3109,120 @@ class TaxonomyTests(StudioTestBase):
         self.assertIn("age_child", rejected.json()["error"])
 
 
+class GuideBackendTests(StudioTestBase):
+    def _depth_model(self):
+        (Path(settings.STUDIO_CONFIG_DIR) / "depth_model.onnx").write_bytes(b"fake-depth-model")
+
+    def test_availability_when_extras_present_and_depth_model_missing(self):
+        from .services import guides
+
+        with patch("studio.services.guides._module_available", return_value=True):
+            by_kind = {item["kind"]: item for item in guides.guide_availability()["guides"]}
+        self.assertFalse(by_kind["depth"]["available"])
+        self.assertIn("modelo ONNX de profundidad", by_kind["depth"]["reason"])
+        self.assertTrue(by_kind["pose"]["available"])
+        self.assertEqual(by_kind["pose"]["reason"], "")
+        self._depth_model()
+        with patch("studio.services.guides._module_available", return_value=True):
+            by_kind = {item["kind"]: item for item in guides.guide_availability()["guides"]}
+        self.assertTrue(by_kind["depth"]["available"])
+        self.assertEqual(by_kind["depth"]["reason"], "")
+
+    def test_build_guide_runs_worker_for_depth_and_pose(self):
+        from .services import guides
+
+        self._depth_model()
+        buffer = io.BytesIO()
+        Image.new("RGB", (8, 8), (90, 120, 150)).save(buffer, format="PNG")
+        image_bytes = buffer.getvalue()
+        calls = []
+
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            output_path = command[command.index("--output") + 1]
+            Path(output_path).write_bytes(b"fake-png-bytes")
+            return Mock(returncode=0, stdout='{"ok": true}', stderr="")
+
+        with patch("studio.services.guides._module_available", return_value=True), patch(
+            "studio.services.guides.subprocess.run", side_effect=fake_run
+        ):
+            depth_bytes, mime = guides.build_guide("depth", image_bytes)
+            pose_bytes, pose_mime = guides.build_guide("pose", image_bytes)
+        self.assertEqual(depth_bytes, b"fake-png-bytes")
+        self.assertEqual(mime, "image/png")
+        self.assertEqual(pose_bytes, b"fake-png-bytes")
+        self.assertEqual(pose_mime, "image/png")
+        self.assertEqual(calls[0][2], "studio_guide")
+        self.assertEqual(calls[0][calls[0].index("--kind") + 1], "depth")
+        self.assertEqual(calls[1][calls[1].index("--kind") + 1], "pose")
+        for command in calls:
+            input_path = command[command.index("--image") + 1]
+            output_path = command[command.index("--output") + 1]
+            self.assertFalse(Path(input_path).exists())
+            self.assertFalse(Path(output_path).exists())
+
+    def test_build_guide_reports_worker_error(self):
+        from .services import guides
+
+        self._depth_model()
+        with patch("studio.services.guides._module_available", return_value=True), patch(
+            "studio.services.guides.subprocess.run",
+            return_value=Mock(returncode=1, stdout="", stderr="CommandError: No se detectó una pose humana en la imagen.\n"),
+        ):
+            with self.assertRaises(ValueError) as context:
+                guides.build_guide("pose", b"img")
+        self.assertIn("pose humana", str(context.exception))
+
+    def test_run_depth_maps_values_to_grayscale_image(self):
+        from .services import guides_runtime
+
+        self._depth_model()
+        buffer = io.BytesIO()
+        Image.new("RGB", (4, 4), (128, 128, 128)).save(buffer, format="PNG")
+
+        class FakeArray:
+            def __init__(self, data):
+                self._data = list(data)
+
+            def reshape(self, *shape):
+                return self
+
+            def tolist(self):
+                return list(self._data)
+
+        class FakeNumpy:
+            float32 = float
+
+            def asarray(self, value, dtype=None):
+                return FakeArray(value)
+
+        class FakeSession:
+            def __init__(self, path, providers=None):
+                self.path = path
+
+            def get_inputs(self):
+                return [Mock(name="pixels")]
+
+            def run(self, output_names, feed):
+                return [[index / 63.0 for index in range(64)]]
+
+        fake_ort = types.SimpleNamespace(InferenceSession=FakeSession)
+        with patch.dict(sys.modules, {"numpy": FakeNumpy(), "onnxruntime": fake_ort}):
+            png = guides_runtime.run_depth(buffer.getvalue(), size=8)
+        with Image.open(io.BytesIO(png)) as result:
+            self.assertEqual(result.size, (4, 4))
+            self.assertEqual(result.mode, "L")
+
+    def test_studio_guide_check_command(self):
+        from io import StringIO
+
+        output = StringIO()
+        call_command("studio_guide", "--check", stdout=output)
+        payload = json.loads(output.getvalue())
+        self.assertIn("guides", payload)
+        self.assertEqual([item["kind"] for item in payload["guides"]], ["edges", "depth", "pose"])
+
+
 class TaggerBackendTests(StudioTestBase):
     def _install_fake_model(self):
         base = Path(settings.STUDIO_CONFIG_DIR)

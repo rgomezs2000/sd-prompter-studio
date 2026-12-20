@@ -23,8 +23,11 @@
 # numpy        # se instala con onnxruntime; se lista para claridad
 #   Modelo ONNX: define STUDIO_TAGGER_MODEL o coloca data/config/tagger_model.onnx
 #   Etiquetas: data/config/tagger_labels.csv (formato WD14 selected_tags.csv) o .json/.txt
-# Profundidad, pose y describer: pendientes de su worker/modelo opcional; el
-# núcleo sigue funcionando con el mapa de bordes Sobel y el VLM externo.
+# Mapas de profundidad y pose en worker separado (`manage.py studio_guide`):
+# onnxruntime  # mapa de profundidad: modelo ONNX (STUDIO_DEPTH_MODEL o
+#              # data/config/depth_model.onnx) + numpy
+# mediapipe    # mapa de pose (MediaPipe Pose) + numpy
+# El mapa de bordes Sobel y el VLM externo siguen disponibles sin extras.
 
 # --- Herramientas auxiliares ----------------------------------------------
 # pyngrok      # túnel alternativo vía ngrok (requiere tu authtoken)
