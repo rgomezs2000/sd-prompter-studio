@@ -115,9 +115,13 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "same-origin"
 
 if not DEBUG:
-    SESSION_COOKIE_SECURE = True
-    CSRF_COOKIE_SECURE = True
-    SECURE_SSL_REDIRECT = os.environ.get("STUDIO_HTTPS_REDIRECT", "1").lower() not in {"0", "false", "no"}
+    _https_redirect = os.environ.get("STUDIO_HTTPS_REDIRECT", "1").lower() not in {"0", "false", "no"}
+    _secure_cookies = os.environ.get(
+        "STUDIO_SECURE_COOKIES", "1" if _https_redirect else "0"
+    ).lower() not in {"0", "false", "no"}
+    SECURE_SSL_REDIRECT = _https_redirect
+    SESSION_COOKIE_SECURE = _secure_cookies
+    CSRF_COOKIE_SECURE = _secure_cookies
 
 # TLS-terminating reverse proxies should set STUDIO_PROXY_SSL=1 so Django can
 # see HTTPS and SECURE_SSL_REDIRECT does not loop.

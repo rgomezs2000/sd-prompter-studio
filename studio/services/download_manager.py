@@ -15,10 +15,13 @@ the partial file is discarded and the download restarts safely.
 
 from __future__ import annotations
 
+import copy
+import os
 import re
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -179,6 +182,9 @@ class DownloadManager:
         self._last_progress_persist = 0.0
         self._desired_cache = (0.0, 1)
         self._load_jobs(shift_interrupted=self.threaded)
+        self._baseline: dict[str, dict] = {
+            job_id: copy.deepcopy(job) for job_id, job in self.jobs.items()
+        }
         if self.threaded:
             self._start_queued_jobs()
 
@@ -236,6 +242,7 @@ class DownloadManager:
             if isinstance(item, dict) and item.get("id")
             for job in [self._normalize_job_item(item)]
         }
+        self._baseline = {job_id: copy.deepcopy(job) for job_id, job in self.jobs.items()}
 
     def _recover_stale_locked(self) -> None:
         """Recover jobs abandoned by a dead queue worker (web-side only)."""
@@ -577,13 +584,99 @@ class DownloadManager:
         public["can_retry"] = job.get("status") in {"error", "interrupted", "canceled"}
         return public
 
+    @contextmanager
+    def _queue_file_lock(self):
+        """Cross-process lock for read-merge-write of ``queue.json``."""
+        lock_path = self.queue_path.with_name(self.queue_path.name + ".lock")
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(lock_path, "a+b")
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                deadline = time.monotonic() + 10
+                while True:
+                    try:
+                        handle.seek(0)
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError:
+                        if time.monotonic() > deadline:
+                            raise
+                        time.sleep(0.01)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            yield
+        finally:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            handle.close()
+
     def _persist_locked(self, *, force: bool = False) -> None:
         now = time.monotonic()
         if not force and self._last_progress_persist and now - self._last_progress_persist < 0.5:
             return
         self.queue_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"version": QUEUE_VERSION, "jobs": list(self.jobs.values())}
-        write_json(self.queue_path, payload)
+        # Single-process mode: this manager is the only writer.
+        if self.threaded and not self.external_controls:
+            write_json(self.queue_path, {"version": QUEUE_VERSION, "jobs": list(self.jobs.values())})
+            self._baseline = {job_id: copy.deepcopy(job) for job_id, job in self.jobs.items()}
+            self._last_progress_persist = now
+            return
+        # Worker mode: both the web process and the queue worker write
+        # queue.json.  Merge under a file lock so a stale in-memory snapshot
+        # never drops jobs created by the other process (lost-update bug) and
+        # fields owned by the other side survive.  Only keys that changed since
+        # our last baseline are applied over the on-disk job.
+        with self._queue_file_lock():
+            raw = read_json(self.queue_path, {"jobs": []})
+            items = raw.get("jobs", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+            if not isinstance(items, list):
+                items = []
+            merged: dict[str, dict] = {}
+            for item in items:
+                if isinstance(item, dict) and item.get("id"):
+                    job_id = str(item["id"])
+                    merged[job_id] = self._normalize_job_item(item)
+            for job_id, local_job in self.jobs.items():
+                disk_job = merged.get(job_id)
+                if disk_job is None:
+                    merged[job_id] = copy.deepcopy(local_job)
+                    continue
+                base = self._baseline.get(job_id)
+                result = copy.deepcopy(disk_job)
+                if base is None:
+                    result.update(copy.deepcopy(local_job))
+                else:
+                    for key, value in local_job.items():
+                        if key not in base or base.get(key) != value:
+                            result[key] = copy.deepcopy(value)
+                    for key in list(base.keys()):
+                        if key not in local_job:
+                            result.pop(key, None)
+                merged[job_id] = result
+            write_json(self.queue_path, {"version": QUEUE_VERSION, "jobs": list(merged.values())})
+        # Keep object identity for worker threads that hold job references.
+        for job_id, merged_job in merged.items():
+            local = self.jobs.get(job_id)
+            if local is None:
+                self.jobs[job_id] = merged_job
+            else:
+                local.clear()
+                local.update(merged_job)
+        self._baseline = {job_id: copy.deepcopy(job) for job_id, job in self.jobs.items()}
         self._last_progress_persist = now
 
     def _desired_concurrency(self) -> int:

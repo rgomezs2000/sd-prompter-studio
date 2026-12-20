@@ -1337,6 +1337,27 @@ class DownloadQueueWorkerModeTests(StudioTestBase):
         self.assertEqual(listed[0]["status"], "done")
         self.assertEqual(listed[0]["asset_id"], finished["asset_id"])
 
+    def test_worker_persist_keeps_web_jobs_not_yet_adopted(self):
+        data = b"q" * (64 * 1024)
+        store = _FakeDownloadStore(data)
+        web = self._web_manager()
+        worker = self._worker_manager()
+        with patch("studio.services.download_manager._validate_download_url", return_value=None), patch(
+            "studio.services.download_manager._open_download", side_effect=store.open
+        ):
+            job1 = web.enqueue("https://example.test/merge_one.safetensors", asset_type="lora")
+            worker.refresh_external_state()
+            done = worker.wait_for_job(job1["id"], timeout=15)
+            self.assertEqual(done["status"], "done", done)
+            job2 = web.enqueue("https://example.test/merge_two.safetensors", asset_type="lora")
+            # A stale worker snapshot must merge with the queue instead of dropping job2.
+            worker._persist_locked(force=True)
+            raw = json.loads(worker.queue_path.read_text(encoding="utf-8"))
+            self.assertIn(job2["id"], {item["id"] for item in raw["jobs"]})
+            worker.refresh_external_state()
+            finished = worker.wait_for_job(job2["id"], timeout=15)
+            self.assertEqual(finished["status"], "done", finished)
+
     def test_web_pause_cancel_and_resume_reach_the_worker(self):
         data = b"0123456789abcdef" * 65536  # 1 MiB
         store = _FakeDownloadStore(data, delay=0.01)
