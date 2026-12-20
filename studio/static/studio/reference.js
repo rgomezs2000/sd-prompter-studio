@@ -281,6 +281,7 @@
   function clearAnalysis() {
     resetResultState();
     clearCropRect();
+    clearGuideOverlay();
     var input = byId("reference-file");
     if (input) input.value = "";
     var preview = byId("reference-preview-img");
@@ -301,6 +302,7 @@
     }
     resetResultState();
     clearCropRect();
+    clearGuideOverlay();
     if (!file) {
       var oldPreview = byId("reference-preview-img");
       var oldWrap = byId("reference-preview-wrap");
@@ -452,6 +454,97 @@
     event.preventDefault();
   }
 
+  // ---------------------------------------------------------------------
+  // Guide layers (edge map always available; depth/pose need extras)
+  // ---------------------------------------------------------------------
+
+  var guideUrl = null;
+
+  function clearGuideOverlay() {
+    if (guideUrl) {
+      window.URL.revokeObjectURL(guideUrl);
+      guideUrl = null;
+    }
+    var overlay = byId("reference-guide-overlay");
+    if (overlay) {
+      overlay.src = "";
+      overlay.classList.add("d-none");
+    }
+    var controls = byId("reference-guide-controls");
+    if (controls) controls.classList.add("d-none");
+  }
+
+  function applyGuideVisibility() {
+    var overlay = byId("reference-guide-overlay");
+    var show = byId("reference-guide-show");
+    var opacity = byId("reference-guide-opacity");
+    if (!overlay || !overlay.src) return;
+    overlay.classList.toggle("d-none", !(show && show.checked));
+    if (opacity) overlay.style.opacity = String(Number(opacity.value || 60) / 100);
+  }
+
+  async function runGuide(kind) {
+    var input = byId("reference-file");
+    if (!input || !input.files || !input.files.length) {
+      notifyError(T("reference.image_required", "Choose an image first."));
+      return;
+    }
+    var button = byId("guide-" + kind);
+    setBusy(button, true);
+    try {
+      var form = new FormData();
+      form.append("image", input.files[0]);
+      form.append("kind", kind);
+      var response = await fetch(window.STUDIO.urls.referenceGuides, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "X-CSRFToken": window.Studio.getCookie("csrftoken") },
+        body: form
+      });
+      if (!response.ok) {
+        var data = {};
+        try { data = await response.json(); } catch (error) { data = {}; }
+        throw new Error(data.error || ("HTTP " + response.status));
+      }
+      var blob = await response.blob();
+      clearGuideOverlay();
+      guideUrl = URL.createObjectURL(blob);
+      var overlay = byId("reference-guide-overlay");
+      if (overlay) {
+        overlay.src = guideUrl;
+        overlay.classList.remove("d-none");
+      }
+      var controls = byId("reference-guide-controls");
+      if (controls) controls.classList.remove("d-none");
+      applyGuideVisibility();
+    } catch (error) {
+      notifyError(T("reference.guide_error", "Could not generate the guide layer."), error.message);
+    } finally {
+      setBusy(button, false);
+    }
+  }
+
+  async function loadGuideAvailability() {
+    try {
+      var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.referenceGuidesAvailability);
+      var byKind = {};
+      (data.guides || []).forEach(function (guide) { byKind[guide.kind] = guide; });
+      [["depth", "guide-depth"], ["pose", "guide-pose"]].forEach(function (entry) {
+        var button = byId(entry[1]);
+        var guide = byKind[entry[0]];
+        if (!button || !guide) return;
+        button.disabled = !guide.available;
+        if (!guide.available) button.title = guide.reason || "";
+      });
+      var status = byId("reference-guide-availability");
+      if (status) {
+        status.textContent = T("reference.guide_availability", "Edge map is generated locally; depth and pose require the optional extras (see requirements-extra.txt).");
+      }
+    } catch (error) {
+      // Availability panel simply stays in its default state.
+    }
+  }
+
   function setup() {
     var fileInput = byId("reference-file");
     if (fileInput) fileInput.addEventListener("change", onFileChange);
@@ -459,6 +552,17 @@
     if (local) local.addEventListener("click", function () { analyze(false); });
     var external = byId("analyze-external");
     if (external) external.addEventListener("click", function () { analyze(true); });
+    var edges = byId("guide-edges");
+    if (edges) edges.addEventListener("click", function () { runGuide("edges"); });
+    var depth = byId("guide-depth");
+    if (depth) depth.addEventListener("click", function () { runGuide("depth"); });
+    var pose = byId("guide-pose");
+    if (pose) pose.addEventListener("click", function () { runGuide("pose"); });
+    var guideShow = byId("reference-guide-show");
+    if (guideShow) guideShow.addEventListener("change", applyGuideVisibility);
+    var guideOpacity = byId("reference-guide-opacity");
+    if (guideOpacity) guideOpacity.addEventListener("input", applyGuideVisibility);
+    loadGuideAvailability();
     var analyzeCrop = byId("analyze-crop");
     if (analyzeCrop) analyzeCrop.addEventListener("click", function () { analyze(false); });
     var clearCrop = byId("clear-crop");

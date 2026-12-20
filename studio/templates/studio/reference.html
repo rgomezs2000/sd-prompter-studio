@@ -21,12 +21,18 @@
         <div class="mt-3 d-none" id="reference-preview-wrap">
           <div class="reference-stage" id="reference-preview-stage">
             <img class="img-fluid rounded border w-100 studio-zoomable" id="reference-preview-img" alt="{% tr "reference.preview_alt" %}">
+            <img class="reference-guide-overlay d-none" id="reference-guide-overlay" alt="{% tr "reference.guide_overlay" %}">
             <div class="reference-crop-box d-none" id="reference-crop-box"><span class="reference-crop-handle" id="reference-crop-handle" aria-hidden="true"></span></div>
           </div>
           <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
             <span class="small text-body-secondary d-none" id="reference-crop-info"></span>
             <button class="btn btn-sm btn-accent d-none" id="analyze-crop" type="button"><i class="bi bi-crop me-1"></i>{% tr "reference.analyze_crop" %}</button>
             <button class="btn btn-sm btn-outline-danger d-none" id="clear-crop" type="button"><i class="bi bi-x-lg me-1"></i>{% tr "reference.clear_crop" %}</button>
+            <span class="small text-body-secondary d-none" id="reference-guide-controls">
+              <span class="form-check form-switch d-inline-block me-2"><input class="form-check-input" type="checkbox" id="reference-guide-show" checked><label class="form-check-label" for="reference-guide-show">{% tr "reference.guide_show" %}</label></span>
+              <label class="form-label small d-inline-block me-1" for="reference-guide-opacity">{% tr "reference.guide_opacity" %}</label>
+              <input type="range" class="form-range d-inline-block" id="reference-guide-opacity" min="10" max="100" value="60" style="width: 7rem;">
+            </span>
           </div>
           <p class="small text-body-secondary mt-2 mb-0">{% tr "reference.crop_hint" %}</p>
         </div>
@@ -40,6 +46,13 @@
           <button class="btn btn-accent" type="button" id="analyze-local"><i class="bi bi-search me-1"></i>{% tr "reference.analyze_local" %}</button>
           <button class="btn btn-outline-warning" type="button" id="analyze-external" {% if not vision_configured %}disabled{% endif %}><i class="bi bi-cloud-arrow-up me-1"></i>{% tr "reference.analyze_external" %}</button>
         </div>
+        <div class="studio-section-title small mt-3">{% tr "reference.guides" %}</div>
+        <div class="d-flex flex-wrap gap-2">
+          <button class="btn btn-sm btn-outline-accent" type="button" id="guide-edges"><i class="bi bi-border-width me-1"></i>{% tr "reference.guide_edges" %}</button>
+          <button class="btn btn-sm btn-outline-secondary" type="button" id="guide-depth" disabled><i class="bi bi-layers me-1"></i>{% tr "reference.guide_depth" %}</button>
+          <button class="btn btn-sm btn-outline-secondary" type="button" id="guide-pose" disabled><i class="bi bi-person-bounding-box me-1"></i>{% tr "reference.guide_pose" %}</button>
+        </div>
+        <p class="small text-body-secondary mt-2 mb-0" id="reference-guide-availability"></p>
         <p class="small text-body-secondary mt-2 mb-0" id="reference-vision-status">
           {% if vision_configured %}{% tr "reference.vision_ready" %}{% else %}{% tr "reference.vision_not_configured" %}{% endif %}
         </p>

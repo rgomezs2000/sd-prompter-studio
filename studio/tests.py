@@ -2269,6 +2269,8 @@ class ReferenceAnalysisTests(StudioTestBase):
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "reference-file")
         self.assertContains(page, "reference-preview-stage")
+        self.assertContains(page, "guide-edges")
+        self.assertContains(page, "reference-guide-overlay")
         uploaded = SimpleUploadedFile("reference.png", self._gradient_image(), content_type="image/png")
         response = self.client.post("/api/reference/analyze/", {"image": uploaded, "use_external": "0"})
         self.assertEqual(response.status_code, 200, response.content)
@@ -2278,6 +2280,58 @@ class ReferenceAnalysisTests(StudioTestBase):
         self.assertEqual(data["heuristics"]["metrics"]["width"], 240)
         self.assertEqual(data["heuristics"]["metrics"]["orientation"], "portrait")
         self.assertIn("pal_warm", {item["option_id"] for item in data["heuristics"]["suggestions"]})
+
+    def _shapes_image(self) -> bytes:
+        image = Image.new("RGB", (200, 100), (255, 255, 255))
+        pixels = image.load()
+        for y in range(30, 70):
+            for x in range(60, 140):
+                pixels[x, y] = (0, 0, 0)
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    def test_edge_map_guide_is_deterministic_png(self):
+        from .services.guides import build_edge_map
+
+        payload = self._shapes_image()
+        first = build_edge_map(payload)
+        second = build_edge_map(payload)
+        self.assertEqual(first, second)
+        image = Image.open(io.BytesIO(first))
+        self.assertEqual(image.format, "PNG")
+        self.assertEqual(image.size, (200, 100))
+        values = set(image.convert("L").getdata())
+        self.assertGreater(len(values), 1)  # edges present, background black
+        self.assertIn(255, values)
+
+    def test_guide_availability_reports_optional_kinds(self):
+        from .services.guides import guide_availability
+
+        availability = guide_availability()
+        by_kind = {item["kind"]: item for item in availability["guides"]}
+        self.assertTrue(by_kind["edges"]["available"])
+        self.assertFalse(by_kind["depth"]["available"])
+        self.assertFalse(by_kind["pose"]["available"])
+        self.assertIn("requirements-extra.txt", by_kind["depth"]["reason"])
+
+    def test_guides_api_edges_and_unavailable_kinds(self):
+        uploaded = SimpleUploadedFile("reference.png", self._shapes_image(), content_type="image/png")
+        response = self.client.post("/api/reference/guides/", {"image": uploaded, "kind": "edges"})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response["Content-Type"], "image/png")
+        Image.open(io.BytesIO(response.content)).verify()
+        uploaded2 = SimpleUploadedFile("reference.png", self._gradient_image(), content_type="image/png")
+        depth = self.client.post("/api/reference/guides/", {"image": uploaded2, "kind": "depth"})
+        self.assertEqual(depth.status_code, 400)
+        self.assertEqual(depth.json()["code"], "guide_unavailable")
+        uploaded3 = SimpleUploadedFile("reference.png", self._gradient_image(), content_type="image/png")
+        unknown = self.client.post("/api/reference/guides/", {"image": uploaded3, "kind": "bogus"})
+        self.assertEqual(unknown.status_code, 400)
+        self.assertEqual(unknown.json()["code"], "guide_unavailable")
+        availability = self.client.get("/api/reference/guides/availability/")
+        self.assertEqual(availability.status_code, 200)
+        self.assertTrue(availability.json()["ok"])
 
     def test_reference_analyze_crop_changes_metrics(self):
         image = Image.new("RGB", (200, 100))

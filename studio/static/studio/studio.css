@@ -63,6 +63,17 @@ img.studio-zoomable {
   touch-action: none;
 }
 
+.reference-guide-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  opacity: 0.6;
+}
+
 .reference-crop-box {
   position: absolute;
   border: 2px dashed var(--studio-accent);

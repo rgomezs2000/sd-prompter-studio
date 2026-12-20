@@ -39,6 +39,7 @@ from .services.conversion import convert_prompt
 from .services.diagnosis import diagnose_upload, get_diagnosis, re_safe
 from .services.download_manager import get_download_manager
 from .services.exporter import ExportBlockedError, export_project_zip
+from .services.guides import build_guide, guide_availability
 from .services.hardware import hardware_report, low_memory_active
 from .services.hub import download_url, provider_list, register_local_path, resolve_provider_download, search_provider
 from .services.i18n import available_languages
@@ -47,7 +48,7 @@ from .services.pages import normalize_pages
 from .services.parser import estimate_tokens
 from .services.profile_overrides import apply_profile_overrides, normalize_profile_overrides
 from .services.profiles import PROFILE_MAP, interface_list, profile_list
-from .services.reference_analysis import analysis_configured, analyze_image_bytes, parse_crop
+from .services.reference_analysis import MAX_IMAGE_BYTES, analysis_configured, analyze_image_bytes, parse_crop
 from .services.regions import normalize_regions
 from .services.repositories import fetch_repository, repository_tool_status
 from .services.safety import (
@@ -758,6 +759,30 @@ def api_reference_analyze(request):
         crop=crop,
     )
     return JsonResponse({"ok": True, **result, "vision_configured": analysis_configured()})
+
+
+@require_POST
+@json_api(("POST",))
+def api_reference_guides(request):
+    uploaded = request.FILES.get("image")
+    if not uploaded:
+        raise ValueError("Sube una imagen de referencia para generar la capa de guía.")
+    if uploaded.size and uploaded.size > MAX_IMAGE_BYTES:
+        raise ValueError("La imagen supera el límite de 64 MB para guías.")
+    kind = str(request.POST.get("kind") or "edges").strip().lower()
+    try:
+        content, mime = build_guide(kind, uploaded.read())
+    except ValueError as exc:
+        return api_error(str(exc), 400, code="guide_unavailable")
+    response = HttpResponse(content, content_type=mime)
+    response["Content-Disposition"] = f'attachment; filename="{kind}_guide.png"'
+    return response
+
+
+@require_GET
+@json_api(("GET",))
+def api_reference_guides_availability(request):
+    return JsonResponse({"ok": True, **guide_availability()})
 
 
 @require_POST

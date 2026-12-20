@@ -47,6 +47,8 @@ urlpatterns = [
     path("api/diagnostics/<str:image_id>/", api_views.api_diagnosis_get, name="api_diagnosis_get"),
     path("api/diagnostics/<str:image_id>/image/", api_views.api_diagnosis_image, name="api_diagnosis_image"),
     path("api/reference/analyze/", api_views.api_reference_analyze, name="api_reference_analyze"),
+    path("api/reference/guides/", api_views.api_reference_guides, name="api_reference_guides"),
+    path("api/reference/guides/availability/", api_views.api_reference_guides_availability, name="api_reference_guides_availability"),
     path("api/reference/apply/", api_views.api_reference_apply, name="api_reference_apply"),
     # Hub / assets
     path("api/hub/providers/", api_views.api_hub_providers, name="api_hub_providers"),
