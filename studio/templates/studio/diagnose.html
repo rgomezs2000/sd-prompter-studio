@@ -1,0 +1,60 @@
+{% extends "studio/base.html" %}
+{% load static studio_tags %}
+{% block title %}{% tr "diagnose.title" %} · {% tr "app.name" %}{% endblock %}
+{% block content %}
+<div class="studio-page-head">
+  <div>
+    <h1>{% tr "diagnose.title" %}</h1>
+    <p>{% tr "diagnose.subtitle" %}</p>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-xl-5">
+    <div class="studio-card">
+      <div class="card-header"><i class="bi bi-upload me-1"></i>{% tr "diagnose.image" %}</div>
+      <div class="card-body">
+        <div class="mb-3">
+          <label class="form-label" for="diagnose-file">{% tr "diagnose.image" %}</label>
+          <input class="form-control" type="file" id="diagnose-file" accept="image/*">
+        </div>
+        <div class="mb-3 d-none" id="diagnose-preview-wrap">
+          <img class="img-fluid rounded border" id="diagnose-preview" alt="Preview">
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="diagnose-recipe">{% tr "diagnose.recipe" %}</label>
+          <textarea class="form-control" id="diagnose-recipe" rows="3" placeholder="Steps: 20, Sampler: Euler a, CFG scale: 7"></textarea>
+        </div>
+        <button class="btn btn-accent" type="button" id="run-diagnosis"><i class="bi bi-activity me-1"></i>{% tr "diagnose.run" %}</button>
+        <div id="diagnose-message" class="mt-3"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-xl-7">
+    <div class="studio-card">
+      <div class="card-header"><i class="bi bi-clipboard-pulse me-1"></i>{% tr "diagnose.findings" %}</div>
+      <div class="card-body">
+        <div id="diagnose-empty" class="text-body-secondary">{% tr "diagnose.no_findings" %}</div>
+        <div id="diagnose-result" class="d-none">
+          <div class="d-flex flex-wrap gap-2 mb-3" id="diagnose-badges"></div>
+          <div id="diagnose-findings"></div>
+          <div class="accordion mt-3" id="diagnose-details">
+            <div class="accordion-item">
+              <h2 class="accordion-header"><button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#diagnose-technical">{% tr "diagnose.technical" %}</button></h2>
+              <div id="diagnose-technical" class="accordion-collapse collapse" data-bs-parent="#diagnose-details"><div class="accordion-body"><pre class="result-panel mb-0" id="diagnose-technical-pre"></pre></div></div>
+            </div>
+            <div class="accordion-item">
+              <h2 class="accordion-header"><button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#diagnose-settings-panel">{% tr "diagnose.settings" %}</button></h2>
+              <div id="diagnose-settings-panel" class="accordion-collapse collapse" data-bs-parent="#diagnose-details"><div class="accordion-body"><pre class="result-panel mb-0" id="diagnose-settings-pre"></pre></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block page_scripts %}
+<script src="{% static 'studio/diagnose.js' %}"></script>
+{% endblock %}

@@ -1,0 +1,128 @@
+{% extends "studio/base.html" %}
+{% load static studio_tags %}
+{% block title %}{% tr "dashboard.title" %} · {% tr "app.name" %}{% endblock %}
+{% block content %}
+<div class="studio-page-head">
+  <div>
+    <h1>{% tr "dashboard.title" %}</h1>
+    <p>{% tr "dashboard.subtitle" %}</p>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <button class="btn btn-accent" data-bs-toggle="modal" data-bs-target="#new-project-modal">
+      <i class="bi bi-plus-lg me-1"></i>{% tr "nav.new_project" %}
+    </button>
+    <a class="btn btn-outline-secondary" href="{% url 'studio:hub' %}"><i class="bi bi-box-seam me-1"></i>{% tr "nav.hub" %}</a>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-12 col-md-4">
+    <div class="studio-card p-3 h-100">
+      <div class="studio-section-title"><i class="bi bi-folder2-open me-1"></i>{% tr "dashboard.title" %}</div>
+      <div class="display-6 fw-semibold">{{ projects|length }}</div>
+      <div class="text-body-secondary small">{% tr "dashboard.projects_saved" %}</div>
+    </div>
+  </div>
+  <div class="col-12 col-md-4">
+    <div class="studio-card p-3 h-100">
+      <div class="studio-section-title"><i class="bi bi-cpu me-1"></i>{% tr "dashboard.hardware" %}</div>
+      <div class="fw-semibold">{{ hardware.os }} · {{ hardware.machine }}</div>
+      <div class="text-body-secondary small">{{ hardware.ram.total_gb|default:"?" }} GB RAM · {{ hardware.cpu_count }} CPU</div>
+      <div class="small mt-1">{% for device in hardware.supported_devices %}<span class="badge text-bg-secondary me-1">{{ device }}</span>{% endfor %}</div>
+    </div>
+  </div>
+  <div class="col-12 col-md-4">
+    <div class="studio-card p-3 h-100">
+      <div class="studio-section-title"><i class="bi bi-database-slash me-1"></i>{% tr "dashboard.local_only" %}</div>
+      <div class="fw-semibold">{% tr "dashboard.local_only_value" %}</div>
+      <div class="text-body-secondary small">{% tr "dashboard.local_only_hint" %}</div>
+      {% if low_memory_active %}<span class="badge text-bg-warning mt-2"><i class="bi bi-memory me-1"></i>{% tr "dashboard.low_memory" %}</span>{% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="studio-card overflow-hidden">
+  <div class="card-body">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+      <h2 class="h5 mb-0">{% tr "dashboard.table_title" %}</h2>
+      <a class="btn btn-sm btn-outline-secondary" href="{% url 'studio:settings' %}"><i class="bi bi-gear me-1"></i>{% tr "nav.settings" %}</a>
+    </div>
+    {% if projects %}
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0" id="projects-table">
+        <thead>
+          <tr>
+            <th>{% tr "project.title" %}</th>
+            <th>{% tr "project.profile" %}</th>
+            <th>{% tr "project.content_mode" %}</th>
+            <th>{% tr "dashboard.characters" %}</th>
+            <th>{% tr "dashboard.updated" %}</th>
+            <th class="text-end">{% tr "common.actions" %}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for project in projects %}
+          <tr>
+            <td><a class="fw-semibold text-decoration-none" href="{% url 'studio:project' project.id %}">{{ project.title }}</a></td>
+            <td><code>{{ project.profile }}</code></td>
+            <td>
+              {% if project.content_mode == "nsfw" %}
+                <span class="badge text-bg-danger">{% tr "project.nsfw" %}</span>
+              {% else %}
+                <span class="badge text-bg-success">{% tr "project.sfw" %}</span>
+              {% endif %}
+            </td>
+            <td>{{ project.character_count }}</td>
+            <td data-order="{{ project.updated_at }}">{{ project.updated_at }}</td>
+            <td class="text-end text-nowrap">
+              <a class="btn btn-sm btn-outline-secondary" href="{% url 'studio:project' project.id %}"><i class="bi bi-pencil-square"></i></a>
+              <button class="btn btn-sm btn-outline-danger" data-delete-project="{{ project.id }}" data-project-title="{{ project.title }}" title="{% tr "common.delete" %}"><i class="bi bi-trash"></i></button>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="text-center py-5">
+      <i class="bi bi-stars display-6 text-body-secondary"></i>
+      <p class="mt-2 mb-2">{% tr "dashboard.empty" %}</p>
+      <button class="btn btn-accent" data-bs-toggle="modal" data-bs-target="#new-project-modal"><i class="bi bi-plus-lg me-1"></i>{% tr "nav.new_project" %}</button>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="modal fade" id="new-project-modal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form class="modal-content" id="new-project-form">
+      {% csrf_token %}
+      <div class="modal-header">
+        <h2 class="modal-title h5">{% tr "nav.new_project" %}</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{% tr "common.close" %}"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3">
+          <label class="form-label" for="new-project-title">{% tr "dashboard.new_title" %}</label>
+          <input class="form-control" id="new-project-title" maxlength="120" required value="{% tr "dashboard.default_project_title" %}">
+        </div>
+        <div class="mb-2">
+          <label class="form-label" for="new-project-profile">{% tr "project.profile" %}</label>
+          <select class="form-select" id="new-project-profile">
+            {% for profile in profiles %}
+              <option value="{{ profile.id }}" {% if profile.id == studio_settings.default_profile %}selected{% endif %}>{{ profile.label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{% tr "common.cancel" %}</button>
+        <button type="submit" class="btn btn-accent">{% tr "dashboard.create" %}</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+{% block page_scripts %}
+<script src="{% static 'studio/dashboard.js' %}"></script>
+{% endblock %}

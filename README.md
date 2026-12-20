@@ -1,1 +1,145 @@
-# sd-prompter-studio
+# SD Prompter Studio
+
+Herramienta privada de autoría de prompts y recetas para familias Stable Diffusion, implementada con Django, sin base de datos y sin login. No genera imágenes ni sustituye a Forge, A1111, SwarmUI o ComfyUI.
+
+El documento funcional completo es [docs/BRIEF.md](docs/BRIEF.md) (brief v1.14). El estado de la implementación y las fases pendientes están en [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md).
+
+## Estado actual del repositorio
+
+La versión de desarrollo **0.1.0** ya es ejecutable. Incluye:
+
+- Compilador de proyectos a prompts positivos y negativos con perfiles de modelo: SD 1.5, SDXL, Illustrious, Pony, Animagine, NoobAI-XL, SD 3/3.5, FLUX, Qwen-Image y Anima.
+- **Overrides de perfil por proyecto**: dialecto, tags de calidad, negativos por defecto, frase NL de calidad, límite de tokens, rango de pesos y prefijo de artista. Se validan en la API, se fusionan sobre el perfil en el compilador y viajan en el proyecto/exportación.
+- **Overrides de perfil por checkpoint**: desde el catálogo del Hub se pueden guardar overrides seleccionando cada campo; se aplican automáticamente cuando el `checkpoint` de un proyecto coincide con el asset. Los overrides del proyecto tienen prioridad.
+- Taxonomía de escena y personajes, multi-personaje, conteos, identidad, pesos por control, LoRA/embedding en la receta, `BREAK` por perfil/interfaz y diagnóstico de presupuesto de tokens (estimado, sin truncado silencioso).
+- Conversión bidireccional de prompts entre perfiles e interfaces (A1111/Forge, SwarmUI y texto limitado de ComfyUI), con informe de cambios y pérdidas.
+- Importación de prompts y de `infotext`/PNG de A1111 para revisar, limpiar duplicados y aplicar al proyecto.
+- Editor de proyecto con superficie interactiva de opciones, silueta con zonas, capas arrastrables, lista de capas, mover/redimensionar/rotar/duplicar, deshacer y rehacer.
+- Hub local: carga de archivos, registro de archivos locales autorizados, descarga directa por URL con **cola persistente** (progreso, pausa, reanudación con `Range`, cancelación y reintento), catálogo con metadatos/SAFETENSORS, previsualizaciones y búsqueda en APIs oficiales de CivitAI, Hugging Face, GitHub e Internet Archive.
+- Hub de repositorios: importación de repositorios **Mercurial (Hg)** y **Subversion (SVN)** autorizados por URL HTTP(S), con revisión opcional, catálogo de nuevos/duplicados/omitidos y sin ejecutar código del repositorio. Solo se incorporan extensiones de modelo/asset reconocidas.
+- Configuración sin cuenta: idioma (ES/EN + packs), temas, estilo de prompt por defecto, rutas, Hub, tokens de proveedores en archivo separado, rendimiento, contenido, respaldo de preferencias y **editor JSON versionado de la taxonomía** (controles de escena/personaje).
+- La taxonomía personalizada vive en `data/config/taxonomy.json`; se valida al guardar y no permite quitar los IDs de seguridad `age_child`/`age_teen`. Los proyectos existentes conservan sus IDs de opciones.
+- Puerta de edad NSFW, descargo de riesgos versionado, protecciones opcionales con consentimiento y bloqueo duro de contenido sexual con personajes menores, de edad desconocida o con presentación infantil.
+- Diagnóstico técnico local de imágenes generadas (integridad, dimensiones, color, exposición, foco/ruido, compresión JPEG) con causas y recomendaciones.
+- Descifrado asistido por imagen en la página **Referencia**: análisis local de paleta/iluminación, aceptación/rechazo de controles y tags candidatos; VLM externo OpenAI-compatible opcional, solo mediante botón explícito, con caption y tags.
+- **Planificador de páginas de cómic/manga** en el editor de proyecto: layouts de 1, 2, 3 o 4 paneles, wireframe por página, orden de lectura LTR/RTL, personajes por panel, entorno, diálogo, cartela, prompt y negativo por viñeta, coordenadas editables y exportación de `pages.json` más un archivo de prompt compilado por panel dentro del ZIP.
+- **Prompting regional (fase inicial)**: regiones rectangulares con peso, prompt, negativo y personajes asociados, edición visual en el editor y exportación de `regions.json`, máscara PNG y un recetario **experimental para A1111/Forge Regional Prompter** (modo Mask) con `alwayson_scripts`.
+- **Arranque y producción**: scripts para Windows y macOS/Linux, `manage.py studio_doctor` (diálogo/JSON) para diagnosticar el entorno, estáticos con WhiteNoise, `Procfile`, `requirements-prod.txt`, `Dockerfile` y `.env.example`.
+- UI con Bootstrap 5, CSS3, jQuery 3, AJAX, SweetAlert2, DataTables, portapapeles, descargas TXT/JSON y paquete ZIP A1111/Forge.
+
+Las pruebas actuales son 49 y cubren ausencia de base de datos/login, render de páginas, compilación, overrides de perfil y de checkpoint, planificador de páginas, prompting regional, seguridad de contenido, conversión, importación, catálogo, tokens, NSFW, previsualizaciones adultas, diagnóstico, cola de descargas con pausa/reanudación Range, taxonomía editable, descifrado por imagen (heurística local y adaptador VLM simulado), diagnóstico de entorno, WhiteNoise en modo producción y clonado real de un repositorio Mercurial local.
+
+## Stack
+
+Python 3.12+, Django 5.2 LTS, plantillas Django, HTML5, Bootstrap 5, CSS3, jQuery 3, AJAX/JSON, SweetAlert2, jQuery DataTables, Pillow, requests, psutil, WhiteNoise y Mercurial (paquete Python). Subversion es opcional mediante el cliente `svn`.
+
+Bootstrap, Bootstrap Icons, DataTables, jQuery y SweetAlert2 se cargan por CDN; la interfaz necesita acceso a internet para los estilos y componentes. El núcleo y las pruebas no necesitan acceso a internet.
+
+## Requisitos
+
+- Python 3.12 o superior.
+- Acceso a internet en el navegador para los CDN.
+- Mercurial se instala con `requirements.txt` en versión 7.2.6 o superior (correcciones de seguridad de 2026); se detecta `python -m mercurial` o `hg`.
+- Para SVN, instalar el cliente Subversion y dejar `svn` en el `PATH`; si no, el Hub muestra el estado y el campo de repositorio SVN no podrá ejecutarse. Ejemplos: `brew install subversion` en macOS, `sudo apt-get install subversion` en Debian/Ubuntu, o instalar Subversion/TortoiseSVN en Windows y verificar `svn --version`.
+- Los repositorios se aceptan por URL HTTP(S) en esta entrega (no `svn://`, `ssh://` ni rutas locales).
+- No se necesita base de datos, Redis, Node ni ejecución de `migrate`.
+
+## Arranque local
+
+Windows PowerShell:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python manage.py check
+python manage.py test studio
+python manage.py runserver 127.0.0.1:8000
+```
+
+macOS / Linux:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python manage.py check
+python manage.py test studio
+python manage.py runserver 127.0.0.1:8000
+```
+
+Abrir `http://127.0.0.1:8000/`. En una instalación local privada se puede usar `STUDIO_DEBUG=1`; para exponerlo en nube, túnel o red, definir `STUDIO_DEBUG=0`, `STUDIO_SECRET_KEY`, `STUDIO_ALLOWED_HOSTS` y `STUDIO_CSRF_TRUSTED_ORIGINS`, y proteger el acceso en la red/túnel porque la aplicación no tiene login.
+
+Atajos que crean/usan `.venv`, instalan dependencias, ejecutan el chequeo y el diagnóstico, y arrancan el servidor:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\start_windows.ps1
+```
+
+```bash
+bash scripts/start_macos_linux.sh
+```
+
+Definir `STUDIO_SKIP_INSTALL=1` para omitir la instalación, y `STUDIO_BIND`/`STUDIO_PORT` para cambiar la dirección. El diagnóstico también puede ejecutarse solo:
+
+```bash
+python manage.py studio_doctor
+python manage.py studio_doctor --json
+```
+
+Los datos locales se guardan en `data/` (ignorada por Git): proyectos JSON, configuración, catálogo de assets, descargas, diagnósticos y referencias. Los tokens de proveedores se guardan en `data/config/secrets.json`, fuera de los proyectos y exportaciones.
+
+Variables de entorno relevantes: `STUDIO_DATA_DIR`, `STUDIO_DEBUG`, `STUDIO_SECRET_KEY`, `STUDIO_ALLOWED_HOSTS`, `STUDIO_CSRF_TRUSTED_ORIGINS`, `STUDIO_TIME_ZONE`, `STUDIO_LANGUAGE`. Para apuntar a ejecutables concretos de los clientes VCS se pueden usar `STUDIO_HG_COMMAND` y `STUDIO_SVN_COMMAND` (por ejemplo, la ruta absoluta a `svn.exe`).
+
+Los repositorios privados usan las credenciales que estén configuradas en `hg`/`svn` en este equipo. El Studio no guarda esas credenciales.
+
+## Producción, contenedor y nube
+
+- Instalar `requirements-prod.txt` (Django, WhiteNoise, Gunicorn y el resto de dependencias) y definir las variables de `.env.example`; el archivo es una plantilla, no se carga automáticamente.
+- Ejecutar `python manage.py collectstatic --noinput`; WhiteNoise sirve los estáticos desde `staticfiles/` con `DEBUG=0`. La app no necesita `migrate`.
+- Arrancar con `gunicorn prompter.wsgi:application --bind 0.0.0.0:8000` (el `Procfile` incluido usa `$PORT`). Mantener un solo worker de Gunicorn o externalizar la cola: la cola de descargas vive en el proceso web.
+- En Colab, Kaggle o Lightning.ai se usan sus proxies/túneles con control de acceso y se definen `STUDIO_ALLOWED_HOSTS`/`STUDIO_CSRF_TRUSTED_ORIGINS`. No abrir un puerto sin autenticación de red/túnel; la aplicación no tiene login.
+- Container: `docker build -t sd-prompter-studio .` y, para una prueba local por HTTP, `docker run --rm -p 8000:8000 -v studio-data:/app/data -e STUDIO_SECRET_KEY=... -e STUDIO_HTTPS_REDIRECT=0 sd-prompter-studio`. Para producción, poner TLS/reverse proxy delante, ajustar `STUDIO_ALLOWED_HOSTS` y `STUDIO_CSRF_TRUSTED_ORIGINS`, dejar la redirección HTTPS activa y definir `STUDIO_PROXY_SSL=1` para que Django reconozca el esquema reenviado. El Dockerfile no se pudo ejecutar en este entorno Windows sin Docker.
+- El `Dockerfile` y `Procfile` son para Linux/cloud; Windows puede usar el script local o un servidor WSGI compatible con Windows, manteniendo una sola cola.
+
+## Descifrado por imagen
+
+La página **Referencia** analiza una imagen sin recortarla todavía en una primera fase. El análisis local siempre funciona sin modelos: calcula orientación, luminancia, contraste, saturación, temperatura de color y propone controles de paleta/iluminación de la taxonomía vigente. El usuario acepta o rechaza cada control y puede editar los tags candidatos antes de aplicarlos a un proyecto.
+
+Para caption/tags semánticos, configurar en Configuración el endpoint y el modelo de un servicio **OpenAI-compatible** con visión (por ejemplo, un servidor local). El endpoint y el modelo son opcionales; la clave, si hace falta, se guarda en el campo **Vision / OpenAI-compatible API key** de los tokens de proveedores. La imagen solo se envía al pulsar **Analizar con VLM externo**; el análisis local nunca sale del equipo. Los mapas de pose, profundidad y bordes no están integrados en esta fase.
+
+## Prompting regional
+
+En la pestaña **Regiones** del proyecto se definen cajas normalizadas con peso, prompt, negativo y personajes asociados. El ZIP incluye `regions.json` (plan neutral), `regions/regional_mask.png`, `regions/a1111_regional_prompter.json` y `regions/a1111_prompt.txt`.
+
+El recetario de A1111/Forge usa el **modo Mask** de la extensión de terceros [Regional Prompter](https://github.com/hako-mikan/sd-webui-regional-prompter): la máscara contiene los colores deterministas de la extensión sobre fondo blanco, el prompt global compilado actúa como base y los prompts de región se separan con `BREAK`. La extensión debe estar instalada; el adaptador es experimental y no cubre su modo Matrix ni la ejecución de la página. Los prompts de región y sus máscaras se exportan también en el plan neutral para poder revisarlos o usarlos con otros backends.
+
+## Estructura
+
+```text
+prompter/                 configuración Django y URLs
+studio/
+  services/               perfiles, taxonomía, parser, compilador, conversión,
+                          almacenamiento JSON, catálogo, Hub, seguridad e i18n
+  templates/studio/       páginas Bootstrap
+  static/studio/          CSS y JavaScript sin build step
+  api_views.py            endpoints JSON
+  views.py                páginas server-rendered
+docs/BRIEF.md             brief funcional
+docs/IMPLEMENTATION.md    estado y siguientes fases
+```
+
+## Seguridad y NSFW
+
+- La herramienta es privada, de un solo operador y no tiene feed, reportes, publicación ni moderación editorial general.
+- Existe una regla dura en el compilador y los exportadores: se bloquea contenido sexual con personajes menores, de edad desconocida o con presentación infantil. No se puede desactivar desde configuración.
+- La puerta de edad NSFW usa una cookie firmada sin login. El descargo de riesgos está versionado y se guarda localmente.
+- Blur, avisos, confirmaciones y visibilidad de resultados adultos son protecciones opcionales: desactivarlas exige aceptar el aviso de riesgos. La puerta de edad y el bloqueo de menores no se pueden desactivar.
+- Los assets se tratan como datos no confiables: no se ejecutan ni se importan como Python. Las descargas por URL y los repositorios solo aceptan URLs HTTP(S) y bloquean direcciones privadas/locales para reducir SSRF.
+- El análisis externo de una imagen de referencia solo ocurre al pulsar el botón explícito correspondiente; el análisis local nunca envía la imagen. Un VLM o tagger no valida identidad ni edad y no reemplaza la declaración de la ficha.
+- Los repositorios Mercurial/SVN se clonan/exportan con su cliente VCS y solo se importan extensiones de modelo/asset; el checkout es temporal. No se ejecuta código del repositorio. Mercurial 7.2.6+ es obligatorio por las correcciones de ejecución de código en repositorios maliciosos (HG-SA-2026-001 y relacionados).
+- La cola de descargas corre dentro del proceso Django y se persiste en `data/downloads/queue.json`. En despliegues con varios workers debe ejecutarse la cola en un único proceso; la importación de repositorios, las búsquedas y el diagnóstico siguen siendo síncronos.
+
+## Límites de esta entrega
+
+Esta es la primera entrega funcional, no la implementación final de todo el brief. Todavía quedan, entre otros: worker independiente para la cola en despliegues multi-proceso, integración completa de proveedores que no tienen API pública, adaptadores completos de recetas para SwarmUI/ComfyUI, integración de regiones con la silueta y otros adaptadores/máscaras, ejecución de páginas, detección automática de rama epsilon/v-pred y perfil recomendado por checkpoint, mapas de pose/profundidad/bordes y recorte guiado para descifrado, un editor visual estructurado de taxonomía (el actual es JSON avanzado) y más cobertura de exportación por interfaz. El detalle está en [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md).

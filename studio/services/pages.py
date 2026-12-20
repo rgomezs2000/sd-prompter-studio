@@ -1,0 +1,256 @@
+"""Comic/manga page planner: validation, panel compilation and export data."""
+
+from __future__ import annotations
+
+import copy
+import json
+import re
+import uuid
+
+from .compiler import compile_project
+
+ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+PAGE_LAYOUTS = {
+    "single": [[0.0, 0.0, 1.0, 1.0]],
+    "two_columns": [[0.0, 0.0, 0.5, 1.0], [0.5, 0.0, 0.5, 1.0]],
+    "two_rows": [[0.0, 0.0, 1.0, 0.5], [0.0, 0.5, 1.0, 0.5]],
+    "action_three": [
+        [0.0, 0.0, 1.0, 0.5],
+        [0.0, 0.5, 0.5, 0.5],
+        [0.5, 0.5, 0.5, 0.5],
+    ],
+    "grid_four": [
+        [0.0, 0.0, 0.5, 0.5],
+        [0.5, 0.0, 0.5, 0.5],
+        [0.0, 0.5, 0.5, 0.5],
+        [0.5, 0.5, 0.5, 0.5],
+    ],
+}
+MAX_PAGES = 100
+MAX_PANELS = 40
+
+
+def _clean_id(value, prefix: str, used: set[str]) -> str:
+    candidate = str(value or "").strip()
+    if not candidate or not ID_PATTERN.match(candidate) or candidate in used:
+        candidate = f"{prefix}{uuid.uuid4().hex[:10]}"
+    used.add(candidate)
+    return candidate
+
+
+def _text(value, limit: int) -> str:
+    return str(value or "").strip()[:limit]
+
+
+def _unit(value, default: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = default
+    return max(0.0, min(1.0, number))
+
+
+def _box(panel: dict) -> dict:
+    x = _unit(panel.get("x"), 0.0)
+    y = _unit(panel.get("y"), 0.0)
+    width = _unit(panel.get("width", panel.get("w")), 0.5)
+    height = _unit(panel.get("height", panel.get("h")), 0.5)
+    if width < 0.02:
+        width = 0.02
+    if height < 0.02:
+        height = 0.02
+    if x + width > 1.0:
+        width = max(0.02, 1.0 - x)
+    if y + height > 1.0:
+        height = max(0.02, 1.0 - y)
+    return {
+        "x": round(x, 5),
+        "y": round(y, 5),
+        "width": round(width, 5),
+        "height": round(height, 5),
+    }
+
+
+def normalize_page_panel(panel: dict, used_ids: set[str]) -> dict:
+    box = _box(panel)
+    raw_characters = panel.get("characters") or []
+    characters: list[str] = []
+    if isinstance(raw_characters, list):
+        for item in raw_characters[:60]:
+            value = str(item).strip()[:80]
+            if value and value not in characters:
+                characters.append(value)
+    return {
+        "id": _clean_id(panel.get("id"), "pn", used_ids),
+        "x": box["x"],
+        "y": box["y"],
+        "width": box["width"],
+        "height": box["height"],
+        "prompt": _text(panel.get("prompt"), 4000),
+        "negative": _text(panel.get("negative"), 4000),
+        "environment": _text(panel.get("environment"), 1000),
+        "dialogue": _text(panel.get("dialogue"), 2000),
+        "caption": _text(panel.get("caption"), 2000),
+        "characters": characters,
+    }
+
+
+def normalize_pages(pages) -> list[dict]:
+    if pages in (None, ""):
+        return []
+    if not isinstance(pages, list):
+        raise ValueError("Las páginas deben ser una lista.")
+    if len(pages) > MAX_PAGES:
+        raise ValueError(f"El planificador admite como máximo {MAX_PAGES} páginas.")
+    used_page_ids: set[str] = set()
+    result: list[dict] = []
+    for index, page in enumerate(pages):
+        if not isinstance(page, dict):
+            raise ValueError("Cada página debe ser un objeto JSON.")
+        raw_panels = page.get("panels") or []
+        if not isinstance(raw_panels, list):
+            raise ValueError("Los paneles de una página deben ser una lista.")
+        if len(raw_panels) > MAX_PANELS:
+            raise ValueError(f"Cada página admite como máximo {MAX_PANELS} paneles.")
+        used_panel_ids: set[str] = set()
+        panels = [normalize_page_panel(panel, used_panel_ids) for panel in raw_panels if isinstance(panel, dict)]
+        if not panels:
+            panels = [normalize_page_panel({"x": 0, "y": 0, "width": 1, "height": 1}, used_panel_ids)]
+        reading_order = str(page.get("reading_order") or "ltr").strip().lower()
+        if reading_order not in {"ltr", "rtl"}:
+            reading_order = "ltr"
+        result.append(
+            {
+                "id": _clean_id(page.get("id"), "pg", used_page_ids),
+                "title": _text(page.get("title"), 120) or f"Página {index + 1}",
+                "reading_order": reading_order,
+                "layout": _text(page.get("layout"), 40),
+                "panels": panels,
+            }
+        )
+    return result
+
+
+def new_page(title: str = "", layout: str = "single") -> dict:
+    boxes = PAGE_LAYOUTS.get(layout, PAGE_LAYOUTS["single"])
+    used_page: set[str] = set()
+    used_panel: set[str] = set()
+    page = {
+        "id": _clean_id("", "pg", used_page),
+        "title": title,
+        "reading_order": "ltr",
+        "layout": layout,
+        "panels": [
+            normalize_page_panel(
+                {"x": box[0], "y": box[1], "width": box[2], "height": box[3]},
+                used_panel,
+            )
+            for box in boxes
+        ],
+    }
+    return normalize_pages([page])[0]
+
+
+def _join_prompt(*parts: str) -> str:
+    return ", ".join(part.strip().strip(",") for part in parts if part and part.strip().strip(","))
+
+
+def compile_page_plan(project: dict, preferences: dict | None = None) -> dict:
+    pages = normalize_pages(project.get("pages") or [])
+    characters = [item for item in (project.get("characters") or []) if isinstance(item, dict)]
+    characters_by_id = {str(item.get("id") or ""): item for item in characters}
+    plan_pages: list[dict] = []
+    blocked_panels = 0
+    for page in pages:
+        plan_panels: list[dict] = []
+        for panel_index, panel in enumerate(page["panels"]):
+            selected = [
+                characters_by_id[character_id]
+                for character_id in panel.get("characters", [])
+                if character_id in characters_by_id
+            ]
+            synthetic = copy.deepcopy(project)
+            synthetic["characters"] = selected
+            synthetic["raw_positive"] = _join_prompt(
+                str(project.get("raw_positive") or ""),
+                panel.get("environment") or "",
+                panel.get("prompt") or "",
+            )
+            synthetic["raw_negative"] = _join_prompt(
+                str(project.get("raw_negative") or ""),
+                panel.get("negative") or "",
+            )
+            compiled = compile_project(synthetic, preferences=preferences or {})
+            if compiled.get("blocked"):
+                blocked_panels += 1
+            plan_panels.append(
+                {
+                    **{
+                        "id": panel["id"],
+                        "index": panel_index + 1,
+                        "x": panel["x"],
+                        "y": panel["y"],
+                        "width": panel["width"],
+                        "height": panel["height"],
+                        "prompt": panel["prompt"],
+                        "negative": panel["negative"],
+                        "environment": panel["environment"],
+                        "dialogue": panel["dialogue"],
+                        "caption": panel["caption"],
+                        "characters": [
+                            {
+                                "id": character_id,
+                                "name": characters_by_id.get(character_id, {}).get("name", character_id),
+                            }
+                            for character_id in panel.get("characters", [])
+                        ],
+                    },
+                    "compiled": {
+                        "positive": compiled.get("positive", ""),
+                        "negative": compiled.get("negative", ""),
+                        "blocked": bool(compiled.get("blocked")),
+                        "diagnostics": compiled.get("diagnostics", []),
+                        "tokens": compiled.get("tokens", {}),
+                    },
+                }
+            )
+        plan_pages.append(
+            {
+                "id": page["id"],
+                "title": page["title"],
+                "reading_order": page["reading_order"],
+                "layout": page["layout"],
+                "panels": plan_panels,
+            }
+        )
+    return {
+        "format": "sd-prompter-studio-page-plan",
+        "format_version": 1,
+        "project_id": project.get("id"),
+        "title": project.get("title"),
+        "profile": project.get("profile"),
+        "profile_overrides": project.get("profile_overrides") or {},
+        "pages": plan_pages,
+        "page_count": len(plan_pages),
+        "panel_count": sum(len(page["panels"]) for page in plan_pages),
+        "blocked_panel_count": blocked_panels,
+    }
+
+
+def page_plan_files(plan: dict) -> dict[str, str]:
+    files: dict[str, str] = {}
+    if not plan.get("pages"):
+        return files
+    files["pages.json"] = json.dumps(plan, ensure_ascii=False, indent=2) + "\n"
+    for page_index, page in enumerate(plan.get("pages", []), start=1):
+        for panel_index, panel in enumerate(page.get("panels", []), start=1):
+            compiled = panel.get("compiled") or {}
+            label = f"Página {page_index} · Panel {panel_index}"
+            header = [label, f"Orden de lectura: {page.get('reading_order', 'ltr')}"]
+            if panel.get("dialogue"):
+                header.append(f"Diálogo: {panel['dialogue']}")
+            if panel.get("caption"):
+                header.append(f"Cartela: {panel['caption']}")
+            text = "\n".join(header) + "\n\nPrompt positivo:\n" + str(compiled.get("positive", "")) + "\n\nPrompt negativo:\n" + str(compiled.get("negative", "")) + "\n"
+            files[f"pages/page-{page_index:02d}-panel-{panel_index:02d}.txt"] = text
+    return files

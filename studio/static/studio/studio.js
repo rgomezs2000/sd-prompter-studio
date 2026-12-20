@@ -1,0 +1,333 @@
+/* SD Prompter Studio — shared browser helpers.
+ * No frameworks, no build step; Bootstrap 5 + jQuery 3 from CDN.
+ */
+(function () {
+  "use strict";
+
+  function loadTranslations() {
+    var node = document.getElementById("studio-i18n");
+    if (!node) return {};
+    try {
+      return JSON.parse(node.textContent || "{}");
+    } catch (error) {
+      return {};
+    }
+  }
+
+  var translations = loadTranslations();
+  if (window.STUDIO) {
+    window.STUDIO.translations = translations;
+  }
+
+  function t(key, fallback) {
+    if (translations && Object.prototype.hasOwnProperty.call(translations, key)) {
+      return translations[key];
+    }
+    return fallback === undefined ? key : fallback;
+  }
+
+  function escapeHtml(value) {
+    return String(value === undefined || value === null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
+  }
+
+  function getCookie(name) {
+    var value = document.cookie ? document.cookie.split("; ") : [];
+    for (var index = 0; index < value.length; index++) {
+      var parts = value[index].split("=");
+      if (decodeURIComponent(parts[0]) === name) {
+        return decodeURIComponent(parts.slice(1).join("="));
+      }
+    }
+    return "";
+  }
+
+  function toast(icon, title) {
+    if (window.Swal) {
+      Swal.fire({ toast: true, position: "top-end", icon: icon || "success", title: title || "", showConfirmButton: false, timer: 2600, timerProgressBar: true });
+    }
+  }
+
+  function showError(message, title) {
+    if (window.Swal) {
+      Swal.fire({ icon: "error", title: title || t("common.error", "Error"), html: escapeHtml(message) });
+    } else {
+      window.alert(message);
+    }
+  }
+
+  function showResponseError(response, data) {
+    var message = (data && data.error) || ("HTTP " + response.status);
+    if (data && data.code === "nsfw_gate_required") {
+      ensureNsfwGate().then(function () {
+        if (window.location) window.location.reload();
+      }).catch(function () {});
+      return;
+    }
+    showError(message);
+  }
+
+  async function apiFetch(method, url, body, options) {
+    options = options || {};
+    var headers = { "Accept": "application/json" };
+    var init = { method: method || "GET", headers: headers, credentials: "same-origin" };
+    if (method !== "GET" && method !== "HEAD") {
+      headers["X-CSRFToken"] = getCookie("csrftoken");
+    }
+    if (body instanceof FormData) {
+      init.body = body;
+    } else if (body !== undefined && body !== null) {
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(body);
+    }
+    var response = await fetch(url, init);
+    var text = await response.text();
+    var data = null;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch (error) {
+        data = { ok: false, error: text.slice(0, 500) };
+      }
+    }
+    if (!response.ok) {
+      if (data && data.code === "nsfw_gate_required") {
+        ensureNsfwGate().then(function () { window.location.reload(); }).catch(function () {});
+        throw Object.assign(new Error(data.error || "NSFW gate required"), { code: data.code, status: response.status, data: data, response: response });
+      }
+      var error = new Error((data && data.error) || ("HTTP " + response.status));
+      error.status = response.status;
+      error.data = data;
+      throw error;
+    }
+    if (!options.raw) return data || {};
+    return { data: data, response: response };
+  }
+
+  async function ensureNsfwGate() {
+    if (window.STUDIO && window.STUDIO.nsfwAck) return true;
+    if (!window.Swal) throw new Error("SweetAlert2 no está cargado.");
+    var language = (window.STUDIO && window.STUDIO.language) || "es";
+    var payload = await apiFetch("GET", (window.STUDIO.urls.nsfwDisclaimer || "/api/nsfw/disclaimer/") + "?language=" + encodeURIComponent(language));
+    payload = payload.payload || payload;
+    var risks = (payload.risks || []).map(function (risk) { return "<li>" + escapeHtml(risk) + "</li>"; }).join("");
+    var html = (
+      "<div class='text-start'>" +
+      "<p>" + escapeHtml(payload.hard_rule || "") + "</p>" +
+      "<ul class='swal-risk-list'>" + risks + "</ul>" +
+      "<p class='small text-body-secondary'>" + escapeHtml(payload.legal || "") + "</p>" +
+      "<div class='form-check mb-2'><input class='form-check-input' type='checkbox' id='nsfw-age-confirm'>" +
+      "<label class='form-check-label' for='nsfw-age-confirm'>" + escapeHtml(payload.age_confirm || "I am of legal age.") + "</label></div>" +
+      "<div class='form-check mb-2'><input class='form-check-input' type='checkbox' id='nsfw-risk-confirm'>" +
+      "<label class='form-check-label' for='nsfw-risk-confirm'>" + escapeHtml(payload.risk_confirm || "I understand the risks.") + "</label></div>" +
+      "</div>"
+    );
+    var result = await Swal.fire({
+      title: escapeHtml(payload.title || "NSFW access"),
+      icon: "warning",
+      html: html,
+      showCancelButton: true,
+      confirmButtonText: escapeHtml(payload.accept || "Confirm and continue"),
+      cancelButtonText: escapeHtml(payload.cancel || "Keep protections"),
+      width: 720,
+      focusConfirm: false,
+      allowOutsideClick: false,
+      preConfirm: function () {
+        var age = document.getElementById("nsfw-age-confirm").checked;
+        var risk = document.getElementById("nsfw-risk-confirm").checked;
+        if (!age || !risk) {
+          Swal.showValidationMessage(payload.age_confirm ? "Debes confirmar ambas declaraciones." : "Confirm both statements.");
+          return false;
+        }
+        return true;
+      }
+    });
+    if (!result.isConfirmed) {
+      var cancelled = new Error("Age/risk confirmation cancelled.");
+      cancelled.code = "nsfw_cancelled";
+      throw cancelled;
+    }
+    await apiFetch("POST", window.STUDIO.urls.nsfwAck, { age_confirmed: true, risk_confirmed: true });
+    window.STUDIO.nsfwAck = true;
+    toast("success", payload.saved_ack || "NSFW acknowledgement accepted.");
+    return true;
+  }
+
+  async function copyText(value) {
+    value = String(value || "");
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+    var textarea = document.createElement("textarea");
+    textarea.value = value;
+    textarea.style.position = "fixed";
+    textarea.style.left = "-9999px";
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (error) { ok = false; }
+    document.body.removeChild(textarea);
+    return ok;
+  }
+
+  async function pasteInto(element) {
+    if (!element) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        var text = await navigator.clipboard.readText();
+        element.value = text;
+        element.dispatchEvent(new Event("input", { bubbles: true }));
+      } else {
+        throw new Error("El navegador no permite leer el portapapeles.");
+      }
+    } catch (error) {
+      showError("No se pudo pegar automáticamente. Usa Ctrl+V sobre el campo. " + (error.message || ""));
+    }
+  }
+
+  function downloadText(filename, content, mime) {
+    var blob = new Blob([content || ""], { type: mime || "text/plain;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function bindPromptTools(scope) {
+    (scope || document).querySelectorAll("[data-clipboard-target]").forEach(function (button) {
+      if (button.dataset.bound === "1") return;
+      button.dataset.bound = "1";
+      button.addEventListener("click", function () {
+        var target = document.querySelector(button.dataset.clipboardTarget);
+        if (!target) return;
+        copyText(target.value).then(function () {
+          toast("success", t("common.copy", "Copy"));
+        });
+      });
+    });
+    (scope || document).querySelectorAll("[data-select-target]").forEach(function (button) {
+      if (button.dataset.bound === "1") return;
+      button.dataset.bound = "1";
+      button.addEventListener("click", function () {
+        var target = document.querySelector(button.dataset.selectTarget);
+        if (!target) return;
+        target.focus();
+        target.select();
+      });
+    });
+    (scope || document).querySelectorAll("[data-paste-target]").forEach(function (button) {
+      if (button.dataset.bound === "1") return;
+      button.dataset.bound = "1";
+      button.addEventListener("click", function () {
+        pasteInto(document.querySelector(button.dataset.pasteTarget));
+      });
+    });
+    (scope || document).querySelectorAll("[data-cut-target]").forEach(function (button) {
+      if (button.dataset.bound === "1") return;
+      button.dataset.bound = "1";
+      button.addEventListener("click", function () {
+        var target = document.querySelector(button.dataset.cutTarget);
+        if (!target) return;
+        target.focus();
+        target.select();
+        copyText(target.value).then(function () {
+          target.value = "";
+          target.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+      });
+    });
+    (scope || document).querySelectorAll("[data-download-target]").forEach(function (button) {
+      if (button.dataset.bound === "1") return;
+      button.dataset.bound = "1";
+      button.addEventListener("click", function () {
+        var target = document.querySelector(button.dataset.downloadTarget);
+        if (!target) return;
+        downloadText(button.dataset.downloadName || "prompt.txt", target.value || "", button.dataset.downloadMime || "text/plain;charset=utf-8");
+      });
+    });
+  }
+
+  function initDataTable(table, options) {
+    if (!window.jQuery || !window.jQuery.fn || !window.jQuery.fn.DataTable) return null;
+    var $table = window.jQuery(table);
+    if (!window.jQuery.fn.DataTable.isDataTable(table)) {
+      return $table.DataTable(Object.assign({
+        responsive: false,
+        pageLength: 10,
+        lengthMenu: [5, 10, 25, 50, 100],
+        order: [],
+        language: {
+          search: t("common.search", "Search") + ":",
+          lengthMenu: "_MENU_",
+          emptyTable: t("common.dt_empty", "No data available in table"),
+          zeroRecords: t("common.dt_zero", "No matching records found"),
+          info: t("common.dt_info", "Showing _START_ to _END_ of _TOTAL_ entries"),
+          infoEmpty: t("common.dt_info_empty", "Showing 0 to 0 of 0 entries"),
+          infoFiltered: t("common.dt_info_filtered", "(filtered from _MAX_ total entries)"),
+          loadingRecords: t("common.dt_loading", "Loading…"),
+          paginate: { first: "«", last: "»", next: "›", previous: "‹" }
+        }
+      }, options || {}));
+    }
+    return $table.DataTable();
+  }
+
+  function formatBytes(value) {
+    var bytes = Number(value || 0);
+    if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+    var units = ["B", "KB", "MB", "GB", "TB"];
+    var index = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+    return (bytes / Math.pow(1024, index)).toFixed(index === 0 ? 0 : 1) + " " + units[index];
+  }
+
+  function formatDate(value) {
+    if (!value) return "";
+    var date = new Date(value);
+    if (Number.isNaN(date.getTime())) return value;
+    return date.toLocaleString((window.STUDIO && window.STUDIO.language === "en") ? "en-US" : undefined, { dateStyle: "medium", timeStyle: "short" });
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    bindPromptTools(document);
+    var languageSelect = document.getElementById("language-select");
+    if (languageSelect) {
+      languageSelect.addEventListener("change", function () { languageSelect.form.submit(); });
+    }
+    document.querySelectorAll("[data-open-nsfw-gate]").forEach(function (button) {
+      button.addEventListener("click", function (event) {
+        event.preventDefault();
+        ensureNsfwGate().then(function () {
+          if (button.dataset.reload === "1") window.location.reload();
+        }).catch(function () {});
+      });
+    });
+  });
+
+  window.Studio = {
+    t: t,
+    escapeHtml: escapeHtml,
+    apiFetch: apiFetch,
+    ensureNsfwGate: ensureNsfwGate,
+    showResponseError: showResponseError,
+    showError: showError,
+    toast: toast,
+    copyText: copyText,
+    pasteInto: pasteInto,
+    downloadText: downloadText,
+    bindPromptTools: bindPromptTools,
+    initDataTable: initDataTable,
+    formatBytes: formatBytes,
+    formatDate: formatDate,
+    getCookie: getCookie
+  };
+})();

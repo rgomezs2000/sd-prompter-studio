@@ -1,0 +1,107 @@
+{% extends "studio/base.html" %}
+{% load static studio_tags %}
+{% block title %}{% tr "convert.title" %} · {% tr "app.name" %}{% endblock %}
+{% block content %}
+<div class="studio-page-head">
+  <div>
+    <h1>{% tr "convert.title" %}</h1>
+    <p>{% tr "convert.subtitle" %}</p>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-xl-5">
+    <div class="studio-card">
+      <div class="card-header"><i class="bi bi-arrow-left-right me-1"></i>{% tr "convert.source_profile" %}</div>
+      <div class="card-body">
+        <div class="row g-2 mb-3">
+          <div class="col-12 col-md-6">
+            <label class="form-label small text-body-secondary" for="convert-source-profile">{% tr "convert.source_profile" %}</label>
+            <select class="form-select" id="convert-source-profile">
+              {% for profile in profiles %}<option value="{{ profile.id }}" {% if profile.id == default_source_profile %}selected{% endif %}>{{ profile.label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-12 col-md-6">
+            <label class="form-label small text-body-secondary" for="convert-source-ui">{% tr "convert.source_ui" %}</label>
+            <select class="form-select" id="convert-source-ui">
+              {% for interface in interfaces %}<option value="{{ interface.id }}" {% if interface.id == default_source_ui %}selected{% endif %}>{{ interface.label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-12 col-md-6">
+            <label class="form-label small text-body-secondary" for="convert-target-profile">{% tr "convert.target_profile" %}</label>
+            <select class="form-select" id="convert-target-profile">
+              {% for profile in profiles %}<option value="{{ profile.id }}" {% if profile.id == default_target_profile %}selected{% endif %}>{{ profile.label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-12 col-md-6">
+            <label class="form-label small text-body-secondary" for="convert-target-ui">{% tr "convert.target_ui" %}</label>
+            <select class="form-select" id="convert-target-ui">
+              {% for interface in interfaces %}<option value="{{ interface.id }}" {% if interface.id == default_target_ui %}selected{% endif %}>{{ interface.label }}</option>{% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="d-flex justify-content-end mb-2">
+          <button class="btn btn-sm btn-outline-secondary" id="swap-conversion" type="button"><i class="bi bi-arrow-left-right me-1"></i>{% tr "convert.swap" %}</button>
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="convert-positive">{% tr "convert.positive" %}</label>
+          <div class="prompt-toolbar">
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#convert-positive" title="{% tr "common.copy" %}"><i class="bi bi-clipboard"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-cut-target="#convert-positive" title="{% tr "common.cut" %}"><i class="bi bi-scissors"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-paste-target="#convert-positive" title="{% tr "common.paste" %}"><i class="bi bi-clipboard-plus"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-select-target="#convert-positive" title="{% tr "common.select_all" %}"><i class="bi bi-select-all"></i></button>
+          </div>
+          <textarea class="form-control prompt-box" id="convert-positive" placeholder="1girl, long hair, ..."></textarea>
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="convert-negative">{% tr "convert.negative" %}</label>
+          <div class="prompt-toolbar">
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#convert-negative" title="{% tr "common.copy" %}"><i class="bi bi-clipboard"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-cut-target="#convert-negative" title="{% tr "common.cut" %}"><i class="bi bi-scissors"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-paste-target="#convert-negative" title="{% tr "common.paste" %}"><i class="bi bi-clipboard-plus"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-select-target="#convert-negative" title="{% tr "common.select_all" %}"><i class="bi bi-select-all"></i></button>
+          </div>
+          <textarea class="form-control prompt-box" id="convert-negative" placeholder="lowres, bad anatomy, ..."></textarea>
+        </div>
+        <div class="d-flex gap-2">
+          <button class="btn btn-accent" id="run-conversion"><i class="bi bi-arrow-left-right me-1"></i>{% tr "convert.run" %}</button>
+          <button class="btn btn-outline-secondary" id="clear-conversion" type="button">{% tr "convert.clear" %}</button>
+        </div>
+        <div id="convert-alert" class="mt-3"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-xl-7">
+    <div class="studio-card">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span><i class="bi bi-magic me-1"></i>{% tr "convert.result" %}</span>
+        <span class="small text-body-secondary" id="convert-target-label"></span>
+      </div>
+      <div class="card-body">
+        <div id="convert-empty" class="text-body-secondary">{% tr "convert.no_diff" %}</div>
+        <div id="convert-result" class="d-none">
+          <div class="prompt-toolbar">
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#convert-positive-result"><i class="bi bi-clipboard me-1"></i>{% tr "common.copy" %}</button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-download-target="#convert-positive-result" data-download-name="converted-positive.txt"><i class="bi bi-download me-1"></i>TXT</button>
+          </div>
+          <div class="studio-section-title">{% tr "convert.positive" %}</div>
+          <textarea class="form-control prompt-box mb-3" id="convert-positive-result" readonly></textarea>
+          <div class="studio-section-title">{% tr "convert.negative" %}</div>
+          <textarea class="form-control prompt-box mb-3" id="convert-negative-result" readonly></textarea>
+          <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+            <span class="badge text-bg-secondary" id="convert-token-badge"></span>
+            <span class="badge text-bg-secondary" id="convert-segment-badge"></span>
+          </div>
+          <div class="studio-section-title">{% tr "convert.report" %}</div>
+          <div id="convert-diagnostics"></div>
+          <div id="convert-diff"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block page_scripts %}
+<script src="{% static 'studio/convert.js' %}"></script>
+{% endblock %}

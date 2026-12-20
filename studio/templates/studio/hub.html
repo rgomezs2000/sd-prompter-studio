@@ -1,0 +1,256 @@
+{% extends "studio/base.html" %}
+{% load static studio_tags %}
+{% block title %}{% tr "hub.title" %} · {% tr "app.name" %}{% endblock %}
+{% block content %}
+<div class="studio-page-head">
+  <div>
+    <h1>{% tr "hub.title" %}</h1>
+    <p>{% tr "hub.subtitle" %}</p>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-xl-5">
+    <div class="studio-card">
+      <div class="card-header">
+        <ul class="nav nav-tabs card-header-tabs">
+          <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#hub-tab-upload" type="button"><i class="bi bi-upload me-1"></i>{% tr "hub.local" %}</button></li>
+          <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#hub-tab-url" type="button"><i class="bi bi-link-45deg me-1"></i>{% tr "hub.url" %}</button></li>
+          <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#hub-tab-search" type="button"><i class="bi bi-search me-1"></i>{% tr "hub.search" %}</button></li>
+          <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#hub-tab-repo" type="button"><i class="bi bi-diagram-3 me-1"></i>{% tr "hub.repository" %}</button></li>
+        </ul>
+      </div>
+      <div class="card-body">
+        <div class="tab-content">
+          <div class="tab-pane fade show active" id="hub-tab-upload">
+            <p class="small text-body-secondary">{% tr "hub.local_hint" %}</p>
+            <div class="mb-2"><label class="form-label" for="upload-file">{% tr "hub.choose_file" %}</label><input class="form-control" type="file" id="upload-file"></div>
+            <div class="mb-2"><label class="form-label" for="upload-preview">{% tr "hub.preview_file" %}</label><input class="form-control" type="file" id="upload-preview" accept="image/*"></div>
+            <div class="row g-2">
+              <div class="col-12 col-md-5"><label class="form-label" for="upload-type">{% tr "hub.asset_type" %}</label><select class="form-select" id="upload-type">{% for type in asset_types %}<option value="{{ type }}" {% if type == "checkpoint" %}selected{% endif %}>{{ type }}</option>{% endfor %}</select></div>
+              <div class="col-12 col-md-7"><label class="form-label" for="upload-name">{% tr "hub.asset_name" %}</label><input class="form-control" id="upload-name"></div>
+            </div>
+            <div class="row g-2 mt-1">
+              <div class="col-12 col-md-7"><label class="form-label" for="upload-license">{% tr "hub.license" %}</label><input class="form-control" id="upload-license"></div>
+              <div class="col-12 col-md-5 d-flex align-items-end"><div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="upload-adult"><label class="form-check-label" for="upload-adult">{% tr "hub.adult" %}</label></div></div>
+            </div>
+            <button class="btn btn-accent mt-3" id="upload-asset" type="button"><i class="bi bi-cloud-arrow-up me-1"></i>{% tr "hub.upload_button" %}</button>
+          </div>
+          <div class="tab-pane fade" id="hub-tab-url">
+            <p class="small text-body-secondary">{% tr "hub.url_hint" %}</p>
+            <div class="mb-2"><label class="form-label" for="download-url-input">{% tr "hub.url_label" %}</label><input class="form-control" id="download-url-input" placeholder="https://..."></div>
+            <div class="row g-2">
+              <div class="col-12 col-md-5"><label class="form-label" for="download-type">{% tr "hub.asset_type" %}</label><select class="form-select" id="download-type">{% for type in asset_types %}<option value="{{ type }}" {% if type == "checkpoint" %}selected{% endif %}>{{ type }}</option>{% endfor %}</select></div>
+              <div class="col-12 col-md-7"><label class="form-label" for="download-name">{% tr "hub.asset_name" %}</label><input class="form-control" id="download-name"></div>
+            </div>
+            <div class="row g-2 mt-1">
+              <div class="col-12 col-md-7"><label class="form-label" for="download-license">{% tr "hub.license" %}</label><input class="form-control" id="download-license"></div>
+              <div class="col-12 col-md-5 d-flex align-items-end"><div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="download-adult"><label class="form-check-label" for="download-adult">{% tr "hub.adult" %}</label></div></div>
+            </div>
+            <button class="btn btn-accent mt-3" id="download-url" type="button"><i class="bi bi-download me-1"></i>{% tr "hub.queue_download" %}</button>
+            <details class="mt-3">
+              <summary class="small text-body-secondary">{% tr "hub.local_path" %}</summary>
+              <p class="small text-body-secondary mt-2">{% tr "hub.path_hint" %}</p>
+              <div class="mb-2"><label class="form-label" for="local-path-input">{% tr "hub.local_path" %}</label><input class="form-control" id="local-path-input"></div>
+              <div class="row g-2">
+                <div class="col-12 col-md-5"><label class="form-label" for="local-path-type">{% tr "hub.asset_type" %}</label><select class="form-select" id="local-path-type">{% for type in asset_types %}<option value="{{ type }}" {% if type == "checkpoint" %}selected{% endif %}>{{ type }}</option>{% endfor %}</select></div>
+                <div class="col-12 col-md-7"><label class="form-label" for="local-path-name">{% tr "hub.asset_name" %}</label><input class="form-control" id="local-path-name"></div>
+              </div>
+              <button class="btn btn-outline-secondary mt-2" id="register-local-path" type="button"><i class="bi bi-folder2-open me-1"></i>{% tr "hub.add_local_path" %}</button>
+            </details>
+          </div>
+          <div class="tab-pane fade" id="hub-tab-search">
+            <p class="small text-body-secondary">{% tr "hub.provider_hint" %}</p>
+            <div class="row g-2 align-items-end">
+              <div class="col-12 col-md-5"><label class="form-label" for="provider-search">{% tr "hub.providers" %}</label><select class="form-select" id="provider-search">{% for provider in providers %}{% if provider.search %}<option value="{{ provider.id }}">{{ provider.label }}</option>{% endif %}{% endfor %}</select></div>
+              <div class="col-12 col-md-5"><label class="form-label" for="provider-query">{% tr "hub.query" %}</label><input class="form-control" id="provider-query"></div>
+              <div class="col-12 col-md-2 d-grid"><button class="btn btn-accent" id="provider-search-run" type="button"><i class="bi bi-search"></i></button></div>
+            </div>
+            <div id="provider-search-message" class="mt-3"></div>
+            <div id="provider-search-results" class="mt-2"></div>
+          </div>
+          <div class="tab-pane fade" id="hub-tab-repo">
+            <p class="small text-body-secondary">{% tr "hub.repository_hint" %}</p>
+            <div class="mb-2 small">
+              {% for key, tool in repo_tools.items %}
+                <span class="badge {% if tool.available %}text-bg-success{% else %}text-bg-warning{% endif %} me-1">
+                  {{ tool.label }}{% if tool.available %}: {{ tool.version }}{% endif %}
+                </span>
+              {% endfor %}
+            </div>
+            <div class="row g-2">
+              <div class="col-12 col-md-5">
+                <label class="form-label" for="repo-provider">{% tr "hub.repository_provider" %}</label>
+                <select class="form-select" id="repo-provider">
+                  {% for choice in repo_choices %}<option value="{{ choice.id }}">{{ choice.label }}</option>{% endfor %}
+                </select>
+              </div>
+              <div class="col-12 col-md-7">
+                <label class="form-label" for="repo-url">{% tr "hub.repository_url" %}</label>
+                <input class="form-control" id="repo-url" placeholder="https://...">
+              </div>
+              <div class="col-12 col-md-4">
+                <label class="form-label" for="repo-revision">{% tr "hub.repository_revision" %}</label>
+                <input class="form-control" id="repo-revision" placeholder="tip / HEAD / tag / hash">
+              </div>
+              <div class="col-12 col-md-4">
+                <label class="form-label" for="repo-asset-type">{% tr "hub.asset_type" %}</label>
+                <select class="form-select" id="repo-asset-type">
+                  <option value="auto">Auto</option>
+                  {% for type in asset_types %}<option value="{{ type }}">{{ type }}</option>{% endfor %}
+                </select>
+              </div>
+              <div class="col-12 col-md-4">
+                <label class="form-label" for="repo-name">{% tr "hub.asset_name" %}</label>
+                <input class="form-control" id="repo-name">
+              </div>
+              <div class="col-12 col-md-6">
+                <label class="form-label" for="repo-license">{% tr "hub.license" %}</label>
+                <input class="form-control" id="repo-license">
+              </div>
+            </div>
+            <button class="btn btn-accent mt-3" id="fetch-repository" type="button"><i class="bi bi-cloud-download me-1"></i>{% tr "hub.repository_fetch" %}</button>
+            <p class="small text-body-secondary mt-2 mb-0">{% tr "hub.repository_limits" %}</p>
+          </div>
+        </div>
+        <div id="hub-message" class="mt-3"></div>
+        <p class="small text-body-secondary mt-3 mb-0"><i class="bi bi-info-circle me-1"></i>{% tr "hub.queue_note" %}</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-xl-7">
+    <div class="studio-card">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span><i class="bi bi-collection me-1"></i>{% tr "hub.local_catalog" %} <span class="badge text-bg-secondary ms-1" id="asset-count">0</span></span>
+        <button class="btn btn-sm btn-outline-secondary" id="refresh-assets" type="button"><i class="bi bi-arrow-clockwise"></i></button>
+      </div>
+      <div class="card-body">
+        <div class="table-responsive">
+          <table class="table table-sm align-middle w-100" id="assets-table">
+            <thead><tr><th>{% tr "common.preview" %}</th><th>{% tr "common.name" %}</th><th>{% tr "common.type" %}</th><th>{% tr "common.size" %}</th><th>{% tr "common.source" %}</th><th>{% tr "common.license" %}</th><th class="text-end">{% tr "common.actions" %}</th></tr></thead>
+            <tbody id="assets-table-body"></tbody>
+          </table>
+        </div>
+        <div id="assets-empty" class="text-body-secondary d-none">{% tr "hub.no_assets" %}</div>
+      </div>
+    </div>
+    <div class="studio-card mt-3">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span><i class="bi bi-download me-1"></i>{% tr "hub.download_queue" %} <span class="badge text-bg-secondary ms-1" id="queue-count">0</span></span>
+        <button class="btn btn-sm btn-outline-secondary" id="refresh-queue" type="button"><i class="bi bi-arrow-clockwise"></i></button>
+      </div>
+      <div class="card-body">
+        <div id="download-queue-empty" class="text-body-secondary">{% tr "hub.no_downloads" %}</div>
+        <div id="download-queue" class="d-flex flex-column gap-2"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="studio-card mt-3">
+  <div class="card-header"><i class="bi bi-diagram-3 me-1"></i>{% tr "hub.providers" %}</div>
+  <div class="card-body">
+    <div class="row g-2">
+      {% for provider in providers %}
+      <div class="col-12 col-md-6 col-xxl-4">
+        <div class="provider-card">
+          <div class="d-flex justify-content-between align-items-start gap-2">
+            <div class="fw-semibold">{{ provider.label }}</div>
+            {% if provider.search %}<span class="badge text-bg-success">API</span>{% elif provider.repository %}<span class="badge text-bg-info">{% tr "hub.repo_badge" %}</span>{% else %}<span class="badge text-bg-secondary">{% tr "hub.link_badge" %}</span>{% endif %}
+          </div>
+          <div class="provider-notes mt-1">{{ provider.notes }}</div>
+          <div class="mt-1"><code>{{ provider.kind }}</code></div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="asset-profile-modal" tabindex="-1" aria-labelledby="asset-profile-title" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title h5" id="asset-profile-title"><i class="bi bi-sliders2 me-1"></i>{% tr "hub.checkpoint_profile_title" %} <span class="text-body-secondary" id="asset-profile-name"></span></h2>
+        <button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="{% tr "common.close" %}"></button>
+      </div>
+      <div class="modal-body">
+        <p class="small text-body-secondary">{% tr "hub.checkpoint_profile_note" %}</p>
+        <div class="row g-2">
+          <div class="col-12 col-md-6">
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" id="asset-override-dialect-enabled" data-override-enabled="dialect">
+              <label class="form-check-label small" for="asset-override-dialect-enabled">{% tr "project.profile_overrides_dialect" %}</label>
+            </div>
+            <select class="form-select form-select-sm mt-1" id="asset-override-dialect" data-override-input="dialect" disabled>
+              <option value="tags">tags</option>
+              <option value="nl">nl</option>
+              <option value="hybrid">hybrid</option>
+            </select>
+          </div>
+          <div class="col-12 col-md-6">
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" id="asset-override-token-limit-enabled" data-override-enabled="token_limit">
+              <label class="form-check-label small" for="asset-override-token-limit-enabled">{% tr "project.profile_overrides_token_limit" %}</label>
+            </div>
+            <input class="form-control form-control-sm mt-1" id="asset-override-token-limit" data-override-input="token_limit" type="number" min="16" max="16000" step="1" disabled>
+          </div>
+          <div class="col-12 col-md-6">
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" id="asset-override-quality-tags-enabled" data-override-enabled="quality_tags">
+              <label class="form-check-label small" for="asset-override-quality-tags-enabled">{% tr "project.profile_overrides_quality_tags" %}</label>
+            </div>
+            <input class="form-control form-control-sm mt-1" id="asset-override-quality-tags" data-override-input="quality_tags" type="text" disabled>
+          </div>
+          <div class="col-12 col-md-6">
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" id="asset-override-negative-defaults-enabled" data-override-enabled="negative_defaults">
+              <label class="form-check-label small" for="asset-override-negative-defaults-enabled">{% tr "project.profile_overrides_negative_defaults" %}</label>
+            </div>
+            <input class="form-control form-control-sm mt-1" id="asset-override-negative-defaults" data-override-input="negative_defaults" type="text" disabled>
+          </div>
+          <div class="col-12 col-md-6">
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" id="asset-override-nl-quality-enabled" data-override-enabled="nl_quality">
+              <label class="form-check-label small" for="asset-override-nl-quality-enabled">{% tr "project.profile_overrides_nl_quality" %}</label>
+            </div>
+            <input class="form-control form-control-sm mt-1" id="asset-override-nl-quality" data-override-input="nl_quality" type="text" disabled>
+          </div>
+          <div class="col-12 col-md-6">
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" id="asset-override-artist-prefix-enabled" data-override-enabled="artist_prefix">
+              <label class="form-check-label small" for="asset-override-artist-prefix-enabled">{% tr "project.profile_overrides_artist_prefix" %}</label>
+            </div>
+            <input class="form-control form-control-sm mt-1" id="asset-override-artist-prefix" data-override-input="artist_prefix" type="text" maxlength="32" disabled>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" id="asset-override-weight-min-enabled" data-override-enabled="weight_min">
+              <label class="form-check-label small" for="asset-override-weight-min-enabled">{% tr "project.profile_overrides_weight_min" %}</label>
+            </div>
+            <input class="form-control form-control-sm mt-1" id="asset-override-weight-min" data-override-input="weight_min" type="number" min="0" max="5" step="0.01" disabled>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" id="asset-override-weight-max-enabled" data-override-enabled="weight_max">
+              <label class="form-check-label small" for="asset-override-weight-max-enabled">{% tr "project.profile_overrides_weight_max" %}</label>
+            </div>
+            <input class="form-control form-control-sm mt-1" id="asset-override-weight-max" data-override-input="weight_max" type="number" min="0" max="5" step="0.01" disabled>
+          </div>
+        </div>
+        <div id="asset-profile-message" class="mt-2"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline-danger me-auto" type="button" id="clear-asset-profile">{% tr "hub.checkpoint_profile_clear" %}</button>
+        <button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">{% tr "common.close" %}</button>
+        <button class="btn btn-accent" type="button" id="save-asset-profile"><i class="bi bi-save me-1"></i>{% tr "common.save" %}</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block page_scripts %}
+<script src="{% static 'studio/hub.js' %}"></script>
+{% endblock %}
+

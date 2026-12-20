@@ -1,0 +1,120 @@
+{% extends "studio/base.html" %}
+{% load static studio_tags %}
+{% block title %}{% tr "import.title" %} · {% tr "app.name" %}{% endblock %}
+{% block content %}
+<div class="studio-page-head">
+  <div>
+    <h1>{% tr "import.title" %}</h1>
+    <p>{% tr "import.subtitle" %}</p>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-xl-5">
+    <div class="studio-card">
+      <div class="card-header"><i class="bi bi-clipboard-data me-1"></i>{% tr "import.text" %}</div>
+      <div class="card-body">
+        <div class="mb-2">
+          <label class="form-label small text-body-secondary" for="import-source-ui">{% tr "import.source_profile" %}</label>
+          <select class="form-select" id="import-source-ui">
+            {% for interface in interfaces %}<option value="{{ interface.id }}">{{ interface.label }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="mb-2">
+          <label class="form-label" for="import-text">{% tr "import.text" %}</label>
+          <div class="prompt-toolbar">
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#import-text" title="{% tr "common.copy" %}"><i class="bi bi-clipboard"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-cut-target="#import-text" title="{% tr "common.cut" %}"><i class="bi bi-scissors"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-paste-target="#import-text" title="{% tr "common.paste" %}"><i class="bi bi-clipboard-plus"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-select-target="#import-text" title="{% tr "common.select_all" %}"><i class="bi bi-select-all"></i></button>
+          </div>
+          <textarea class="form-control prompt-box" id="import-text" rows="10" placeholder="1girl, long hair, ..."></textarea>
+        </div>
+        <div class="mb-2">
+          <label class="form-label" for="import-negative">{% tr "import.paste_negative" %}</label>
+          <div class="prompt-toolbar">
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#import-negative" title="{% tr "common.copy" %}"><i class="bi bi-clipboard"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-cut-target="#import-negative" title="{% tr "common.cut" %}"><i class="bi bi-scissors"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-paste-target="#import-negative" title="{% tr "common.paste" %}"><i class="bi bi-clipboard-plus"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-select-target="#import-negative" title="{% tr "common.select_all" %}"><i class="bi bi-select-all"></i></button>
+          </div>
+          <textarea class="form-control prompt-box" id="import-negative" rows="4"></textarea>
+        </div>
+        <div class="form-check mb-3">
+          <input class="form-check-input" type="checkbox" id="import-is-infotext">
+          <label class="form-check-label" for="import-is-infotext">{% tr "import.full_infotext" %}</label>
+        </div>
+        <div class="d-flex flex-wrap gap-2 mb-3">
+          <button class="btn btn-accent" id="analyze-import" type="button"><i class="bi bi-search me-1"></i>{% tr "import.analyze" %}</button>
+          <button class="btn btn-outline-secondary" id="clear-import" type="button">{% tr "import.clear" %}</button>
+        </div>
+        <hr>
+        <div class="studio-section-title">{% tr "import.png" %}</div>
+        <p class="small text-body-secondary">{% tr "import.png_hint" %}</p>
+        <div class="input-group">
+          <input class="form-control" type="file" id="import-png-file" accept="image/png,image/*">
+          <button class="btn btn-outline-secondary" id="read-png" type="button"><i class="bi bi-image me-1"></i>{% tr "import.png" %}</button>
+        </div>
+        <div id="import-message" class="mt-3"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-xl-7">
+    <div class="studio-card">
+      <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span><i class="bi bi-file-earmark-text me-1"></i>{% tr "import.result" %}</span>
+        <div class="d-flex gap-2">
+          <span class="badge text-bg-secondary" id="import-token-badge"></span>
+          <span class="badge text-bg-secondary" id="import-segment-badge"></span>
+        </div>
+      </div>
+      <div class="card-body">
+        <div id="import-empty" class="text-body-secondary">—</div>
+        <div id="import-result" class="d-none">
+          <div id="import-diagnostics"></div>
+          <div class="prompt-toolbar">
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#import-clean-positive"><i class="bi bi-clipboard me-1"></i>{% tr "common.copy" %}</button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-download-target="#import-clean-positive" data-download-name="imported-positive.txt"><i class="bi bi-download me-1"></i>TXT</button>
+          </div>
+          <div class="studio-section-title">{% tr "import.clean_positive" %}</div>
+          <textarea class="form-control prompt-box mb-3" id="import-clean-positive" readonly></textarea>
+          <div class="studio-section-title">{% tr "import.clean_negative" %}</div>
+          <textarea class="form-control prompt-box mb-3" id="import-clean-negative" readonly></textarea>
+          <div id="import-duplicates"></div>
+          <details class="mb-3">
+            <summary class="small text-body-secondary">{% tr "import.settings" %}</summary>
+            <pre class="result-field mt-2 mb-0" id="import-settings"></pre>
+          </details>
+          <details class="mb-3">
+            <summary class="small text-body-secondary">{% tr "import.image_metadata" %}</summary>
+            <pre class="result-field mt-2 mb-0" id="import-metadata"></pre>
+          </details>
+          <hr>
+          <div class="studio-section-title">{% tr "import.apply" %}</div>
+          <p class="small text-body-secondary">{% tr "import.apply_hint" %}</p>
+          <div class="row g-2 align-items-end">
+            <div class="col-12 col-md-6">
+              <label class="form-label small text-body-secondary" for="import-target-project">{% tr "import.project" %}</label>
+              <select class="form-select" id="import-target-project"></select>
+            </div>
+            <div class="col-12 col-md-3">
+              <label class="form-label small text-body-secondary" for="import-apply-mode">{% tr "import.apply" %}</label>
+              <select class="form-select" id="import-apply-mode">
+                <option value="replace">{% tr "import.mode_replace" %}</option>
+                <option value="append">{% tr "import.mode_append" %}</option>
+              </select>
+            </div>
+            <div class="col-12 col-md-3 d-grid">
+              <button class="btn btn-outline-accent" id="apply-import" type="button"><i class="bi bi-check2-circle me-1"></i>{% tr "import.apply" %}</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block page_scripts %}
+<script src="{% static 'studio/import.js' %}"></script>
+{% endblock %}

@@ -1,0 +1,1884 @@
+(function () {
+  "use strict";
+
+  var T = function (key, fallback) { return window.Studio.t(key, fallback); };
+  var ESC = function (value) { return window.Studio.escapeHtml(value); };
+
+  var state = {
+    project: null,
+    taxonomy: null,
+    profiles: [],
+    interfaces: [],
+    pageLayouts: {},
+    optionMap: {},
+    categoryMap: {},
+    profileMap: {},
+    language: (window.STUDIO && window.STUDIO.language) || "es",
+    dirty: false,
+    activeZone: "head",
+    activeLayerId: null,
+    layerHistory: [],
+    layerHistoryIndex: -1,
+    lastCompile: null
+  };
+
+  var ZONE_CATEGORIES = {
+    head: ["hair", "eyes", "anatomy_face", "makeup", "expression", "distinctive"],
+    torso: ["clothing", "accessories", "anatomy_body", "skin", "distinctive", "state"],
+    arms: ["pose", "accessories", "state", "makeup"],
+    legs: ["clothing", "pose", "state"],
+    feet: ["clothing", "pose"]
+  };
+
+  var LAYER_DEFAULTS = {
+    hat: { width: 160, height: 86, color: "#c084fc", label: "Hat" },
+    sword: { width: 42, height: 190, color: "#d7e1ee", label: "Sword" },
+    book: { width: 96, height: 72, color: "#e2b36d", label: "Book" },
+    aura: { width: 260, height: 340, color: "#6ea8fe", label: "Aura" },
+    custom: { width: 110, height: 76, color: "#f472b6", label: "Custom" }
+  };
+
+  function readJson(id, fallback) {
+    var node = document.getElementById(id);
+    if (!node) return fallback;
+    try { return JSON.parse(node.textContent || "null"); } catch (error) { return fallback; }
+  }
+
+  function normalizeLayers() {
+    if (!state.project.silhouette || typeof state.project.silhouette !== "object") {
+      state.project.silhouette = { layers: [] };
+    }
+    if (!Array.isArray(state.project.silhouette.layers)) state.project.silhouette.layers = [];
+  }
+
+  function fold(value) {
+    return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  }
+
+  function optionLabel(option) {
+    if (!option) return "";
+    var labels = option.label || {};
+    return labels[state.language] || labels.en || labels.es || option.id || "";
+  }
+
+  function categoryLabel(category) {
+    if (!category) return "";
+    var labels = category.label || {};
+    return labels[state.language] || labels.en || labels.es || category.id || "";
+  }
+
+  function buildMaps() {
+    state.optionMap = {};
+    state.categoryMap = {};
+    var scope = (state.taxonomy && state.taxonomy.scope) || {};
+    ["scene", "character"].forEach(function (scopeName) {
+      (scope[scopeName] || []).forEach(function (category) {
+        state.categoryMap[category.id] = category;
+        (category.options || []).forEach(function (option) {
+          state.optionMap[option.id] = Object.assign({}, option, { category: category.id, scope: scopeName });
+        });
+      });
+    });
+    state.profileMap = {};
+    (state.profiles || []).forEach(function (profile) { state.profileMap[profile.id] = profile; });
+  }
+
+  function profileDefaults(profileId) {
+    var profile = state.profileMap[profileId] || state.profileMap[state.project.profile] || {};
+    return profile.defaults || {};
+  }
+
+  function splitTagInput(value) {
+    var seen = {};
+    return String(value || "").split(/[,\n]/).map(function (part) { return part.trim(); }).filter(function (part) {
+      if (!part || seen[part]) return false;
+      seen[part] = true;
+      return true;
+    });
+  }
+
+  function profileOverrideChecked() {
+    var check = document.getElementById("profile-overrides-enabled");
+    return Boolean(check && check.checked);
+  }
+
+  function updateProfileOverrideBadge() {
+    var badge = document.getElementById("profile-overrides-badge");
+    if (!badge) return;
+    var active = profileOverrideChecked() && Object.keys(state.project.profile_overrides || {}).length > 0;
+    badge.textContent = T(active ? "project.profile_overrides_active" : "project.profile_overrides_inherit", active ? "Override active" : "Inheriting profile");
+    badge.className = "badge " + (active ? "text-bg-warning" : "text-bg-secondary");
+  }
+
+  function setProfileOverrideFieldsEnabled(enabled) {
+    var fieldset = document.getElementById("profile-overrides-fields");
+    var reset = document.getElementById("reset-profile-overrides");
+    if (fieldset) fieldset.disabled = !enabled;
+    if (reset) reset.disabled = !enabled;
+  }
+
+  function fillProfileOverrideFields() {
+    var base = state.profileMap[state.project.profile] || {};
+    var overrides = state.project.profile_overrides || {};
+    var effective = Object.assign({}, base, overrides);
+    var check = document.getElementById("profile-overrides-enabled");
+    if (check) check.checked = Object.keys(overrides).length > 0;
+    function setValue(id, value) {
+      var input = document.getElementById(id);
+      if (input) input.value = value === undefined || value === null ? "" : value;
+    }
+    setValue("profile-override-dialect", effective.dialect || "tags");
+    setValue("profile-override-token-limit", effective.token_limit || 77);
+    setValue("profile-override-artist-prefix", effective.artist_prefix || "");
+    setValue("profile-override-quality-tags", (effective.quality_tags || []).join(", "));
+    setValue("profile-override-negative-defaults", (effective.negative_defaults || []).join(", "));
+    setValue("profile-override-nl-quality", effective.nl_quality || "");
+    setValue("profile-override-weight-min", effective.weight_min === undefined ? 0.5 : effective.weight_min);
+    setValue("profile-override-weight-max", effective.weight_max === undefined ? 1.6 : effective.weight_max);
+    setProfileOverrideFieldsEnabled(Boolean(check && check.checked));
+    updateProfileOverrideBadge();
+  }
+
+  function collectProfileOverrides() {
+    var check = document.getElementById("profile-overrides-enabled");
+    if (!check || !check.checked) {
+      state.project.profile_overrides = {};
+      updateProfileOverrideBadge();
+      return {};
+    }
+    var base = state.profileMap[state.project.profile] || {};
+    function val(id) {
+      var input = document.getElementById(id);
+      return input ? input.value : "";
+    }
+    var tokenLimit = Number(val("profile-override-token-limit"));
+    var weightMin = Number(val("profile-override-weight-min"));
+    var weightMax = Number(val("profile-override-weight-max"));
+    var overrides = {
+      dialect: val("profile-override-dialect") || base.dialect || "tags",
+      quality_tags: splitTagInput(val("profile-override-quality-tags")),
+      negative_defaults: splitTagInput(val("profile-override-negative-defaults")),
+      nl_quality: String(val("profile-override-nl-quality") || "").trim(),
+      token_limit: Number.isFinite(tokenLimit) && tokenLimit > 0 ? Math.round(tokenLimit) : (base.token_limit || 77),
+      weight_min: Number.isFinite(weightMin) ? weightMin : (base.weight_min === undefined ? 0.5 : base.weight_min),
+      weight_max: Number.isFinite(weightMax) ? weightMax : (base.weight_max === undefined ? 1.6 : base.weight_max),
+      artist_prefix: String(val("profile-override-artist-prefix") || "").trim()
+    };
+    state.project.profile_overrides = overrides;
+    updateProfileOverrideBadge();
+    return overrides;
+  }
+
+  function onProfileOverrideInput() {
+    if (!profileOverrideChecked()) return;
+    collectProfileOverrides();
+    markDirty();
+  }
+
+  function initProfileOverrides() {
+    var check = document.getElementById("profile-overrides-enabled");
+    if (!check) return;
+    check.addEventListener("change", function () {
+      if (check.checked) {
+        setProfileOverrideFieldsEnabled(true);
+        collectProfileOverrides();
+      } else {
+        state.project.profile_overrides = {};
+        fillProfileOverrideFields();
+      }
+      markDirty();
+    });
+    var fieldset = document.getElementById("profile-overrides-fields");
+    if (fieldset) {
+      fieldset.addEventListener("input", onProfileOverrideInput);
+      fieldset.addEventListener("change", onProfileOverrideInput);
+    }
+    var reset = document.getElementById("reset-profile-overrides");
+    if (reset) {
+      reset.addEventListener("click", function () {
+        state.project.profile_overrides = {};
+        fillProfileOverrideFields();
+        markDirty();
+      });
+    }
+    fillProfileOverrideFields();
+  }
+
+  function markDirty() {
+    state.dirty = true;
+    var badge = document.getElementById("project-save-state");
+    if (badge) {
+      badge.textContent = T("project.unsaved", "Unsaved changes");
+      badge.className = "badge text-bg-warning";
+    }
+  }
+
+  function markSaved() {
+    state.dirty = false;
+    var badge = document.getElementById("project-save-state");
+    if (badge) {
+      badge.textContent = T("common.saved", "Saved");
+      badge.className = "badge text-bg-success";
+    }
+  }
+
+  function setAlerts(type, message) {
+    var target = document.getElementById("project-alerts");
+    if (!target) return;
+    if (!message) { target.innerHTML = ""; return; }
+    target.innerHTML = '<div class="alert alert-' + ESC(type) + ' py-2 mb-0" role="alert">' + ESC(message) + "</div>";
+  }
+
+  function clearAlerts() { setAlerts("secondary", ""); }
+
+  function setSaveError(message) {
+    setAlerts("danger", message);
+  }
+
+  function searchText(option) {
+    var labels = option.label || {};
+    return fold([option.id || "", labels.es || "", labels.en || "", (option.tags || []).join(" ")].join(" "));
+  }
+
+  function optionChipHtml(option, inputAttributes, checked) {
+    var attrs = [];
+    Object.keys(inputAttributes || {}).forEach(function (key) {
+      attrs.push(key + '="' + ESC(inputAttributes[key]) + '"');
+    });
+    return (
+      '<label class="option-chip" data-search="' + ESC(searchText(option)) + '">' +
+      '<input type="checkbox" ' + attrs.join(" ") + ' data-option-id="' + ESC(option.id) + '" value="' + ESC(option.id) + '" ' + (checked ? "checked" : "") + ">" +
+      '<span class="chip-dot"></span><span>' + ESC(optionLabel(option)) + "</span></label>"
+    );
+  }
+
+  // ---------------------------------------------------------------------
+  // Top-level fields
+  // ---------------------------------------------------------------------
+
+  function bindTopControls() {
+    var title = document.getElementById("project-title");
+    var profile = document.getElementById("project-profile");
+    var iface = document.getElementById("project-interface");
+    var mode = document.getElementById("project-content-mode");
+    var rating = document.getElementById("project-content-rating");
+    var rawPositive = document.getElementById("raw-positive");
+    var negative = document.getElementById("negative");
+    var rawNegative = document.getElementById("raw-negative");
+    var useBreak = document.getElementById("use-break");
+
+    title.value = state.project.title || "";
+    profile.value = state.project.profile || "sdxl";
+    iface.value = state.project.interface || "a1111";
+    mode.value = state.project.content_mode || "sfw";
+    rating.value = state.project.content_rating || "safe";
+    rawPositive.value = state.project.raw_positive || "";
+    negative.value = state.project.negative || "";
+    rawNegative.value = state.project.raw_negative || "";
+    useBreak.checked = Boolean(state.project.use_break);
+
+    title.addEventListener("input", function () {
+      state.project.title = title.value;
+      document.title = title.value + " · SD Prompter Studio";
+      markDirty();
+    });
+    profile.addEventListener("change", function () {
+      state.project.profile = profile.value;
+      var badge = document.getElementById("prompt-profile-badge");
+      if (badge) badge.textContent = profile.value;
+      if (!profileOverrideChecked()) fillProfileOverrideFields();
+      updateRecipePlaceholders();
+      markDirty();
+    });
+    iface.addEventListener("change", function () {
+      state.project.interface = iface.value;
+      markDirty();
+    });
+    mode.addEventListener("change", function () {
+      state.project.content_mode = mode.value;
+      markDirty();
+    });
+    rating.addEventListener("change", function () {
+      state.project.content_rating = rating.value;
+      markDirty();
+    });
+    rawPositive.addEventListener("input", function () {
+      state.project.raw_positive = rawPositive.value;
+      markDirty();
+    });
+    negative.addEventListener("input", function () {
+      state.project.negative = negative.value;
+      markDirty();
+    });
+    rawNegative.addEventListener("input", function () {
+      state.project.raw_negative = rawNegative.value;
+      markDirty();
+    });
+    useBreak.addEventListener("change", function () {
+      state.project.use_break = useBreak.checked;
+      markDirty();
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Scene controls
+  // ---------------------------------------------------------------------
+
+  function renderSceneControls() {
+    var container = document.getElementById("scene-controls");
+    if (!container) return;
+    var categories = (state.taxonomy.scope && state.taxonomy.scope.scene) || [];
+    var html = "";
+    categories.forEach(function (category) {
+      html += '<div class="controls-category mb-2" data-scene-category="' + ESC(category.id) + '">';
+      html += '<div class="category-title">' + ESC(categoryLabel(category)) + "</div>";
+      html += '<div class="studio-chip-grid">';
+      (category.options || []).forEach(function (option) {
+        html += optionChipHtml(option, { "data-scene-option": "1", "data-category": category.id }, (state.project.scene.options || []).indexOf(option.id) !== -1);
+      });
+      html += "</div></div>";
+    });
+    container.innerHTML = html;
+    applySceneFilter();
+  }
+
+  function renderSceneWeights() {
+    var target = document.getElementById("scene-weights");
+    if (!target) return;
+    var selected = (state.project.scene.options || []).map(function (id) { return state.optionMap[id]; }).filter(function (option) {
+      return option && option.category !== "quality";
+    });
+    if (!selected.length) {
+      target.innerHTML = '<span class="text-body-secondary">' + ESC(T("project.no_weights", "Select options to adjust their weights.")) + "</span>";
+      return;
+    }
+    var html = '<div class="d-flex flex-wrap gap-2">';
+    selected.forEach(function (option) {
+      var key = "scene:" + option.id;
+      var weight = (state.project.weights && state.project.weights[key] !== undefined) ? state.project.weights[key] : 1;
+      html += '<div class="d-flex align-items-center gap-1 border rounded px-2 py-1">' +
+        '<span class="small">' + ESC(optionLabel(option)) + "</span>" +
+        '<input class="form-control form-control-sm option-weight" type="number" min="0" max="4" step="0.05" style="width:82px" data-weight-scope="scene" data-option-id="' + ESC(option.id) + '" value="' + ESC(weight) + '">' +
+        "</div>";
+    });
+    html += "</div>";
+    target.innerHTML = html;
+  }
+
+  function applySceneFilter() {
+    var input = document.getElementById("scene-search");
+    var container = document.getElementById("scene-controls");
+    if (!input || !container) return;
+    var query = fold(input.value.trim());
+    container.querySelectorAll(".controls-category").forEach(function (category) {
+      var visible = 0;
+      category.querySelectorAll(".option-chip").forEach(function (chip) {
+        var match = !query || (chip.dataset.search || "").indexOf(query) !== -1;
+        chip.style.display = match ? "" : "none";
+        if (match) visible++;
+      });
+      category.style.display = visible ? "" : "none";
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Characters
+  // ---------------------------------------------------------------------
+
+  function newCharacter() {
+    var random = "";
+    try {
+      random = (window.crypto && window.crypto.randomUUID) ? window.crypto.randomUUID() : ("c" + Date.now() + Math.random().toString(16).slice(2, 8));
+    } catch (error) {
+      random = "c" + Date.now();
+    }
+    return {
+      id: random,
+      name: T("project.character_name", "Name") + " " + ((state.project.characters || []).length + 1),
+      gender: "female",
+      age_class: "unknown",
+      identity: "",
+      raw_tags: "",
+      options: []
+    };
+  }
+
+  function characterWeightsHtml(character) {
+    var selected = (character.options || []).map(function (id) { return state.optionMap[id]; }).filter(function (option) { return option && option.scope === "character"; });
+    if (!selected.length) {
+      return '<span class="text-body-secondary">' + ESC(T("project.no_weights", "Select options to adjust their weights.")) + "</span>";
+    }
+    var html = '<div class="d-flex flex-wrap gap-2">';
+    selected.forEach(function (option) {
+      var key = "char:" + character.id + ":" + option.id;
+      var weight = (state.project.weights && state.project.weights[key] !== undefined) ? state.project.weights[key] : 1;
+      html += '<div class="d-flex align-items-center gap-1 border rounded px-2 py-1">' +
+        '<span class="small">' + ESC(optionLabel(option)) + "</span>" +
+        '<input class="form-control form-control-sm option-weight" type="number" min="0" max="4" step="0.05" style="width:82px" data-weight-scope="char" data-char-id="' + ESC(character.id) + '" data-option-id="' + ESC(option.id) + '" value="' + ESC(weight) + '">' +
+        "</div>";
+    });
+    html += "</div>";
+    return html;
+  }
+
+  function characterOptionChipHtml(character, category, option) {
+    return optionChipHtml(option, {
+      "data-char-option": "1",
+      "data-char-id": character.id,
+      "data-category": category.id,
+      "data-char-option-input": "1"
+    }, (character.options || []).indexOf(option.id) !== -1);
+  }
+
+  function renderCharacterCard(character, index) {
+    var categories = (state.taxonomy.scope && state.taxonomy.scope.character) || [];
+    var html = '<div class="character-card mb-3" data-character-card="' + ESC(character.id) + '">';
+    html += '<div class="character-head"><div class="fw-semibold character-title">' + ESC(character.name || (T("project.character_name", "Name") + " " + (index + 1))) + '</div>' +
+      '<button type="button" class="btn btn-sm btn-outline-danger" data-remove-character="' + ESC(character.id) + '"><i class="bi bi-trash me-1"></i>' + ESC(T("project.remove_character", "Remove")) + "</button></div>";
+    html += '<div class="row g-2 mb-2">' +
+      '<div class="col-12 col-md-6"><label class="form-label small text-body-secondary" for="character-name-' + ESC(character.id) + '">' + ESC(T("project.character_name", "Name")) + '</label><input class="form-control form-control-sm character-name" id="character-name-' + ESC(character.id) + '" data-char-field="name" data-char-id="' + ESC(character.id) + '" value="' + ESC(character.name || "") + '"></div>' +
+      '<div class="col-6 col-md-3"><label class="form-label small text-body-secondary" for="character-gender-' + ESC(character.id) + '">' + ESC(T("project.character_gender", "Gender")) + '</label><select class="form-select form-select-sm character-gender" id="character-gender-' + ESC(character.id) + '" data-char-field="gender" data-char-id="' + ESC(character.id) + '">' +
+      "<option value=\"female\"" + (character.gender === "female" ? " selected" : "") + ">" + ESC(T("project.character_gender_female", "Female")) + "</option>" +
+      "<option value=\"male\"" + (character.gender === "male" ? " selected" : "") + ">" + ESC(T("project.character_gender_male", "Male")) + "</option>" +
+      "<option value=\"other\"" + (character.gender === "other" || !character.gender ? " selected" : "") + ">" + ESC(T("project.character_gender_other", "Other")) + "</option></select></div>" +
+      '<div class="col-6 col-md-3"><label class="form-label small text-body-secondary" for="character-age-' + ESC(character.id) + '">' + ESC(T("project.character_age", "Age class")) + '</label><select class="form-select form-select-sm character-age" id="character-age-' + ESC(character.id) + '" data-char-field="age_class" data-char-id="' + ESC(character.id) + '">' +
+      "<option value=\"unknown\"" + (character.age_class === "unknown" || !character.age_class ? " selected" : "") + ">" + ESC(T("project.character_age_unknown", "Unknown")) + "</option>" +
+      "<option value=\"minor\"" + (character.age_class === "minor" ? " selected" : "") + ">" + ESC(T("project.character_minor", "Minor")) + "</option>" +
+      "<option value=\"adult\"" + (character.age_class === "adult" ? " selected" : "") + ">" + ESC(T("project.character_adult", "Adult")) + "</option></select></div>" +
+      "</div>";
+    html += '<div class="mb-2"><label class="form-label small text-body-secondary" for="character-identity-' + ESC(character.id) + '">' + ESC(T("project.identity", "Identity tags")) + '</label><input class="form-control form-control-sm character-identity" id="character-identity-' + ESC(character.id) + '" data-char-field="identity" data-char-id="' + ESC(character.id) + '" placeholder="original character, hatsune miku" value="' + ESC(character.identity || "") + '"></div>';
+    html += '<div class="mb-2"><label class="form-label small text-body-secondary" for="character-raw-' + ESC(character.id) + '">' + ESC(T("project.extra_tags", "Extra character tags")) + '</label><input class="form-control form-control-sm character-raw" id="character-raw-' + ESC(character.id) + '" data-char-field="raw_tags" data-char-id="' + ESC(character.id) + '" value="' + ESC(character.raw_tags || "") + '"></div>';
+    html += '<div class="mb-2"><input class="form-control form-control-sm char-search" type="search" data-char-id="' + ESC(character.id) + '" placeholder="' + ESC(T("project.search_options", "Filter options by words…")) + '"></div>';
+    html += '<div class="character-options">';
+    categories.forEach(function (category) {
+      html += '<div class="controls-category mb-2" data-character-category="' + ESC(category.id) + '"><div class="category-title">' + ESC(categoryLabel(category)) + '</div><div class="studio-chip-grid">';
+      (category.options || []).forEach(function (option) {
+        html += characterOptionChipHtml(character, category, option);
+      });
+      html += "</div></div>";
+    });
+    html += "</div>";
+    html += '<div class="mt-2"><div class="studio-section-title">' + ESC(T("project.weights", "Weights")) + '</div><div class="character-weights" data-character-weights="' + ESC(character.id) + '">' + characterWeightsHtml(character) + "</div></div>";
+    html += "</div>";
+    return html;
+  }
+
+  function renderCharacters() {
+    var container = document.getElementById("characters");
+    if (!container) return;
+    var characters = state.project.characters || [];
+    if (!characters.length) {
+      container.innerHTML = '<div class="text-center text-body-secondary py-4"><i class="bi bi-people display-5 d-block mb-2"></i>' + ESC(T("project.no_characters", "No characters yet.")) + "</div>";
+      refreshSilhouetteCharacters();
+      return;
+    }
+    container.innerHTML = characters.map(renderCharacterCard).join("");
+    refreshSilhouetteCharacters();
+  }
+
+  function findCharacter(id) {
+    return (state.project.characters || []).find(function (character) { return character.id === id; }) || null;
+  }
+
+  function syncCharacterCheckboxes(characterId) {
+    var character = findCharacter(characterId);
+    if (!character) return;
+    var selected = character.options || [];
+    document.querySelectorAll('input[data-char-option][data-char-id="' + characterId.replace(/"/g, '\\"') + '"]').forEach(function (input) {
+      input.checked = selected.indexOf(input.dataset.optionId) !== -1;
+    });
+  }
+
+  function syncSceneCheckboxes() {
+    var selected = state.project.scene.options || [];
+    document.querySelectorAll("input[data-scene-option]").forEach(function (input) {
+      input.checked = selected.indexOf(input.dataset.optionId) !== -1;
+    });
+  }
+
+  function refreshCharacterWeights(characterId) {
+    var character = findCharacter(characterId);
+    if (!character) return;
+    document.querySelectorAll('[data-character-weights="' + characterId.replace(/"/g, '\\"') + '"]').forEach(function (element) {
+      element.innerHTML = characterWeightsHtml(character);
+    });
+  }
+
+  function handleSceneOptionChange(input) {
+    var optionId = input.dataset.optionId;
+    var option = state.optionMap[optionId];
+    if (!option) return;
+    if (!Array.isArray(state.project.scene.options)) state.project.scene.options = [];
+    if (input.checked) {
+      if (option.category === "quality") {
+        state.project.scene.options = state.project.scene.options.filter(function (id) { return (state.optionMap[id] || {}).category !== "quality"; });
+      }
+      if (state.project.scene.options.indexOf(optionId) === -1) state.project.scene.options.push(optionId);
+    } else {
+      state.project.scene.options = state.project.scene.options.filter(function (id) { return id !== optionId; });
+      var hasQuality = state.project.scene.options.some(function (id) { return (state.optionMap[id] || {}).category === "quality"; });
+      if (option.category === "quality" && !hasQuality) state.project.scene.options.push("quality_high");
+    }
+    syncSceneCheckboxes();
+    renderSceneWeights();
+    markDirty();
+  }
+
+  function handleCharacterOptionChange(input) {
+    var character = findCharacter(input.dataset.charId);
+    var optionId = input.dataset.optionId;
+    var option = state.optionMap[optionId];
+    if (!character || !option) return;
+    if (!Array.isArray(character.options)) character.options = [];
+    if (input.checked) {
+      if (option.category === "age_presentation") {
+        character.options = character.options.filter(function (id) { return (state.optionMap[id] || {}).category !== "age_presentation"; });
+      }
+      if (character.options.indexOf(optionId) === -1) character.options.push(optionId);
+    } else {
+      character.options = character.options.filter(function (id) { return id !== optionId; });
+    }
+    syncCharacterCheckboxes(character.id);
+    refreshCharacterWeights(character.id);
+    markDirty();
+  }
+
+  function updateCharacterField(input) {
+    var character = findCharacter(input.dataset.charId);
+    if (!character) return;
+    var field = input.dataset.charField;
+    character[field] = input.value;
+    if (field === "name") {
+      var title = document.querySelector('[data-character-card="' + character.id.replace(/"/g, '\\"') + '"] .character-title');
+      if (title) title.textContent = input.value || character.name;
+      var select = document.getElementById("silhouette-character");
+      if (select) {
+        var option = select.querySelector('option[value="' + character.id.replace(/"/g, '\\"') + '"]');
+        if (option) option.textContent = input.value || character.id;
+      }
+    }
+    markDirty();
+  }
+
+  function filterCharacterChips(card, query) {
+    var folded = fold(query.trim());
+    card.querySelectorAll("[data-character-category]").forEach(function (category) {
+      var visible = 0;
+      category.querySelectorAll(".option-chip").forEach(function (chip) {
+        var match = !folded || (chip.dataset.search || "").indexOf(folded) !== -1;
+        chip.style.display = match ? "" : "none";
+        if (match) visible++;
+      });
+      category.style.display = visible ? "" : "none";
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Recipe
+  // ---------------------------------------------------------------------
+
+  var RECIPE_FIELDS = [
+    ["checkpoint", "recipe-checkpoint", "text"],
+    ["vae", "recipe-vae", "text"],
+    ["encoder", "recipe-encoder", "text"],
+    ["sampler", "recipe-sampler", "text"],
+    ["scheduler", "recipe-scheduler", "text"],
+    ["steps", "recipe-steps", "number"],
+    ["cfg", "recipe-cfg", "number"],
+    ["seed", "recipe-seed", "number"],
+    ["width", "recipe-width", "number"],
+    ["height", "recipe-height", "number"],
+    ["upscaler", "recipe-upscaler", "text"],
+    ["adetailer", "recipe-adetailer", "text"],
+    ["controlnet", "recipe-controlnet", "text"]
+  ];
+
+  function renderRecipeFields() {
+    if (!state.project.recipe) state.project.recipe = {};
+    RECIPE_FIELDS.forEach(function (entry) {
+      var field = document.getElementById(entry[1]);
+      if (!field) return;
+      var value = state.project.recipe[entry[0]];
+      field.value = value === undefined || value === null ? "" : value;
+    });
+    renderLoraList();
+    renderEmbeddingList();
+    updateRecipePlaceholders();
+  }
+
+  function updateRecipePlaceholders() {
+    var defaults = profileDefaults(state.project.profile);
+    RECIPE_FIELDS.forEach(function (entry) {
+      var field = document.getElementById(entry[1]);
+      if (!field) return;
+      var value = defaults[entry[0]];
+      field.placeholder = value === undefined || value === null ? "" : String(value);
+    });
+  }
+
+  function renderLoraList() {
+    var container = document.getElementById("lora-list");
+    if (!container) return;
+    if (!state.project.recipe) state.project.recipe = {};
+    if (!Array.isArray(state.project.recipe.loras)) state.project.recipe.loras = [];
+    container.innerHTML = state.project.recipe.loras.map(function (item, index) {
+      return '<div class="border rounded p-2 mb-2 lora-row" data-lora-index="' + index + '">' +
+        '<div class="row g-1 align-items-end">' +
+        '<div class="col-12 col-md-5"><label class="form-label small text-body-secondary">' + ESC(T("project.lora_name", "Asset name")) + '</label><input class="form-control form-control-sm" data-lora-field="name" data-lora-index="' + index + '" list="asset-names" value="' + ESC(item.name || "") + '"></div>' +
+        '<div class="col-4 col-md-2"><label class="form-label small text-body-secondary">' + ESC(T("project.lora_weight", "Weight")) + '</label><input class="form-control form-control-sm" type="number" step="0.05" data-lora-field="weight" data-lora-index="' + index + '" value="' + ESC(item.weight !== undefined ? item.weight : 1) + '"></div>' +
+        '<div class="col-8 col-md-4"><label class="form-label small text-body-secondary">' + ESC(T("project.lora_trigger", "Trigger words")) + '</label><input class="form-control form-control-sm" data-lora-field="trigger" data-lora-index="' + index + '" value="' + ESC(item.trigger || "") + '"></div>' +
+        '<div class="col-12 col-md-1 d-grid"><button class="btn btn-sm btn-outline-danger" type="button" data-remove-lora="' + index + '"><i class="bi bi-trash"></i></button></div>' +
+        "</div></div>";
+    }).join("");
+  }
+
+  function renderEmbeddingList() {
+    var container = document.getElementById("embedding-list");
+    if (!container) return;
+    if (!state.project.recipe) state.project.recipe = {};
+    if (!Array.isArray(state.project.recipe.embeddings)) state.project.recipe.embeddings = [];
+    container.innerHTML = state.project.recipe.embeddings.map(function (item, index) {
+      return '<div class="border rounded p-2 mb-2 embedding-row" data-embedding-index="' + index + '">' +
+        '<div class="row g-1 align-items-end">' +
+        '<div class="col-9"><label class="form-label small text-body-secondary">' + ESC(T("project.embedding_name", "Embedding name")) + '</label><input class="form-control form-control-sm" data-embedding-field="name" data-embedding-index="' + index + '" list="asset-names" value="' + ESC(item.name || "") + '"></div>' +
+        '<div class="col-3"><label class="form-label small text-body-secondary">' + ESC(T("project.embedding_weight", "Weight")) + '</label><input class="form-control form-control-sm" type="number" step="0.05" data-embedding-field="weight" data-embedding-index="' + index + '" value="' + ESC(item.weight !== undefined ? item.weight : 1) + '"></div>' +
+        "</div><button class=\"btn btn-sm btn-outline-danger mt-1\" type=\"button\" data-remove-embedding=\"" + index + "\"><i class=\"bi bi-trash\"></i></button></div>";
+    }).join("");
+  }
+
+  function loadAssetNames() {
+    if (!window.STUDIO.urls.assets) return;
+    window.Studio.apiFetch("GET", window.STUDIO.urls.assets).then(function (data) {
+      var datalist = document.getElementById("asset-names");
+      if (!datalist) return;
+      var seen = {};
+      var html = "";
+      (data.assets || []).forEach(function (asset) {
+        [asset.name, asset.filename].forEach(function (name) {
+          if (!name || seen[name]) return;
+          seen[name] = true;
+          html += '<option value="' + ESC(name) + '"></option>';
+        });
+      });
+      datalist.innerHTML = html;
+    }).catch(function () {});
+  }
+
+  // ---------------------------------------------------------------------
+  // Silhouette and layers
+  // ---------------------------------------------------------------------
+
+  function refreshSilhouetteCharacters() {
+    var select = document.getElementById("silhouette-character");
+    if (!select) return;
+    var characters = state.project.characters || [];
+    var selected = select.value;
+    select.innerHTML = characters.map(function (character) {
+      return '<option value="' + ESC(character.id) + '">' + ESC(character.name || character.id) + "</option>";
+    }).join("");
+    if (selected && characters.some(function (character) { return character.id === selected; })) {
+      select.value = selected;
+    } else if (characters.length) {
+      select.value = characters[0].id;
+    }
+    renderZoneOptions();
+  }
+
+  function selectedSilhouetteCharacter() {
+    var select = document.getElementById("silhouette-character");
+    if (!select || !select.value) return null;
+    return findCharacter(select.value);
+  }
+
+  function renderZoneOptions() {
+    var container = document.getElementById("zone-options");
+    var label = document.getElementById("zone-label");
+    if (!container) return;
+    if (label) label.textContent = T("zone." + state.activeZone, state.activeZone);
+    var character = selectedSilhouetteCharacter();
+    if (!character) {
+      container.innerHTML = '<span class="text-body-secondary">' + ESC(T("project.no_characters", "No characters yet.")) + "</span>";
+      return;
+    }
+    var categories = ZONE_CATEGORIES[state.activeZone] || [];
+    var html = "";
+    categories.forEach(function (categoryId) {
+      var category = state.categoryMap[categoryId];
+      if (!category) return;
+      html += '<div class="controls-category mb-2" data-character-category="' + ESC(categoryId) + '"><div class="category-title">' + ESC(categoryLabel(category)) + '</div><div class="studio-chip-grid">';
+      (category.options || []).forEach(function (option) {
+        html += characterOptionChipHtml(character, category, option);
+      });
+      html += "</div></div>";
+    });
+    if (!html) html = '<span class="text-body-secondary">' + ESC(T("project.no_selected_options", "No options for this zone.")) + "</span>";
+    container.innerHTML = html;
+  }
+
+  function layerShapeSvg(layer) {
+    var width = Number(layer.width) || 100;
+    var height = Number(layer.height) || 70;
+    var color = /^#[0-9a-fA-F]{3,8}$/.test(String(layer.color || "")) ? layer.color : "#6ea8fe";
+    var fillOpacity = 0.72;
+    var strokeActive = layer.id === state.activeLayerId ? ' stroke="#ffffff" stroke-width="3" vector-effect="non-scaling-stroke"' : ' stroke="rgba(255,255,255,0.25)" stroke-width="1" vector-effect="non-scaling-stroke"';
+    if (layer.type === "hat") {
+      return '<path d="M' + (-width / 2) + ' ' + (height * 0.12) + ' Q 0 ' + (-height * 0.8) + ' ' + (width / 2) + ' ' + (height * 0.12) +
+        ' L ' + (width * 0.65) + ' ' + (height * 0.35) + ' Q 0 ' + (height * 0.02) + ' ' + (-width * 0.65) + ' ' + (height * 0.35) +
+        ' Z" fill="' + ESC(color) + '" fill-opacity="' + fillOpacity + '"' + strokeActive + "></path>";
+    }
+    if (layer.type === "sword") {
+      return '<g fill="' + ESC(color) + '" fill-opacity="' + fillOpacity + '"' + strokeActive + '>' +
+        '<rect x="' + (-width * 0.16) + '" y="' + (-height * 0.5) + '" width="' + (width * 0.32) + '" height="' + (height * 0.82) + '" rx="3"></rect>' +
+        '<rect x="' + (-width * 0.5) + '" y="' + (height * 0.22) + '" width="' + width + '" height="' + (height * 0.07) + '" rx="3"></rect>' +
+        '<rect x="' + (-width * 0.1) + '" y="' + (height * 0.29) + '" width="' + (width * 0.2) + '" height="' + (height * 0.2) + '" rx="3"></rect>' +
+        "</g>";
+    }
+    if (layer.type === "book") {
+      return '<rect x="' + (-width / 2) + '" y="' + (-height / 2) + '" width="' + width + '" height="' + height + '" rx="5" fill="' + ESC(color) + '" fill-opacity="' + fillOpacity + '"' + strokeActive + "></rect>" +
+        '<line x1="0" y1="' + (-height / 2 + 5) + '" x2="0" y2="' + (height / 2 - 5) + '" stroke="rgba(0,0,0,0.25)" stroke-width="1.5"></line>';
+    }
+    if (layer.type === "aura") {
+      return '<ellipse cx="0" cy="0" rx="' + (width / 2) + '" ry="' + (height / 2) + '" fill="' + ESC(color) + '" fill-opacity="0.16" stroke="' + ESC(color) + '" stroke-width="2" stroke-dasharray="8 6"' + (layer.id === state.activeLayerId ? ' stroke-width="4"' : "") + "></ellipse>";
+    }
+    return '<rect x="' + (-width / 2) + '" y="' + (-height / 2) + '" width="' + width + '" height="' + height + '" rx="8" fill="' + ESC(color) + '" fill-opacity="' + fillOpacity + '"' + strokeActive + "></rect>";
+  }
+
+  function layerShapeElement(layer) {
+    var x = Number(layer.x) || 260;
+    var y = Number(layer.y) || 300;
+    var rotation = Number(layer.rotation) || 0;
+    var width = Number(layer.width) || 100;
+    var height = Number(layer.height) || 70;
+    var scaleX = layer.type === "custom" || layer.type === "book" || layer.type === "aura" ? 1 : (width / (LAYER_DEFAULTS[layer.type] ? LAYER_DEFAULTS[layer.type].width : width || 1));
+    var scaleY = layer.type === "custom" || layer.type === "book" || layer.type === "aura" ? 1 : (height / (LAYER_DEFAULTS[layer.type] ? LAYER_DEFAULTS[layer.type].height : height || 1));
+    return '<g class="layer-shape" data-layer-id="' + ESC(layer.id) + '" transform="translate(' + x + " " + y + ") rotate(" + rotation + ") scale(" + (Number.isFinite(scaleX) ? scaleX : 1) + " " + (Number.isFinite(scaleY) ? scaleY : 1) + ')">' +
+      layerShapeSvg(layer) + "<title>" + ESC(layer.label || layer.type || "layer") + "</title></g>";
+  }
+
+  function renderLayers() {
+    var svgGroup = document.getElementById("silhouette-layers");
+    var list = document.getElementById("layer-list");
+    if (!svgGroup) return;
+    normalizeLayers();
+    var layers = state.project.silhouette.layers;
+    if (state.activeLayerId && !layers.some(function (layer) { return layer.id === state.activeLayerId; })) {
+      state.activeLayerId = null;
+    }
+    svgGroup.innerHTML = layers.map(layerShapeElement).join("");
+    if (list) {
+      list.innerHTML = layers.length ? layers.map(function (layer, index) {
+        return '<button type="button" class="layer-item w-100 text-start border-0' + (layer.id === state.activeLayerId ? " active" : "") + '" data-select-layer="' + ESC(layer.id) + '"><span>' + ESC(layer.label || layer.type || "layer") + "</span><span class=\"text-body-secondary\">#" + (index + 1) + "</span></button>";
+      }).join("") : '<div class="text-body-secondary small">' + ESC(T("project.no_layers", "No layers yet.")) + "</div>";
+    }
+    var editor = document.getElementById("layer-editor");
+    var active = layers.find(function (layer) { return layer.id === state.activeLayerId; });
+    if (editor) {
+      editor.classList.toggle("d-none", !active);
+      if (active) {
+        document.getElementById("layer-width").value = active.width;
+        document.getElementById("layer-height").value = active.height;
+        document.getElementById("layer-rotation").value = active.rotation || 0;
+        document.getElementById("layer-color").value = /^#[0-9a-fA-F]{6}$/.test(active.color || "") ? active.color : "#6ea8fe";
+      }
+    }
+    var undo = document.getElementById("undo-layer");
+    var redo = document.getElementById("redo-layer");
+    if (undo) undo.disabled = state.layerHistoryIndex <= 0;
+    if (redo) redo.disabled = state.layerHistoryIndex >= state.layerHistory.length - 1;
+  }
+
+  function snapshotLayers() {
+    return JSON.parse(JSON.stringify(state.project.silhouette.layers || []));
+  }
+
+  function initializeLayerHistory() {
+    state.layerHistory = [snapshotLayers()];
+    state.layerHistoryIndex = 0;
+  }
+
+  function commitLayers() {
+    var snapshot = snapshotLayers();
+    state.layerHistory = state.layerHistory.slice(0, state.layerHistoryIndex + 1);
+    state.layerHistory.push(snapshot);
+    state.layerHistoryIndex = state.layerHistory.length - 1;
+    markDirty();
+    renderLayers();
+  }
+
+  function applyLayerSnapshot(snapshot) {
+    state.project.silhouette.layers = JSON.parse(JSON.stringify(snapshot || []));
+    if (state.activeLayerId && !state.project.silhouette.layers.some(function (layer) { return layer.id === state.activeLayerId; })) {
+      state.activeLayerId = null;
+    }
+    renderLayers();
+    markDirty();
+  }
+
+  function selectLayer(id) {
+    state.activeLayerId = id || null;
+    renderLayers();
+  }
+
+  function addLayer() {
+    var typeSelect = document.getElementById("layer-type");
+    var type = typeSelect ? typeSelect.value : "custom";
+    var defaults = LAYER_DEFAULTS[type] || LAYER_DEFAULTS.custom;
+    var layers = state.project.silhouette.layers;
+    var layer = {
+      id: "layer_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      type: type,
+      label: defaults.label + " " + (layers.length + 1),
+      x: type === "hat" ? 260 : (type === "sword" ? 360 : (type === "book" ? 160 : 260)),
+      y: type === "hat" ? 110 : (type === "sword" ? 330 : (type === "book" ? 330 : 330)),
+      width: defaults.width,
+      height: defaults.height,
+      rotation: 0,
+      color: defaults.color
+    };
+    layers.push(layer);
+    state.activeLayerId = layer.id;
+    commitLayers();
+  }
+
+  function deleteActiveLayer() {
+    if (!state.activeLayerId) return;
+    state.project.silhouette.layers = state.project.silhouette.layers.filter(function (layer) { return layer.id !== state.activeLayerId; });
+    state.activeLayerId = null;
+    commitLayers();
+  }
+
+  function duplicateActiveLayer() {
+    var active = state.project.silhouette.layers.find(function (layer) { return layer.id === state.activeLayerId; });
+    if (!active) return;
+    var clone = JSON.parse(JSON.stringify(active));
+    clone.id = "layer_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    clone.label = (active.label || active.type) + " copy";
+    clone.x = (Number(active.x) || 0) + 24;
+    clone.y = (Number(active.y) || 0) + 24;
+    state.project.silhouette.layers.push(clone);
+    state.activeLayerId = clone.id;
+    commitLayers();
+  }
+
+  function clientToSvg(svg, clientX, clientY) {
+    var point = svg.createSVGPoint();
+    point.x = clientX;
+    point.y = clientY;
+    var matrix = svg.getScreenCTM();
+    if (!matrix) return { x: clientX, y: clientY };
+    var transformed = point.matrixTransform(matrix.inverse());
+    return { x: transformed.x, y: transformed.y };
+  }
+
+  function bindLayerDrag() {
+    var svg = document.getElementById("silhouette-svg");
+    if (!svg) return;
+    svg.addEventListener("pointerdown", function (event) {
+      var shape = event.target.closest ? event.target.closest(".layer-shape") : null;
+      if (!shape) return;
+      event.preventDefault();
+      event.stopPropagation();
+      var layerId = shape.getAttribute("data-layer-id");
+      var layer = state.project.silhouette.layers.find(function (item) { return item.id === layerId; });
+      if (!layer) return;
+      selectLayer(layerId);
+      var liveShape = svg.querySelector('.layer-shape[data-layer-id="' + layerId + '"]');
+      if (!liveShape) return;
+      var start = clientToSvg(svg, event.clientX, event.clientY);
+      var origin = { x: Number(layer.x) || 0, y: Number(layer.y) || 0 };
+      function move(moveEvent) {
+        var current = clientToSvg(svg, moveEvent.clientX, moveEvent.clientY);
+        layer.x = origin.x + (current.x - start.x);
+        layer.y = origin.y + (current.y - start.y);
+        liveShape.setAttribute("transform", "translate(" + layer.x + " " + layer.y + ") rotate(" + (Number(layer.rotation) || 0) + ")");
+      }
+      function end() {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", end);
+        commitLayers();
+        markDirty();
+      }
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", end, { once: true });
+    });
+  }
+
+  function initSilhouette() {
+    var svg = document.getElementById("silhouette-svg");
+    if (!svg) return;
+    normalizeLayers();
+    var select = document.getElementById("silhouette-character");
+    if (select) select.addEventListener("change", renderZoneOptions);
+    svg.querySelectorAll(".silhouette-zone").forEach(function (zone) {
+      zone.addEventListener("click", function (event) {
+        event.stopPropagation();
+        state.activeZone = zone.dataset.zone || "torso";
+        svg.querySelectorAll(".silhouette-zone").forEach(function (other) { other.classList.toggle("selected", other === zone); });
+        renderZoneOptions();
+      });
+    });
+    var add = document.getElementById("add-layer");
+    if (add) add.addEventListener("click", addLayer);
+    var del = document.getElementById("delete-layer");
+    if (del) del.addEventListener("click", deleteActiveLayer);
+    var dup = document.getElementById("duplicate-layer");
+    if (dup) dup.addEventListener("click", duplicateActiveLayer);
+    var undo = document.getElementById("undo-layer");
+    if (undo) undo.addEventListener("click", function () {
+      if (state.layerHistoryIndex > 0) {
+        state.layerHistoryIndex--;
+        applyLayerSnapshot(state.layerHistory[state.layerHistoryIndex]);
+      }
+    });
+    var redo = document.getElementById("redo-layer");
+    if (redo) redo.addEventListener("click", function () {
+      if (state.layerHistoryIndex < state.layerHistory.length - 1) {
+        state.layerHistoryIndex++;
+        applyLayerSnapshot(state.layerHistory[state.layerHistoryIndex]);
+      }
+    });
+    var list = document.getElementById("layer-list");
+    if (list) list.addEventListener("click", function (event) {
+      var button = event.target.closest ? event.target.closest("[data-select-layer]") : null;
+      if (!button) return;
+      selectLayer(button.getAttribute("data-select-layer"));
+    });
+    bindLayerDrag();
+    initializeLayerHistory();
+    renderLayers();
+    renderZoneOptions();
+  }
+
+  function updateActiveLayerFromEditor() {
+    var active = state.project.silhouette.layers.find(function (layer) { return layer.id === state.activeLayerId; });
+    if (!active) return;
+    var width = Number(document.getElementById("layer-width").value);
+    var height = Number(document.getElementById("layer-height").value);
+    var rotation = Number(document.getElementById("layer-rotation").value);
+    var color = document.getElementById("layer-color").value;
+    if (Number.isFinite(width) && width > 0) active.width = width;
+    if (Number.isFinite(height) && height > 0) active.height = height;
+    if (Number.isFinite(rotation)) active.rotation = rotation;
+    if (/^#[0-9a-fA-F]{6}$/.test(color)) active.color = color;
+    commitLayers();
+  }
+
+  // ---------------------------------------------------------------------
+  // Generic option / field events
+  // ---------------------------------------------------------------------
+
+  function onDocumentInput(event) {
+    var target = event.target;
+    if (!target) return;
+    if (target.matches && target.matches("[data-char-field]")) {
+      updateCharacterField(target);
+      return;
+    }
+    if (target.matches && target.matches(".char-search")) {
+      var card = target.closest("[data-character-card]");
+      if (card) filterCharacterChips(card, target.value);
+      return;
+    }
+    if (target.matches && target.matches(".recipe-field")) {
+      var key = target.dataset.recipeKey;
+      var type = target.dataset.recipeType || "text";
+      if (!state.project.recipe) state.project.recipe = {};
+      if (target.value === "") {
+        delete state.project.recipe[key];
+      } else if (type === "number") {
+        var parsed = Number(target.value);
+        state.project.recipe[key] = Number.isFinite(parsed) ? parsed : target.value;
+      } else {
+        state.project.recipe[key] = target.value;
+      }
+      markDirty();
+      return;
+    }
+    if (target.matches && target.matches("[data-lora-field]")) {
+      var loraIndex = Number(target.dataset.loraIndex);
+      var lora = (state.project.recipe && state.project.recipe.loras) ? state.project.recipe.loras[loraIndex] : null;
+      if (!lora) return;
+      var loraField = target.dataset.loraField;
+      if (loraField === "weight") {
+        lora.weight = target.value === "" ? 1 : Number(target.value);
+      } else {
+        lora[loraField] = target.value;
+      }
+      markDirty();
+      return;
+    }
+    if (target.matches && target.matches("[data-embedding-field]")) {
+      var embeddingIndex = Number(target.dataset.embeddingIndex);
+      var embedding = (state.project.recipe && state.project.recipe.embeddings) ? state.project.recipe.embeddings[embeddingIndex] : null;
+      if (!embedding) return;
+      var embeddingField = target.dataset.embeddingField;
+      embedding[embeddingField] = embeddingField === "weight" ? (target.value === "" ? 1 : Number(target.value)) : target.value;
+      markDirty();
+    }
+  }
+
+  function onDocumentChange(event) {
+    var target = event.target;
+    if (!target) return;
+    if (target.matches && target.matches("[data-scene-option]")) {
+      handleSceneOptionChange(target);
+      return;
+    }
+    if (target.matches && target.matches("[data-char-option]")) {
+      handleCharacterOptionChange(target);
+      return;
+    }
+    if (target.matches && target.matches(".option-weight")) {
+      var scope = target.dataset.weightScope;
+      var optionId = target.dataset.optionId;
+      var key = scope === "scene" ? ("scene:" + optionId) : ("char:" + target.dataset.charId + ":" + optionId);
+      if (!state.project.weights) state.project.weights = {};
+      if (target.value === "") {
+        delete state.project.weights[key];
+      } else {
+        var value = Number(target.value);
+        if (!Number.isFinite(value)) value = 1;
+        value = Math.max(0, Math.min(4, value));
+        target.value = value;
+        if (Math.abs(value - 1) < 0.001) delete state.project.weights[key];
+        else state.project.weights[key] = value;
+      }
+      markDirty();
+      return;
+    }
+    if (target.matches && target.matches("[data-char-field]")) {
+      updateCharacterField(target);
+      return;
+    }
+    if (target.id && ["layer-width", "layer-height", "layer-rotation", "layer-color"].indexOf(target.id) !== -1) {
+      updateActiveLayerFromEditor();
+    }
+  }
+
+  function onDocumentClick(event) {
+    var target = event.target;
+    if (!target || !target.closest) return;
+    var removeCharacter = target.closest("[data-remove-character]");
+    if (removeCharacter) {
+      var characterId = removeCharacter.getAttribute("data-remove-character");
+      var character = findCharacter(characterId);
+      if (!character) return;
+      Swal.fire({
+        icon: "warning",
+        title: T("project.remove_character_title", "Remove character?"),
+        html: ESC(character.name || characterId),
+        showCancelButton: true,
+        confirmButtonText: T("common.delete", "Delete"),
+        cancelButtonText: T("common.cancel", "Cancel"),
+        confirmButtonColor: "#dc3545"
+      }).then(function (result) {
+        if (!result.isConfirmed) return;
+        state.project.characters = state.project.characters.filter(function (item) { return item.id !== characterId; });
+        if (state.project.weights) {
+          Object.keys(state.project.weights).forEach(function (key) {
+            if (key.indexOf("char:" + characterId + ":") === 0) delete state.project.weights[key];
+          });
+        }
+        (state.project.pages || []).forEach(function (page) {
+          (page.panels || []).forEach(function (panel) {
+            if (Array.isArray(panel.characters)) {
+              panel.characters = panel.characters.filter(function (id) { return id !== characterId; });
+            }
+          });
+        });
+        (state.project.regions || []).forEach(function (region) {
+          if (Array.isArray(region.characters)) {
+            region.characters = region.characters.filter(function (id) { return id !== characterId; });
+          }
+        });
+        renderCharacters();
+        markDirty();
+      });
+      return;
+    }
+    var removeLora = target.closest("[data-remove-lora]");
+    if (removeLora) {
+      var index = Number(removeLora.getAttribute("data-remove-lora"));
+      if (state.project.recipe && Array.isArray(state.project.recipe.loras)) {
+        state.project.recipe.loras.splice(index, 1);
+        renderLoraList();
+        markDirty();
+      }
+      return;
+    }
+    var removeEmbedding = target.closest("[data-remove-embedding]");
+    if (removeEmbedding) {
+      var eIndex = Number(removeEmbedding.getAttribute("data-remove-embedding"));
+      if (state.project.recipe && Array.isArray(state.project.recipe.embeddings)) {
+        state.project.recipe.embeddings.splice(eIndex, 1);
+        renderEmbeddingList();
+        markDirty();
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Page planner
+  // ---------------------------------------------------------------------
+
+  function pageUid(prefix) {
+    return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  }
+
+  function pageClamp(value) {
+    return Math.max(0, Math.min(1, Number(value) || 0));
+  }
+
+  function pageDefaultTitle(index) {
+    return T("project.page_default", "Page") + " " + (index + 1);
+  }
+
+  function pageCharacterName(character, index) {
+    return character.name || (T("project.character_name", "Character") + " " + (index + 1));
+  }
+
+  function makePagePanel(box) {
+    return {
+      id: pageUid("pn"),
+      x: pageClamp(box[0]),
+      y: pageClamp(box[1]),
+      width: pageClamp(box[2]),
+      height: pageClamp(box[3]),
+      prompt: "",
+      negative: "",
+      environment: "",
+      dialogue: "",
+      caption: "",
+      characters: []
+    };
+  }
+
+  function pageCharacterSet(panel) {
+    var set = {};
+    (panel.characters || []).forEach(function (id) { set[id] = true; });
+    return set;
+  }
+
+  function pageCharacterOptions(panel, characters) {
+    if (!characters.length) {
+      return '<div class="small text-body-secondary">' + ESC(T("project.page_no_characters", "No characters defined in the project.")) + "</div>";
+    }
+    var selected = pageCharacterSet(panel);
+    return '<div class="d-flex flex-wrap gap-3">' + characters.map(function (character, index) {
+      return '<label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" data-panel-character="' + ESC(character.id) + '" ' + (selected[character.id] ? "checked" : "") + '><span class="form-check-label">' + ESC(pageCharacterName(character, index)) + "</span></label>";
+    }).join("") + "</div>";
+  }
+
+  function pagePanelEditorHtml(panel, panelIndex, characters) {
+    var value = function (key) { return ESC(panel[key] || ""); };
+    var coord = function (key) { return Math.round(pageClamp(panel[key]) * 100); };
+    return '<details class="page-panel-editor" data-panel-id="' + ESC(panel.id) + '">' +
+      '<summary class="small fw-semibold">' + ESC(T("project.page_panel", "Panel")) + " " + (panelIndex + 1) + "</summary>" +
+      '<div class="pt-2">' +
+      '<div class="row g-2">' +
+      '<div class="col-12"><label class="form-label small">' + ESC(T("project.page_prompt", "Panel prompt")) + '</label><textarea class="form-control form-control-sm prompt-box" rows="3" data-panel-field="prompt">' + value("prompt") + "</textarea></div>" +
+      '<div class="col-12"><label class="form-label small">' + ESC(T("project.page_negative", "Panel negative")) + '</label><textarea class="form-control form-control-sm prompt-box" rows="2" data-panel-field="negative">' + value("negative") + "</textarea></div>" +
+      '<div class="col-12 col-md-6"><label class="form-label small">' + ESC(T("project.page_environment", "Environment / setting")) + '</label><input class="form-control form-control-sm" type="text" data-panel-field="environment" value="' + value("environment") + '"></div>' +
+      '<div class="col-12 col-md-6"><label class="form-label small">' + ESC(T("project.page_dialogue", "Dialogue")) + '</label><input class="form-control form-control-sm" type="text" data-panel-field="dialogue" value="' + value("dialogue") + '"></div>' +
+      '<div class="col-12 col-md-6"><label class="form-label small">' + ESC(T("project.page_caption", "Narration / caption")) + '</label><input class="form-control form-control-sm" type="text" data-panel-field="caption" value="' + value("caption") + '"></div>' +
+      "</div>" +
+      '<div class="mt-3"><div class="form-label small">' + ESC(T("project.page_characters", "Characters in this panel")) + "</div>" + pageCharacterOptions(panel, characters) + "</div>" +
+      '<div class="mt-3">' +
+      '<div class="form-label small">' + ESC(T("project.page_box", "Position and size (%)")) + "</div>" +
+      '<div class="row g-2">' +
+      ["x", "y", "width", "height"].map(function (key) {
+        var labelKey = { x: "project.page_x", y: "project.page_y", width: "project.page_width", height: "project.page_height" }[key];
+        var fallback = { x: "X", y: "Y", width: "W", height: "H" }[key];
+        return '<div class="col-3"><label class="form-label small">' + ESC(T(labelKey, fallback)) + '</label><input class="form-control form-control-sm" type="number" min="0" max="100" step="1" data-panel-coord="' + key + '" value="' + coord(key) + '"></div>';
+      }).join("") +
+      "</div></div>" +
+      '<div class="d-flex justify-content-end mt-2"><button class="btn btn-sm btn-outline-danger" type="button" data-remove-panel><i class="bi bi-trash me-1"></i>' + ESC(T("project.page_remove_panel", "Remove panel")) + "</button></div>" +
+      "</div></details>";
+  }
+
+  function pageWireframeSvg(page) {
+    var width = 300;
+    var height = 420;
+    var html = '<svg class="page-wireframe-svg" viewBox="0 0 ' + width + " " + height + '" role="img" aria-label="' + ESC(page.title || T("project.page_default", "Page")) + '">';
+    html += '<rect class="page-wireframe-bg" x="0" y="0" width="' + width + '" height="' + height + '" rx="3"></rect>';
+    (page.panels || []).forEach(function (panel, index) {
+      var x = pageClamp(panel.x) * width;
+      var y = pageClamp(panel.y) * height;
+      var w = pageClamp(panel.width) * width;
+      var h = pageClamp(panel.height) * height;
+      html += '<g><rect class="page-wireframe-panel" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="2"></rect>' +
+        '<text class="page-wireframe-label" x="' + (x + 9) + '" y="' + (y + 23) + '">' + (index + 1) + "</text></g>";
+    });
+    html += '<text class="page-wireframe-order" x="8" y="' + (height - 10) + '">' + (page.reading_order === "rtl" ? "←" : "→") + "</text>";
+    html += "</svg>";
+    return html;
+  }
+
+  function pageCardHtml(page, pageIndex, characters) {
+    var title = page.title || pageDefaultTitle(pageIndex);
+    var panels = page.panels || [];
+    return '<div class="page-card studio-card" data-page-id="' + ESC(page.id) + '">' +
+      '<div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">' +
+      '<div class="d-flex flex-wrap align-items-center gap-2 flex-grow-1"><span class="badge text-bg-secondary">' + ESC(pageDefaultTitle(pageIndex)) + '</span><input class="form-control form-control-sm" style="max-width:22rem" type="text" data-page-title value="' + ESC(title) + '" aria-label="' + ESC(T("project.page_title", "Page title")) + '"></div>' +
+      '<div class="d-flex flex-wrap align-items-center gap-2">' +
+      '<select class="form-select form-select-sm w-auto" data-page-reading-order aria-label="' + ESC(T("project.page_reading_order", "Reading order")) + '">' +
+      '<option value="ltr"' + (page.reading_order !== "rtl" ? " selected" : "") + ">" + ESC(T("project.page_ltr", "Left to right")) + "</option>" +
+      '<option value="rtl"' + (page.reading_order === "rtl" ? " selected" : "") + ">" + ESC(T("project.page_rtl", "Right to left")) + "</option></select>" +
+      '<button class="btn btn-sm btn-outline-danger" type="button" data-remove-page title="' + ESC(T("project.page_remove", "Remove page")) + '"><i class="bi bi-trash"></i></button>' +
+      "</div></div>" +
+      '<div class="card-body"><div class="row g-3"><div class="col-12 col-lg-4">' +
+      '<div class="page-wireframe" data-page-wireframe>' + pageWireframeSvg(page) + "</div>" +
+      '<button class="btn btn-sm btn-outline-accent mt-2" type="button" data-add-panel><i class="bi bi-plus-lg me-1"></i>' + ESC(T("project.page_add_panel", "Add panel")) + "</button>" +
+      '<p class="small text-body-secondary mt-2 mb-0">' + ESC(T("project.page_compiled_hint", "Panel prompts are compiled when exporting the ZIP.")) + "</p>" +
+      '</div><div class="col-12 col-lg-8"><div class="d-flex flex-column gap-2">' +
+      panels.map(function (panel, panelIndex) { return pagePanelEditorHtml(panel, panelIndex, characters); }).join("") +
+      "</div></div></div></div></div>";
+  }
+
+  function renderPages() {
+    var list = document.getElementById("pages-list");
+    if (!list) return;
+    var pages = state.project.pages || [];
+    var characters = state.project.characters || [];
+    document.getElementById("pages-empty").classList.toggle("d-none", pages.length > 0);
+    list.innerHTML = pages.map(function (page, index) { return pageCardHtml(page, index, characters); }).join("");
+  }
+
+  function findPage(pageId) {
+    return (state.project.pages || []).find(function (page) { return page.id === pageId; }) || null;
+  }
+
+  function findPanel(page, panelId) {
+    return (page.panels || []).find(function (panel) { return panel.id === panelId; }) || null;
+  }
+
+  function refreshPageWireframe(card, page) {
+    var target = card ? card.querySelector("[data-page-wireframe]") : null;
+    if (target) target.innerHTML = pageWireframeSvg(page);
+  }
+
+  function nextPanelBox(page) {
+    var candidates = [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]];
+    var best = candidates[0];
+    var bestOverlap = Infinity;
+    candidates.forEach(function (box) {
+      var overlap = 0;
+      (page.panels || []).forEach(function (panel) {
+        var x1 = Math.max(box[0], panel.x || 0);
+        var y1 = Math.max(box[1], panel.y || 0);
+        var x2 = Math.min(box[0] + box[2], (panel.x || 0) + (panel.width || 0));
+        var y2 = Math.min(box[1] + box[3], (panel.y || 0) + (panel.height || 0));
+        if (x2 > x1 && y2 > y1) overlap += (x2 - x1) * (y2 - y1);
+      });
+      if (overlap < bestOverlap) { bestOverlap = overlap; best = box; }
+    });
+    return best;
+  }
+
+  function addPage() {
+    var select = document.getElementById("new-page-layout");
+    var layoutKey = select ? select.value : "single";
+    var boxes = (state.pageLayouts && state.pageLayouts[layoutKey]) || (state.pageLayouts && state.pageLayouts.single) || [[0, 0, 1, 1]];
+    if (!Array.isArray(state.project.pages)) state.project.pages = [];
+    var page = {
+      id: pageUid("pg"),
+      title: pageDefaultTitle(state.project.pages.length),
+      reading_order: "ltr",
+      layout: layoutKey,
+      panels: boxes.map(makePagePanel)
+    };
+    state.project.pages.push(page);
+    markDirty();
+    renderPages();
+  }
+
+  function handlePagesFieldEvent(event) {
+    var target = event.target;
+    if (!target || !target.closest) return;
+    var card = target.closest("[data-page-id]");
+    if (!card) return;
+    var page = findPage(card.getAttribute("data-page-id"));
+    if (!page) return;
+    if (target.matches("[data-page-title]")) {
+      page.title = target.value;
+      markDirty();
+      return;
+    }
+    if (target.matches("[data-page-reading-order]")) {
+      page.reading_order = target.value === "rtl" ? "rtl" : "ltr";
+      refreshPageWireframe(card, page);
+      markDirty();
+      return;
+    }
+    var panelEl = target.closest("[data-panel-id]");
+    if (!panelEl) return;
+    var panel = findPanel(page, panelEl.getAttribute("data-panel-id"));
+    if (!panel) return;
+    if (target.matches("[data-panel-field]")) {
+      panel[target.getAttribute("data-panel-field")] = target.value;
+      markDirty();
+      return;
+    }
+    if (target.matches("[data-panel-coord]")) {
+      var key = target.getAttribute("data-panel-coord");
+      panel[key] = pageClamp(Number(target.value) / 100);
+      refreshPageWireframe(card, page);
+      markDirty();
+      return;
+    }
+    if (target.matches("[data-panel-character]")) {
+      var characterId = target.getAttribute("data-panel-character");
+      if (!Array.isArray(panel.characters)) panel.characters = [];
+      var index = panel.characters.indexOf(characterId);
+      if (target.checked && index === -1) panel.characters.push(characterId);
+      if (!target.checked && index !== -1) panel.characters.splice(index, 1);
+      markDirty();
+    }
+  }
+
+  async function confirmPageRemoval(text) {
+    if (window.Swal) {
+      var result = await Swal.fire({
+        icon: "warning",
+        title: text,
+        showCancelButton: true,
+        confirmButtonText: T("common.yes", "Yes"),
+        cancelButtonText: T("common.cancel", "Cancel"),
+        confirmButtonColor: "#dc3545"
+      });
+      return result.isConfirmed;
+    }
+    return window.confirm(text);
+  }
+
+  async function handlePagesClick(event) {
+    var target = event.target;
+    if (!target || !target.closest) return;
+    var addPanel = target.closest("[data-add-panel]");
+    if (addPanel) {
+      var card = addPanel.closest("[data-page-id]");
+      var page = card ? findPage(card.getAttribute("data-page-id")) : null;
+      if (page) {
+        page.panels = page.panels || [];
+        page.panels.push(makePagePanel(nextPanelBox(page)));
+        markDirty();
+        renderPages();
+      }
+      return;
+    }
+    var removePanel = target.closest("[data-remove-panel]");
+    if (removePanel) {
+      var panelCard = removePanel.closest("[data-page-id]");
+      var panelPage = panelCard ? findPage(panelCard.getAttribute("data-page-id")) : null;
+      var panelEl = removePanel.closest("[data-panel-id]");
+      if (panelPage && panelEl) {
+        if ((panelPage.panels || []).length <= 1) {
+          window.Studio.toast("warning", T("project.page_keep_one", "A page needs at least one panel."));
+          return;
+        }
+        if (!(await confirmPageRemoval(T("project.page_remove_panel_confirm", "Remove this panel?")))) return;
+        panelPage.panels = panelPage.panels.filter(function (panel) { return panel.id !== panelEl.getAttribute("data-panel-id"); });
+        markDirty();
+        renderPages();
+      }
+      return;
+    }
+    var removePage = target.closest("[data-remove-page]");
+    if (removePage) {
+      var removeCard = removePage.closest("[data-page-id]");
+      if (!removeCard) return;
+      if (!(await confirmPageRemoval(T("project.page_remove_confirm", "Remove this page and its panels?")))) return;
+      var removeId = removeCard.getAttribute("data-page-id");
+      state.project.pages = (state.project.pages || []).filter(function (page) { return page.id !== removeId; });
+      markDirty();
+      renderPages();
+    }
+  }
+
+  function initPages() {
+    var addButton = document.getElementById("add-page");
+    if (addButton) addButton.addEventListener("click", addPage);
+    var list = document.getElementById("pages-list");
+    if (list) {
+      list.addEventListener("input", handlePagesFieldEvent);
+      list.addEventListener("change", handlePagesFieldEvent);
+      list.addEventListener("click", handlePagesClick);
+    }
+    document.addEventListener("shown.bs.tab", function (event) {
+      if (event.target && event.target.getAttribute("data-bs-target") === "#tab-pages") renderPages();
+    });
+    renderPages();
+  }
+
+  // ---------------------------------------------------------------------
+  // Regional prompting
+  // ---------------------------------------------------------------------
+
+  function regionHueAt(index) {
+    var pcyc = -1;
+    var cval = 0;
+    var dlt = 0;
+    for (var i = 0; i <= index; i++) {
+      var ccyc = Math.ceil(Math.log2(i + 1));
+      if (ccyc === 0) {
+        cval = 0;
+        pcyc = 0;
+      } else if (pcyc !== ccyc) {
+        dlt = 1 / Math.pow(2, ccyc);
+        cval = dlt;
+        pcyc = ccyc;
+      } else {
+        cval += 2 * dlt;
+      }
+    }
+    return cval;
+  }
+
+  function regionHsvToRgb(h, s, v) {
+    var i = Math.floor(h * 6);
+    var f = h * 6 - i;
+    var p = v * (1 - s);
+    var q = v * (1 - f * s);
+    var t = v * (1 - (1 - f) * s);
+    var rgb;
+    switch (i % 6) {
+      case 0: rgb = [v, t, p]; break;
+      case 1: rgb = [q, v, p]; break;
+      case 2: rgb = [p, v, t]; break;
+      case 3: rgb = [p, q, v]; break;
+      case 4: rgb = [t, p, v]; break;
+      default: rgb = [v, p, q];
+    }
+    return rgb.map(function (component) { return Math.floor(component * 256); });
+  }
+
+  function regionColor(index) {
+    var rgb = regionHsvToRgb(regionHueAt(index), 0.5, 0.5);
+    return "rgb(" + rgb.join(",") + ")";
+  }
+
+  function regionDefaultTitle(index) {
+    return T("project.region_default", "Region") + " " + (index + 1);
+  }
+
+  function makeRegion(box, index) {
+    return {
+      id: pageUid("rg"),
+      name: regionDefaultTitle(index),
+      x: pageClamp(box[0]),
+      y: pageClamp(box[1]),
+      width: pageClamp(box[2]),
+      height: pageClamp(box[3]),
+      weight: 1.0,
+      prompt: "",
+      negative: "",
+      characters: []
+    };
+  }
+
+  function regionWireframeHtml(regions) {
+    var width = 300;
+    var height = 300;
+    var html = '<svg class="region-wireframe-svg" viewBox="0 0 ' + width + " " + height + '" role="img" aria-label="' + ESC(T("project.regions", "Regions")) + '">';
+    html += '<rect class="page-wireframe-bg" x="0" y="0" width="' + width + '" height="' + height + '" rx="3"></rect>';
+    (regions || []).forEach(function (region, index) {
+      var x = pageClamp(region.x) * width;
+      var y = pageClamp(region.y) * height;
+      var w = pageClamp(region.width) * width;
+      var h = pageClamp(region.height) * height;
+      html += '<g><rect class="region-box" fill="' + regionColor(index) + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="2"></rect>' +
+        '<text class="region-label" x="' + (x + 8) + '" y="' + (y + 21) + '">' + (index + 1) + "</text></g>";
+    });
+    html += "</svg>";
+    return html;
+  }
+
+  function regionCharacterOptions(region, characters) {
+    if (!characters.length) {
+      return '<div class="small text-body-secondary">' + ESC(T("project.page_no_characters", "No characters defined in the project.")) + "</div>";
+    }
+    var selected = pageCharacterSet(region);
+    return '<div class="d-flex flex-wrap gap-3">' + characters.map(function (character, index) {
+      return '<label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" data-region-character="' + ESC(character.id) + '" ' + (selected[character.id] ? "checked" : "") + '><span class="form-check-label">' + ESC(pageCharacterName(character, index)) + "</span></label>";
+    }).join("") + "</div>";
+  }
+
+  function regionCardHtml(region, index, characters) {
+    var coord = function (key) { return Math.round(pageClamp(region[key]) * 100); };
+    var color = regionColor(index);
+    return '<details class="page-panel-editor" data-region-id="' + ESC(region.id) + '">' +
+      '<summary class="small fw-semibold"><span class="region-swatch" style="background:' + color + '"></span> ' + ESC(region.name || regionDefaultTitle(index)) + "</summary>" +
+      '<div class="pt-2">' +
+      '<div class="row g-2">' +
+      '<div class="col-12 col-md-8"><label class="form-label small">' + ESC(T("project.region_name", "Region name")) + '</label><input class="form-control form-control-sm" type="text" data-region-field="name" value="' + ESC(region.name || "") + '"></div>' +
+      '<div class="col-12 col-md-4"><label class="form-label small">' + ESC(T("project.region_weight", "Prompt weight")) + '</label><input class="form-control form-control-sm" type="number" min="0.1" max="3" step="0.05" data-region-field="weight" value="' + ESC(region.weight || 1) + '"></div>' +
+      '<div class="col-12"><label class="form-label small">' + ESC(T("project.region_prompt", "Region prompt")) + '</label><textarea class="form-control form-control-sm prompt-box" rows="2" data-region-field="prompt">' + ESC(region.prompt || "") + "</textarea></div>" +
+      '<div class="col-12"><label class="form-label small">' + ESC(T("project.region_negative", "Region negative")) + '</label><textarea class="form-control form-control-sm prompt-box" rows="2" data-region-field="negative">' + ESC(region.negative || "") + "</textarea></div>" +
+      "</div>" +
+      '<div class="mt-3"><div class="form-label small">' + ESC(T("project.region_characters", "Associated characters")) + "</div>" + regionCharacterOptions(region, characters) +
+      '<p class="small text-body-secondary mt-1 mb-0">' + ESC(T("project.region_characters_hint", "Characters are references for planning and safety checks; the region prompt is authored by you.")) + "</p></div>" +
+      '<div class="mt-3"><div class="form-label small">' + ESC(T("project.region_box", "Position and size (%)")) + "</div>" +
+      '<div class="row g-2">' +
+      ["x", "y", "width", "height"].map(function (key) {
+        var labelKey = { x: "project.page_x", y: "project.page_y", width: "project.page_width", height: "project.page_height" }[key];
+        var fallback = { x: "X", y: "Y", width: "W", height: "H" }[key];
+        return '<div class="col-3"><label class="form-label small">' + ESC(T(labelKey, fallback)) + '</label><input class="form-control form-control-sm" type="number" min="0" max="100" step="1" data-region-coord="' + key + '" value="' + coord(key) + '"></div>';
+      }).join("") +
+      "</div></div>" +
+      '<div class="d-flex justify-content-end mt-2"><button class="btn btn-sm btn-outline-danger" type="button" data-remove-region><i class="bi bi-trash me-1"></i>' + ESC(T("project.region_remove", "Remove region")) + "</button></div>" +
+      "</div></details>";
+  }
+
+  function renderRegions() {
+    var list = document.getElementById("regions-list");
+    var canvas = document.getElementById("region-canvas");
+    if (!list || !canvas) return;
+    var regions = state.project.regions || [];
+    var characters = state.project.characters || [];
+    document.getElementById("regions-empty").classList.toggle("d-none", regions.length > 0);
+    canvas.innerHTML = regionWireframeHtml(regions);
+    list.innerHTML = regions.map(function (region, index) { return regionCardHtml(region, index, characters); }).join("");
+  }
+
+  function findRegion(regionId) {
+    return (state.project.regions || []).find(function (region) { return region.id === regionId; }) || null;
+  }
+
+  function addRegion() {
+    if (!Array.isArray(state.project.regions)) state.project.regions = [];
+    var box = nextPanelBox({ panels: state.project.regions });
+    state.project.regions.push(makeRegion(box, state.project.regions.length));
+    markDirty();
+    renderRegions();
+  }
+
+  function handleRegionsFieldEvent(event) {
+    var target = event.target;
+    if (!target || !target.closest) return;
+    var card = target.closest("[data-region-id]");
+    if (!card) return;
+    var region = findRegion(card.getAttribute("data-region-id"));
+    if (!region) return;
+    if (target.matches("[data-region-field]")) {
+      var field = target.getAttribute("data-region-field");
+      if (field === "weight") {
+        var weight = Number(target.value);
+        region.weight = Number.isFinite(weight) ? Math.max(0.1, Math.min(3, weight)) : 1;
+      } else {
+        region[field] = target.value;
+      }
+      markDirty();
+      return;
+    }
+    if (target.matches("[data-region-coord]")) {
+      region[target.getAttribute("data-region-coord")] = pageClamp(Number(target.value) / 100);
+      document.getElementById("region-canvas").innerHTML = regionWireframeHtml(state.project.regions || []);
+      markDirty();
+      return;
+    }
+    if (target.matches("[data-region-character]")) {
+      var characterId = target.getAttribute("data-region-character");
+      if (!Array.isArray(region.characters)) region.characters = [];
+      var index = region.characters.indexOf(characterId);
+      if (target.checked && index === -1) region.characters.push(characterId);
+      if (!target.checked && index !== -1) region.characters.splice(index, 1);
+      markDirty();
+    }
+  }
+
+  async function handleRegionsClick(event) {
+    var target = event.target;
+    if (!target || !target.closest) return;
+    var removeRegion = target.closest("[data-remove-region]");
+    if (!removeRegion) return;
+    var card = removeRegion.closest("[data-region-id]");
+    if (!card) return;
+    if (!(await confirmPageRemoval(T("project.region_remove_confirm", "Remove this region?")))) return;
+    var regionId = card.getAttribute("data-region-id");
+    state.project.regions = (state.project.regions || []).filter(function (region) { return region.id !== regionId; });
+    markDirty();
+    renderRegions();
+  }
+
+  function initRegions() {
+    var addButton = document.getElementById("add-region");
+    if (addButton) addButton.addEventListener("click", addRegion);
+    var list = document.getElementById("regions-list");
+    if (list) {
+      list.addEventListener("input", handleRegionsFieldEvent);
+      list.addEventListener("change", handleRegionsFieldEvent);
+      list.addEventListener("click", handleRegionsClick);
+    }
+    document.addEventListener("shown.bs.tab", function (event) {
+      if (event.target && event.target.getAttribute("data-bs-target") === "#tab-regions") renderRegions();
+    });
+    renderRegions();
+  }
+
+  // ---------------------------------------------------------------------
+  // Save / compile / export
+  // ---------------------------------------------------------------------
+
+  function needsGate() {
+    return (state.project.content_mode === "nsfw") || ["suggestive", "explicit"].indexOf(state.project.content_rating) !== -1;
+  }
+
+  function buildPayload() {
+    return {
+      title: state.project.title,
+      profile: state.project.profile,
+      interface: state.project.interface,
+      content_mode: state.project.content_mode,
+      content_rating: state.project.content_rating,
+      scene: state.project.scene,
+      characters: state.project.characters,
+      regions: state.project.regions || [],
+      silhouette: state.project.silhouette,
+      recipe: state.project.recipe,
+      raw_positive: state.project.raw_positive,
+      raw_negative: state.project.raw_negative,
+      negative: state.project.negative,
+      weights: state.project.weights,
+      profile_overrides: collectProfileOverrides(),
+      pages: state.project.pages || [],
+      use_break: Boolean(state.project.use_break)
+    };
+  }
+
+  async function ensureGateIfNeeded() {
+    if (!needsGate()) return true;
+    try {
+      await window.Studio.ensureNsfwGate();
+      return true;
+    } catch (error) {
+      if (error.code !== "nsfw_cancelled") window.Studio.showError(error.message);
+      return false;
+    }
+  }
+
+  function projectApiBase() {
+    return "/api/projects/" + encodeURIComponent(state.project.id) + "/";
+  }
+
+  async function saveProject() {
+    if (!(await ensureGateIfNeeded())) return null;
+    clearAlerts();
+    try {
+      var result = await window.Studio.apiFetch("PUT", projectApiBase(), buildPayload());
+      if (result.project) {
+        state.project.updated_at = result.project.updated_at;
+        state.project.created_at = result.project.created_at;
+      }
+      markSaved();
+      window.Studio.toast("success", T("project.updated", "Project saved"));
+      return result.project || state.project;
+    } catch (error) {
+      setSaveError(error.message);
+      return null;
+    }
+  }
+
+  function diagnosticsHtml(diagnostics) {
+    if (!diagnostics || !diagnostics.length) return '<div class="text-body-secondary small mb-2">' + ESC(T("project.diagnostics", "Diagnostics")) + ': —</div>';
+    return '<ul class="diagnostic-list mb-2">' + diagnostics.map(function (item) {
+      var severity = item.severity || "info";
+      return '<li class="diag-' + ESC(severity) + '"><strong>' + ESC(severity) + "</strong> · " + ESC(item.message || item.code || "") + "</li>";
+    }).join("") + "</ul>";
+  }
+
+  function renderCompile(result) {
+    state.lastCompile = result;
+    var positive = document.getElementById("compiled-positive");
+    var negative = document.getElementById("compiled-negative");
+    if (positive) positive.value = result.positive || "";
+    if (negative) negative.value = result.negative || "";
+    var diagnostics = document.getElementById("compile-diagnostics");
+    if (diagnostics) diagnostics.innerHTML = diagnosticsHtml(result.diagnostics);
+    var badge = document.getElementById("prompt-profile-badge");
+    if (badge) badge.textContent = result.profile || state.project.profile;
+    var tokens = result.tokens || {};
+    var count = document.getElementById("token-count");
+    var meter = document.getElementById("token-meter");
+    var estimated = Number(tokens.estimated || 0);
+    var limit = Number(tokens.limit || 0);
+    if (count) count.textContent = estimated + " / " + limit + " · " + (result.blocked ? "blocked" : "≈");
+    if (meter) {
+      var bar = meter.querySelector("span");
+      if (bar) bar.style.width = Math.min(100, limit ? (estimated / limit) * 100 : 0) + "%";
+      meter.classList.toggle("over", Boolean(tokens.over));
+    }
+    if (result.blocked) {
+      setAlerts("danger", (result.diagnostics || []).filter(function (item) { return item.severity === "error"; }).map(function (item) { return item.message; }).join(" "));
+    } else {
+      clearAlerts();
+    }
+  }
+
+  async function compileProject(auto) {
+    if (!(await ensureGateIfNeeded())) return null;
+    var button = document.getElementById("compile-project");
+    if (button && !auto) button.disabled = true;
+    try {
+      var result = await window.Studio.apiFetch("POST", projectApiBase() + "compile/", {
+        project: buildPayload(),
+        interface: state.project.interface
+      });
+      renderCompile(result);
+      if (result.blocked) setSaveError("Compilación bloqueada por la regla de contenido. Revisa los diagnósticos.");
+      return result;
+    } catch (error) {
+      setSaveError(error.message);
+      return null;
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function exportProject() {
+    var saved = await saveProject();
+    if (!saved) return;
+    if (!(await ensureGateIfNeeded())) return;
+    try {
+      var response = await fetch(projectApiBase() + "export/", { credentials: "same-origin" });
+      if (!response.ok) {
+        var data = {};
+        try { data = await response.json(); } catch (error) { data = {}; }
+        throw new Error(data.error || ("HTTP " + response.status));
+      }
+      var blob = await response.blob();
+      var disposition = response.headers.get("Content-Disposition") || "";
+      var match = /filename="?([^";]+)"?/.exec(disposition);
+      var filename = match ? match[1] : ("project-" + state.project.id + ".zip");
+      var url = URL.createObjectURL(blob);
+      var link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+      window.Studio.toast("success", T("project.export_package", "Download A1111/Forge package"));
+    } catch (error) {
+      setSaveError(error.message);
+    }
+  }
+
+  function bindActionButtons() {
+    var save = document.getElementById("save-project");
+    if (save) save.addEventListener("click", function () { saveProject(); });
+    var compile = document.getElementById("compile-project");
+    if (compile) compile.addEventListener("click", function () { compileProject(false); });
+    var exportButton = document.getElementById("export-project");
+    if (exportButton) exportButton.addEventListener("click", exportProject);
+    var addCharacter = document.getElementById("add-character");
+    if (addCharacter) addCharacter.addEventListener("click", function () {
+      if (!Array.isArray(state.project.characters)) state.project.characters = [];
+      var character = newCharacter();
+      state.project.characters.push(character);
+      renderCharacters();
+      var select = document.getElementById("silhouette-character");
+      if (select) {
+        select.value = character.id;
+        renderZoneOptions();
+      }
+      markDirty();
+    });
+    var addLora = document.getElementById("add-lora");
+    if (addLora) addLora.addEventListener("click", function () {
+      if (!state.project.recipe) state.project.recipe = {};
+      if (!Array.isArray(state.project.recipe.loras)) state.project.recipe.loras = [];
+      state.project.recipe.loras.push({ name: "", weight: 1, trigger: "" });
+      renderLoraList();
+      markDirty();
+    });
+    var addEmbedding = document.getElementById("add-embedding");
+    if (addEmbedding) addEmbedding.addEventListener("click", function () {
+      if (!state.project.recipe) state.project.recipe = {};
+      if (!Array.isArray(state.project.recipe.embeddings)) state.project.recipe.embeddings = [];
+      state.project.recipe.embeddings.push({ name: "", weight: 1 });
+      renderEmbeddingList();
+      markDirty();
+    });
+    var sceneSearch = document.getElementById("scene-search");
+    if (sceneSearch) sceneSearch.addEventListener("input", applySceneFilter);
+    var jsonButton = document.getElementById("download-prompt-json");
+    if (jsonButton) jsonButton.addEventListener("click", async function () {
+      var result = state.lastCompile || await compileProject(false);
+      if (!result) return;
+      window.Studio.downloadText("prompt.json", JSON.stringify({
+        positive: result.positive,
+        negative: result.negative,
+        profile: result.profile,
+        interface: result.interface,
+        recipe: result.recipe,
+        segments: result.segments,
+        diagnostics: result.diagnostics,
+        tokens: result.tokens
+      }, null, 2), "application/json;charset=utf-8");
+    });
+    document.addEventListener("keydown", function (event) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        saveProject();
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+        event.preventDefault();
+        compileProject(false);
+      }
+    });
+    window.addEventListener("beforeunload", function (event) {
+      if (state.dirty) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Init
+  // ---------------------------------------------------------------------
+
+  function init() {
+    state.project = readJson("project-data", null);
+    if (!state.project) return;
+    state.taxonomy = readJson("taxonomy-data", { scope: { scene: [], character: [] } }) || { scope: { scene: [], character: [] } };
+    state.profiles = readJson("profiles-data", []) || [];
+    state.interfaces = readJson("interfaces-data", []) || [];
+    state.pageLayouts = readJson("page-layouts-data", {}) || {};
+    if (!state.project.scene) state.project.scene = {};
+    if (!Array.isArray(state.project.scene.options)) state.project.scene.options = [];
+    if (!Array.isArray(state.project.characters)) state.project.characters = [];
+    if (!state.project.recipe) state.project.recipe = {};
+    if (!state.project.weights) state.project.weights = {};
+    if (!state.project.profile_overrides || typeof state.project.profile_overrides !== "object") state.project.profile_overrides = {};
+    if (!Array.isArray(state.project.pages)) state.project.pages = [];
+    if (!Array.isArray(state.project.regions)) state.project.regions = [];
+    normalizeLayers();
+    state.project.characters.forEach(function (character) {
+      if (!character.id) character.id = "c" + Math.random().toString(36).slice(2, 10);
+      if (!Array.isArray(character.options)) character.options = [];
+    });
+    buildMaps();
+    var hasQuality = state.project.scene.options.some(function (id) { return (state.optionMap[id] || {}).category === "quality"; });
+    if (!hasQuality) state.project.scene.options.push("quality_high");
+    bindTopControls();
+    initProfileOverrides();
+    initPages();
+    initRegions();
+    renderSceneControls();
+    renderSceneWeights();
+    renderCharacters();
+    renderRecipeFields();
+    loadAssetNames();
+    bindActionButtons();
+    initSilhouette();
+    document.addEventListener("input", onDocumentInput);
+    document.addEventListener("change", onDocumentChange);
+    document.addEventListener("click", onDocumentClick);
+    markSaved();
+    window.Studio.bindPromptTools(document);
+    compileProject(true);
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();

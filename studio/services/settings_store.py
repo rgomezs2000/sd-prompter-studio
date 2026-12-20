@@ -1,0 +1,179 @@
+"""Local preferences and provider credentials.
+
+Preferences are merged over default settings and stored in
+``data/config/settings.json``.  Provider tokens live in a separate
+``data/config/secrets.json`` file and are never included in project exports.
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+from django.conf import settings
+
+from .storage import ensure_dirs, read_json, write_json
+
+SETTINGS_FILE = "settings.json"
+SECRETS_FILE = "secrets.json"
+
+SECRET_KEYS = {
+    "civitai": "civitai_api_key",
+    "huggingface": "huggingface_token",
+    "github": "github_token",
+    "gitlab": "gitlab_token",
+    "bitbucket": "bitbucket_token",
+    "patreon": "patreon_token",
+    "gumroad": "gumroad_token",
+    "google_drive": "google_drive_token",
+    "dropbox": "dropbox_token",
+    "discord": "discord_token",
+    "twitter": "twitter_token",
+    "vision": "vision_api_key",
+}
+
+
+def _deep_merge(base: dict, patch: dict) -> dict:
+    result = copy.deepcopy(base)
+    for key, value in (patch or {}).items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = _deep_merge(result[key], value)
+        else:
+            result[key] = copy.deepcopy(value)
+    return result
+
+
+def settings_path() -> Path:
+    return settings.STUDIO_CONFIG_DIR / SETTINGS_FILE
+
+
+def secrets_path() -> Path:
+    return settings.STUDIO_CONFIG_DIR / SECRETS_FILE
+
+
+def _normalise(values: dict) -> dict:
+    merged = _deep_merge(settings.STUDIO_DEFAULT_SETTINGS, values or {})
+    # Guard against settings a future version or a hand-edited file may put in.
+    if merged.get("language") not in {"es", "en"}:
+        # A language pack may be installed; keep unknown language codes so the
+        # translation loader can try the pack before falling back.
+        if not isinstance(merged.get("language"), str):
+            merged["language"] = "es"
+    if merged.get("theme") not in {"light", "dark", "system", "contrast"}:
+        merged["theme"] = "dark"
+    try:
+        merged["font_size"] = max(11, min(22, int(merged.get("font_size", 14))))
+    except (TypeError, ValueError):
+        merged["font_size"] = 14
+    try:
+        merged["download_concurrency"] = max(1, min(4, int(merged.get("download_concurrency", 1))))
+    except (TypeError, ValueError):
+        merged["download_concurrency"] = 1
+    if merged.get("low_memory") not in {"auto", "on", "off"}:
+        merged["low_memory"] = "auto"
+    if merged.get("device") not in {"auto", "cpu", "cuda", "rocm", "xpu", "tpu", "mps"}:
+        merged["device"] = "auto"
+    if merged.get("nsfw_gate") not in {"session", "remember"}:
+        merged["nsfw_gate"] = "session"
+    if merged.get("content_mode") not in {"sfw", "nsfw"}:
+        merged["content_mode"] = "sfw"
+    accent = str(merged.get("accent") or "")
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", accent):
+        merged["accent"] = "#6ea8fe"
+    merged["vision_endpoint"] = str(merged.get("vision_endpoint") or "").strip()[:1000]
+    merged["vision_model"] = str(merged.get("vision_model") or "").strip()[:300]
+    for key in (
+        "reduced_motion",
+        "show_adult_results",
+        "blur_thumbnails",
+        "warn_before_open",
+        "confirm_adult_download",
+        "show_content_flags",
+        "auto_segment",
+        "token_warnings",
+    ):
+        value = merged.get(key)
+        if not isinstance(value, bool):
+            if isinstance(value, str):
+                merged[key] = value.strip().lower() in {"1", "true", "on", "yes"}
+            else:
+                merged[key] = bool(value)
+    return merged
+
+
+def load_settings() -> dict:
+    ensure_dirs()
+    stored = read_json(settings_path(), {}) or {}
+    return _normalise(stored if isinstance(stored, dict) else {})
+
+
+def save_settings(patch: dict) -> dict:
+    ensure_dirs()
+    current = load_settings()
+    # Only accept keys known to the settings schema.  This prevents a browser
+    # payload from adding arbitrary fields to the local config file.
+    allowed = set(settings.STUDIO_DEFAULT_SETTINGS.keys())
+    clean = {key: value for key, value in (patch or {}).items() if key in allowed}
+    if "styling" in clean and not isinstance(clean["styling"], dict):
+        clean.pop("styling")
+    updated = _normalise(_deep_merge(current, clean))
+    write_json(settings_path(), updated)
+    return updated
+
+
+def load_secrets() -> dict:
+    ensure_dirs()
+    data = read_json(secrets_path(), {}) or {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_secrets(data: dict) -> None:
+    ensure_dirs()
+    path = secrets_path()
+    write_json(path, data)
+    # Best effort on POSIX; Windows does not use POSIX mode bits in the same way.
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def save_provider_secrets(patch: dict) -> dict:
+    data = load_secrets()
+    for provider, key in SECRET_KEYS.items():
+        value = (patch or {}).get(key)
+        if value is None:
+            continue
+        value = str(value).strip()
+        if value:
+            data[key] = value
+        else:
+            data.pop(key, None)
+    # Never persist masking/sentinel values.
+    for key in list(data):
+        if data[key] in {"********", "••••••••"}:
+            data.pop(key, None)
+    _save_secrets(data)
+    return data
+
+
+def clear_provider_secret(provider: str) -> None:
+    key = SECRET_KEYS.get(provider)
+    if not key:
+        return
+    data = load_secrets()
+    data.pop(key, None)
+    _save_secrets(data)
+
+
+def provider_credentials() -> dict[str, str]:
+    data = load_secrets()
+    return {key: data.get(key, "") for key in SECRET_KEYS.values()}
+
+
+def masked_secrets() -> dict[str, bool]:
+    data = load_secrets()
+    return {provider: bool(data.get(key)) for provider, key in SECRET_KEYS.items()}

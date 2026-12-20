@@ -1,0 +1,1236 @@
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+from django.conf import settings
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
+from django.test import Client, SimpleTestCase, override_settings
+from PIL import Image
+
+from .services.assets import asset_path, get_asset, load_catalog
+from .services.compiler import compile_project
+from .services.conversion import convert_prompt
+from .services.download_manager import DownloadManager, get_download_manager, reset_download_manager
+from .services.pages import compile_page_plan
+from .services.parser import parse_prompt
+from .services.repositories import (
+    _cached_tool,
+    build_repository_command,
+    repository_tool_status,
+)
+from .services.safety import DISCLAIMER_VERSION, NSFW_COOKIE, validate_safety
+from .services.settings_store import save_settings
+from .services.storage import ensure_dirs, new_project
+from .services.taxonomy import reset_taxonomy
+
+
+class StudioTestBase(SimpleTestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        root = Path(cls.temp.name)
+        cls.override = override_settings(
+            STUDIO_DATA_DIR=root,
+            STUDIO_CONFIG_DIR=root / "config",
+            STUDIO_PROJECTS_DIR=root / "projects",
+            STUDIO_ASSETS_DIR=root / "assets",
+            STUDIO_DOWNLOADS_DIR=root / "downloads",
+            STUDIO_THUMBS_DIR=root / "thumbnails",
+            STUDIO_REFERENCE_DIR=root / "references",
+            STUDIO_DIAGNOSTICS_DIR=root / "diagnostics",
+            STUDIO_TMP_DIR=root / "tmp",
+            STUDIO_EXPORT_DIR=root / "exports",
+        )
+        cls.override.enable()
+        ensure_dirs()
+        cls.client = Client()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.override.disable()
+        cls.temp.cleanup()
+        super().tearDownClass()
+
+    def setUp(self):
+        super().setUp()
+        reset_download_manager()
+        reset_taxonomy()
+        for path in (
+            settings.STUDIO_PROJECTS_DIR,
+            settings.STUDIO_CONFIG_DIR,
+            settings.STUDIO_ASSETS_DIR,
+            settings.STUDIO_DOWNLOADS_DIR,
+            settings.STUDIO_REFERENCE_DIR,
+            settings.STUDIO_DIAGNOSTICS_DIR,
+            settings.STUDIO_TMP_DIR,
+            settings.STUDIO_EXPORT_DIR,
+        ):
+            if path.exists():
+                shutil.rmtree(path)
+        ensure_dirs()
+        self.client = Client()
+        self.client.cookies.clear()
+
+    def post_json(self, path: str, data: dict, **extra):
+        return self.client.post(path, data=json.dumps(data), content_type="application/json", **extra)
+
+    def put_json(self, path: str, data: dict, **extra):
+        return self.client.put(path, data=json.dumps(data), content_type="application/json", **extra)
+
+    def create_project(self, **overrides) -> dict:
+        payload = {"title": "Test project", "profile": "sdxl_illustrious"}
+        payload.update(overrides)
+        response = self.post_json("/api/projects/create/", payload)
+        self.assertEqual(response.status_code, 201, response.content)
+        return response.json()["project"]
+
+    def ack_nsfw(self):
+        response = self.post_json("/api/nsfw/ack/", {"age_confirmed": True, "risk_confirmed": True})
+        self.assertEqual(response.status_code, 200, response.content)
+
+
+class StudioFoundationTests(StudioTestBase):
+    def test_no_database_and_no_login(self):
+        installed = set(settings.INSTALLED_APPS)
+        for forbidden in (
+            "django.contrib.admin",
+            "django.contrib.auth",
+            "django.contrib.contenttypes",
+            "django.contrib.sessions",
+            "django.contrib.messages",
+        ):
+            self.assertNotIn(forbidden, installed)
+        self.assertFalse(any(item for item in installed if "auth" in item.lower()))
+
+    def test_pages_render(self):
+        for path in ("/", "/hub/", "/convert/", "/import/", "/diagnose/", "/settings/"):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 200, f"{path}: {response.content[:500]!r}")
+            self.assertIn(b"SD Prompter Studio", response.content)
+
+    def test_health(self):
+        response = self.client.get("/api/health/")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertFalse(data["database"])
+        self.assertFalse(data["login"])
+        self.assertTrue(data["ok"])
+        self.assertIn("hardware", data)
+
+    def test_meta_contains_profiles_interfaces_and_taxonomy(self):
+        data = self.client.get("/api/meta/").json()
+        self.assertTrue(data["ok"])
+        ids = {profile["id"] for profile in data["profiles"]}
+        self.assertIn("sdxl_noobai", ids)
+        self.assertIn("anima", ids)
+        self.assertIn("a1111", {interface["id"] for interface in data["interfaces"]})
+        self.assertIn("scene", data["taxonomy"]["scope"])
+
+
+class ProjectExcelTests(StudioTestBase):
+    def test_project_compile_and_export(self):
+        project = self.create_project()
+        project["scene"]["options"] = ["quality_high", "style_anime", "light_soft"]
+        project["raw_positive"] = "blue eyes, long hair"
+        project["negative"] = "text, watermark"
+        project["raw_negative"] = "extra limbs"
+        project["use_break"] = True
+        response = self.put_json(f"/api/projects/{project['id']}/", project)
+        self.assertEqual(response.status_code, 200, response.content)
+        project = response.json()["project"]
+
+        response = self.post_json(f"/api/projects/{project['id']}/compile/", {"project": project})
+        self.assertEqual(response.status_code, 200, response.content)
+        compiled = response.json()
+        self.assertFalse(compiled["blocked"])
+        self.assertIn("masterpiece", compiled["positive"])
+        self.assertIn("anime style", compiled["positive"])
+        self.assertIn("text, watermark", compiled["negative"])
+        self.assertIn("BREAK", compiled["positive"])
+        self.assertIn("tokenizer", compiled["tokens"]["method"])
+
+        export = self.client.get(f"/api/projects/{project['id']}/export/")
+        self.assertEqual(export.status_code, 200)
+        self.assertEqual(export["Content-Type"], "application/zip")
+        archive = zipfile.ZipFile(io.BytesIO(export.content))
+        names = set(archive.namelist())
+        self.assertTrue({"prompt.txt", "negative.txt", "recipe.json", "settings.txt", "manifest.json", "report.md", "project.json"} <= names)
+        self.assertIn(b"anime style", archive.read("prompt.txt"))
+
+    def test_project_page_embeds_editor_payload(self):
+        project = self.create_project()
+        response = self.client.get(f"/projects/{project['id']}/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "project-data")
+        self.assertContains(response, "taxonomy-data")
+        self.assertContains(response, "project.js")
+
+    def test_compile_respects_profile_weight_cap(self):
+        project = self.create_project(profile="sdxl_illustrious")
+        project["scene"]["options"] = ["style_anime"]
+        project["weights"] = {"scene:style_anime": 2.0}
+        compiled = compile_project(project)
+        self.assertFalse(compiled["blocked"])
+        self.assertIn("(anime style:1.6)", compiled["positive"])
+        self.assertIn("weight_clamped", {item["code"] for item in compiled["diagnostics"]})
+
+    def test_quality_selection_is_single_valued(self):
+        project = self.create_project()
+        project["scene"]["options"] = ["quality_low"]
+        compiled = compile_project(project)
+        self.assertNotIn("masterpiece", compiled["positive"])
+        project["scene"]["options"] = ["quality_standard"]
+        compiled = compile_project(project)
+        self.assertIn("masterpiece", compiled["positive"])
+
+
+class ProfileOverrideTests(StudioTestBase):
+    def test_project_profile_overrides_affect_compilation(self):
+        project = self.create_project(profile="sdxl_illustrious")
+        response = self.put_json(
+            f"/api/projects/{project['id']}/",
+            {
+                "profile": "sdxl_illustrious",
+                "scene": {"options": ["style_anime"]},
+                "weights": {"scene:style_anime": 2.0},
+                "profile_overrides": {
+                    "dialect": "tags",
+                    "quality_tags": ["override quality"],
+                    "negative_defaults": ["override negative"],
+                    "nl_quality": "override nl quality",
+                    "token_limit": 20,
+                    "weight_min": 0.8,
+                    "weight_max": 1.3,
+                    "artist_prefix": "@",
+                },
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        saved = response.json()["project"]
+        self.assertEqual(saved["profile_overrides"]["token_limit"], 20)
+        compiled = compile_project(saved)
+        self.assertFalse(compiled["blocked"])
+        self.assertIn("override quality", compiled["positive"])
+        self.assertIn("(anime style:1.3)", compiled["positive"])
+        self.assertIn("override negative", compiled["negative"])
+        self.assertEqual(compiled["tokens"]["limit"], 20)
+        self.assertTrue(compiled["tokens"]["over"])
+        self.assertIn("weight_clamped", {item["code"] for item in compiled["diagnostics"]})
+
+    def test_profile_override_validation(self):
+        project = self.create_project(profile="sdxl_illustrious")
+        bad_range = self.put_json(
+            f"/api/projects/{project['id']}/",
+            {"profile_overrides": {"weight_min": 2.0, "weight_max": 1.0}},
+        )
+        self.assertEqual(bad_range.status_code, 400, bad_range.content)
+        self.assertIn("weight_min", bad_range.json()["error"])
+        unknown = self.put_json(
+            f"/api/projects/{project['id']}/",
+            {"profile_overrides": {"not_a_field": True}},
+        )
+        self.assertEqual(unknown.status_code, 400, unknown.content)
+        self.assertIn("not_a_field", unknown.json()["error"])
+
+    def test_invalid_stored_overrides_fall_back_with_warning(self):
+        project = new_project("Bad overrides")
+        project["profile_overrides"] = {"weight_min": 9, "weight_max": 1}
+        compiled = compile_project(project)
+        self.assertFalse(compiled["blocked"])
+        self.assertIn("profile_overrides_invalid", {item["code"] for item in compiled["diagnostics"]})
+        self.assertTrue(compiled["positive"])
+
+
+class CheckpointProfileTests(StudioTestBase):
+    def _upload_checkpoint(self, filename: str = "my_checkpoint.safetensors", name: str = "My Checkpoint") -> dict:
+        upload = SimpleUploadedFile(filename, b"fake-model", content_type="application/octet-stream")
+        response = self.client.post(
+            "/api/hub/upload/",
+            {"file": upload, "asset_type": "checkpoint", "name": name},
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()["asset"]
+
+    def test_checkpoint_profile_overrides_apply_by_matching_checkpoint(self):
+        asset = self._upload_checkpoint()
+        response = self.put_json(
+            f"/api/assets/{asset['id']}/profile/",
+            {
+                "profile_overrides": {
+                    "quality_tags": ["checkpoint quality"],
+                    "negative_defaults": ["checkpoint negative"],
+                    "token_limit": 33,
+                    "weight_min": 0.8,
+                    "weight_max": 1.4,
+                }
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["asset"]["profile_overrides"]["token_limit"], 33)
+        asset_state = self.client.get(f"/api/assets/{asset['id']}/profile/")
+        self.assertEqual(asset_state.status_code, 200)
+        self.assertEqual(asset_state.json()["profile_overrides"]["quality_tags"], ["checkpoint quality"])
+
+        project = self.create_project(profile="sdxl_illustrious")
+        project["recipe"]["checkpoint"] = "My Checkpoint"
+        project["scene"]["options"] = ["style_anime"]
+        project["weights"] = {"scene:style_anime": 2.0}
+        compiled = compile_project(project)
+        self.assertFalse(compiled["blocked"])
+        self.assertIn("checkpoint quality", compiled["positive"])
+        self.assertIn("(anime style:1.4)", compiled["positive"])
+        self.assertIn("checkpoint negative", compiled["negative"])
+        self.assertEqual(compiled["tokens"]["limit"], 33)
+        self.assertIn("checkpoint_profile_applied", {item["code"] for item in compiled["diagnostics"]})
+
+    def test_project_overrides_take_precedence_over_checkpoint(self):
+        asset = self._upload_checkpoint(filename="priority.safetensors", name="Priority Checkpoint")
+        self.put_json(
+            f"/api/assets/{asset['id']}/profile/",
+            {"profile_overrides": {"quality_tags": ["asset quality"], "token_limit": 33}},
+        )
+        project = self.create_project(profile="sdxl_illustrious")
+        project["recipe"]["checkpoint"] = "priority.safetensors"
+        project["profile_overrides"] = {"quality_tags": ["project quality"], "token_limit": 20}
+        compiled = compile_project(project)
+        self.assertIn("project quality", compiled["positive"])
+        self.assertNotIn("asset quality", compiled["positive"])
+        self.assertEqual(compiled["tokens"]["limit"], 20)
+
+    def test_asset_profile_endpoint_rejects_non_checkpoint(self):
+        upload = SimpleUploadedFile("some-lora.safetensors", b"fake-lora", content_type="application/octet-stream")
+        response = self.client.post(
+            "/api/hub/upload/",
+            {"file": upload, "asset_type": "lora", "name": "Some LoRA"},
+        )
+        asset = response.json()["asset"]
+        rejected = self.put_json(
+            f"/api/assets/{asset['id']}/profile/",
+            {"profile_overrides": {"quality_tags": ["x"]}},
+        )
+        self.assertEqual(rejected.status_code, 400, rejected.content)
+        self.assertIn("checkpoint", rejected.json()["error"])
+
+
+class PagePlannerTests(StudioTestBase):
+    def _project_with_pages(self) -> tuple[dict, dict]:
+        project = self.create_project(title="Comic plan")
+        character = {
+            "id": "c1",
+            "name": "Hero",
+            "gender": "female",
+            "age_class": "adult",
+            "options": ["hair_blue"],
+        }
+        pages = [
+            {
+                "id": "pg1",
+                "title": "Page A",
+                "reading_order": "rtl",
+                "layout": "two_columns",
+                "panels": [
+                    {
+                        "id": "pn1",
+                        "x": 0,
+                        "y": 0,
+                        "width": 0.5,
+                        "height": 1,
+                        "prompt": "in a forest",
+                        "environment": "sunny",
+                        "characters": ["c1"],
+                    },
+                    {
+                        "id": "pn2",
+                        "x": 0.5,
+                        "y": 0,
+                        "width": 0.5,
+                        "height": 1,
+                        "prompt": "a castle",
+                        "dialogue": "Hello",
+                        "caption": "Once upon a time",
+                        "characters": [],
+                    },
+                ],
+            }
+        ]
+        response = self.put_json(
+            f"/api/projects/{project['id']}/",
+            {"characters": [character], "pages": pages},
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        return project, response.json()["project"]
+
+    def test_pages_are_normalized_and_panel_prompts_use_characters(self):
+        _, project = self._project_with_pages()
+        self.assertEqual(len(project["pages"]), 1)
+        self.assertEqual(project["pages"][0]["reading_order"], "rtl")
+        self.assertEqual(len(project["pages"][0]["panels"]), 2)
+        plan = compile_page_plan(project)
+        self.assertEqual(plan["page_count"], 1)
+        self.assertEqual(plan["panel_count"], 2)
+        first = plan["pages"][0]["panels"][0]
+        second = plan["pages"][0]["panels"][1]
+        self.assertIn("blue hair", first["compiled"]["positive"])
+        self.assertIn("in a forest", first["compiled"]["positive"])
+        self.assertIn("a castle", second["compiled"]["positive"])
+        self.assertNotIn("blue hair", second["compiled"]["positive"])
+        self.assertEqual(second["dialogue"], "Hello")
+        self.assertEqual(second["caption"], "Once upon a time")
+        self.assertEqual(first["characters"][0]["name"], "Hero")
+
+    def test_page_plan_is_included_in_export_zip(self):
+        project, saved = self._project_with_pages()
+        response = self.client.get(f"/api/projects/{project['id']}/export/")
+        self.assertEqual(response.status_code, 200, response.content)
+        archive = zipfile.ZipFile(io.BytesIO(response.content))
+        names = set(archive.namelist())
+        self.assertIn("pages.json", names)
+        self.assertIn("pages/page-01-panel-01.txt", names)
+        self.assertIn("pages/page-01-panel-02.txt", names)
+        self.assertIn(b"blue hair", archive.read("pages/page-01-panel-01.txt"))
+        self.assertIn(b"a castle", archive.read("pages/page-01-panel-02.txt"))
+        manifest = json.loads(archive.read("manifest.json"))
+        self.assertEqual(manifest["page_plan"]["pages"], 1)
+        self.assertEqual(manifest["page_plan"]["panels"], 2)
+        self.assertEqual(manifest["page_plan"]["prompts"], 2)
+        self.assertEqual(len(saved["pages"]), 1)
+
+    def test_blocked_panel_blocks_export(self):
+        project = self.create_project(title="Blocked page")
+        self.ack_nsfw()
+        response = self.put_json(
+            f"/api/projects/{project['id']}/",
+            {
+                "content_mode": "nsfw",
+                "content_rating": "explicit",
+                "characters": [
+                    {
+                        "id": "c1",
+                        "name": "Adult",
+                        "gender": "female",
+                        "age_class": "adult",
+                        "options": [],
+                    }
+                ],
+                "pages": [
+                    {
+                        "id": "pg1",
+                        "title": "Blocked",
+                        "reading_order": "ltr",
+                        "panels": [
+                            {
+                                "id": "pn1",
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1,
+                                "prompt": "child",
+                                "characters": ["c1"],
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        saved = response.json()["project"]
+        plan = compile_page_plan(saved)
+        self.assertEqual(plan["blocked_panel_count"], 1)
+        export = self.client.get(f"/api/projects/{project['id']}/export/")
+        self.assertEqual(export.status_code, 409, export.content)
+        self.assertEqual(export.json()["code"], "export_blocked")
+
+
+class RegionalPromptingTests(StudioTestBase):
+    def _project_with_regions(self) -> tuple[dict, dict]:
+        project = self.create_project(title="Regional plan")
+        response = self.put_json(
+            f"/api/projects/{project['id']}/",
+            {
+                "characters": [
+                    {
+                        "id": "c1",
+                        "name": "Hero",
+                        "gender": "female",
+                        "age_class": "adult",
+                        "options": ["hair_blue"],
+                    }
+                ],
+                "regions": [
+                    {
+                        "id": "rg1",
+                        "name": "Left",
+                        "x": 0,
+                        "y": 0,
+                        "width": 0.5,
+                        "height": 1,
+                        "weight": 1.2,
+                        "prompt": "forest",
+                        "negative": "blur",
+                        "characters": ["c1"],
+                    },
+                    {
+                        "id": "rg2",
+                        "name": "Right",
+                        "x": 0.5,
+                        "y": 0,
+                        "width": 0.5,
+                        "height": 0.5,
+                        "weight": 1.0,
+                        "prompt": "castle",
+                        "characters": [],
+                    },
+                ],
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        return project, response.json()["project"]
+
+    def test_regions_export_plan_mask_and_a1111_adapter(self):
+        project, saved = self._project_with_regions()
+        self.assertEqual(saved["regions"][0]["weight"], 1.2)
+        self.assertEqual(saved["regions"][0]["name"], "Left")
+        response = self.client.get(f"/api/projects/{project['id']}/export/")
+        self.assertEqual(response.status_code, 200, response.content)
+        archive = zipfile.ZipFile(io.BytesIO(response.content))
+        names = set(archive.namelist())
+        self.assertIn("regions.json", names)
+        self.assertIn("regions/regional_mask.png", names)
+        self.assertIn("regions/a1111_regional_prompter.json", names)
+        self.assertIn("regions/a1111_prompt.txt", names)
+        plan = json.loads(archive.read("regions.json"))
+        self.assertEqual(plan["format"], "sd-prompter-studio-region-plan")
+        self.assertEqual(len(plan["regions"]), 2)
+        self.assertEqual(plan["regions"][0]["color"], "#804040")
+        self.assertEqual(plan["regions"][1]["color"], "#408080")
+        self.assertEqual(plan["regions"][0]["characters"][0]["name"], "Hero")
+        adapter = json.loads(archive.read("regions/a1111_regional_prompter.json"))
+        self.assertEqual(adapter["adapter"], "a1111-forge-regional-prompter")
+        self.assertEqual(adapter["status"], "experimental")
+        self.assertIn("(forest:1.2)", adapter["prompt"])
+        self.assertIn("castle", adapter["prompt"])
+        self.assertIn("BREAK", adapter["prompt"])
+        args = adapter["alwayson_scripts"]["Regional Prompter"]["args"]
+        self.assertTrue(args[0])
+        self.assertEqual(args[2], "Mask")
+        self.assertTrue(args[8])
+        self.assertEqual(args[16], "regions/regional_mask.png")
+        mask = Image.open(io.BytesIO(archive.read("regions/regional_mask.png"))).convert("RGB")
+        width = plan["mask_dimensions"]["width"]
+        height = plan["mask_dimensions"]["height"]
+        self.assertEqual(mask.size, (width, height))
+        self.assertEqual(mask.getpixel((int(width * 0.25), int(height * 0.5))), (128, 64, 64))
+        self.assertEqual(mask.getpixel((int(width * 0.75), int(height * 0.25))), (64, 128, 128))
+        self.assertEqual(mask.getpixel((int(width * 0.75), int(height * 0.75))), (255, 255, 255))
+
+    def test_regions_are_normalized(self):
+        project = self.create_project()
+        response = self.put_json(
+            f"/api/projects/{project['id']}/",
+            {
+                "regions": [
+                    {
+                        "id": "rg1",
+                        "x": 0.9,
+                        "y": 0.8,
+                        "width": 0.5,
+                        "height": 0.5,
+                        "weight": 9,
+                        "characters": ["c1", "c1", "c2"],
+                    }
+                ]
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        region = response.json()["project"]["regions"][0]
+        self.assertEqual(region["width"], 0.1)
+        self.assertEqual(region["height"], 0.2)
+        self.assertEqual(region["weight"], 3.0)
+        self.assertEqual(region["characters"], ["c1", "c2"])
+        self.assertEqual(region["name"], "Región 1")
+
+    def test_blocked_region_blocks_export(self):
+        project = self.create_project(title="Blocked region")
+        self.ack_nsfw()
+        response = self.put_json(
+            f"/api/projects/{project['id']}/",
+            {
+                "content_mode": "nsfw",
+                "content_rating": "explicit",
+                "characters": [
+                    {
+                        "id": "c1",
+                        "name": "Adult",
+                        "gender": "female",
+                        "age_class": "adult",
+                        "options": [],
+                    }
+                ],
+                "regions": [
+                    {
+                        "id": "rg1",
+                        "name": "Bad region",
+                        "x": 0,
+                        "y": 0,
+                        "width": 1,
+                        "height": 1,
+                        "prompt": "child",
+                        "characters": ["c1"],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        export = self.client.get(f"/api/projects/{project['id']}/export/")
+        self.assertEqual(export.status_code, 409, export.content)
+        self.assertEqual(export.json()["code"], "export_blocked")
+
+
+class PackagingTests(StudioTestBase):
+    def test_doctor_reports_environment_without_database(self):
+        output = io.StringIO()
+        call_command("studio_doctor", "--json", stdout=output)
+        report = json.loads(output.getvalue())
+        self.assertEqual(report["database"], "none")
+        self.assertFalse(report["login_required"])
+        self.assertTrue(report["data_dir_writable"])
+        self.assertTrue(report["optional_modules"]["WhiteNoise"])
+        self.assertIn("mercurial", report["repository_clients"])
+
+    def test_whitenoise_serves_collected_static_in_production_mode(self):
+        static_root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, static_root, True)
+        with override_settings(DEBUG=False, SECURE_SSL_REDIRECT=False, STATIC_ROOT=Path(static_root)):
+            call_command("collectstatic", interactive=False, verbosity=0)
+            self.assertTrue((Path(static_root) / "studio/studio.css").is_file())
+            response = self.client.get("/static/studio/studio.css")
+            self.assertEqual(response.status_code, 200)
+            content = b"".join(response.streaming_content)
+            self.assertTrue(content)
+            response.close()
+
+
+class SafetyTests(StudioTestBase):
+    def test_sexual_minor_content_is_blocked(self):
+        project = new_project("Safety")
+        project["content_mode"] = "nsfw"
+        project["content_rating"] = "explicit"
+        project["characters"] = [
+            {
+                "id": "c1",
+                "name": "Child character",
+                "gender": "female",
+                "age_class": "minor",
+                "identity": "",
+                "raw_tags": "",
+                "options": [],
+            }
+        ]
+        diagnostics = validate_safety(project)
+        self.assertTrue(any(item["severity"] == "error" for item in diagnostics))
+        compiled = compile_project(project)
+        self.assertTrue(compiled["blocked"])
+        self.assertEqual(compiled["positive"], "")
+        self.assertIn("compile_blocked", {item["code"] for item in compiled["diagnostics"]})
+
+    def test_unknown_age_is_blocked_in_sexual_content(self):
+        project = new_project("Safety unknown")
+        project["content_mode"] = "nsfw"
+        project["characters"] = [{"id": "c1", "name": "Unknown", "gender": "other", "age_class": "unknown", "options": []}]
+        self.assertTrue(compile_project(project)["blocked"])
+
+    def test_adult_sexual_content_passes_hard_rule(self):
+        project = new_project("Adult")
+        project["content_mode"] = "nsfw"
+        project["content_rating"] = "explicit"
+        project["characters"] = [{"id": "c1", "name": "Adult", "gender": "female", "age_class": "adult", "options": ["age_adult", "eyes_blue"]}]
+        compiled = compile_project(project)
+        self.assertFalse(compiled["blocked"])
+        self.assertTrue(compiled["positive"])
+
+    def test_nsfw_compile_requires_age_gate(self):
+        project = self.create_project()
+        project["content_mode"] = "nsfw"
+        project["characters"] = [{"id": "c1", "name": "Adult", "gender": "female", "age_class": "adult", "options": []}]
+        self.ack_nsfw()
+        response = self.put_json(f"/api/projects/{project['id']}/", project)
+        self.assertEqual(response.status_code, 200, response.content)
+        stored = response.json()["project"]
+        self.client.cookies.clear()
+        response = self.post_json(f"/api/projects/{stored['id']}/compile/", {"project": stored})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["code"], "nsfw_gate_required")
+        # The project page must not expose the editor payload without the gate either.
+        page = self.client.get(f"/projects/{stored['id']}/")
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, "project-data")
+        self.assertContains(page, "gate-hero")
+        self.assertContains(page, "data-open-nsfw-gate")
+
+    def test_nsfw_ack_cookie_works(self):
+        response = self.client.get("/api/nsfw/status/")
+        self.assertFalse(response.json()["ack"])
+        self.ack_nsfw()
+        response = self.client.get("/api/nsfw/status/")
+        self.assertTrue(response.json()["ack"])
+        self.assertEqual(response.json()["version"], DISCLAIMER_VERSION)
+        self.assertTrue(self.client.cookies.get(NSFW_COOKIE))
+
+
+class ConversionTests(StudioTestBase):
+    def test_anima_swarm_to_illustrious_a1111(self):
+        result = convert_prompt(
+            positive="masterpiece, best quality, score_7, @foo, (chibi:2), blue eyes, <break>, detailed background",
+            negative="worst quality, score_1, blurry",
+            source_profile_id="anima",
+            target_profile_id="sdxl_illustrious",
+            source_ui_id="swarmui",
+            target_ui_id="a1111",
+        )
+        self.assertIn("masterpiece", result["positive"])
+        self.assertIn("(chibi:1.6)", result["positive"])
+        self.assertIn("BREAK", result["positive"])
+        self.assertIn("foo", result["positive"])
+        self.assertNotIn("score_7", result["positive"])
+        self.assertIn("blurry", result["negative"])
+        self.assertNotIn("score_1", result["negative"])
+        self.assertTrue(any(item["code"] == "weight_clamped" for item in result["diagnostics"]))
+        self.assertTrue(result["diff"]["weights_adjusted"])
+        # Two source segments must survive as two target segments.
+        self.assertEqual(len(result["positive_segments"]), 2)
+
+    def test_flux_target_has_no_negative(self):
+        result = convert_prompt(
+            positive="a cinematic portrait, soft light",
+            negative="blurry",
+            source_profile_id="sdxl",
+            target_profile_id="flux",
+            source_ui_id="a1111",
+            target_ui_id="a1111",
+        )
+        self.assertEqual(result["negative"], "")
+        self.assertTrue(any(item["code"] == "negative_unsupported" for item in result["diagnostics"]))
+        self.assertEqual(result["positive_segments"], [result["positive"]])
+
+    def test_parser_reads_weights(self):
+        tokens = parse_prompt("masterpiece, (chibi:1.4), <lora:detail:0.8>, embedding:badhand", "a1111")
+        self.assertTrue(any(token.text == "chibi" and abs(token.weight - 1.4) < 1e-6 for token in tokens))
+        self.assertTrue(any(token.kind == "lora" and token.name == "detail" for token in tokens))
+        self.assertTrue(any(token.kind == "embedding" and token.name == "badhand" for token in tokens))
+
+
+class ApiTests(StudioTestBase):
+    def test_settings_disabling_a_protection_requires_risk_ack(self):
+        response = self.put_json("/api/settings/", {"blur_thumbnails": False})
+        self.assertEqual(response.status_code, 403, response.content)
+        self.assertEqual(response.json()["code"], "nsfw_disclaimer_required")
+        self.ack_nsfw()
+        response = self.put_json("/api/settings/", {"blur_thumbnails": False})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertFalse(response.json()["settings"]["blur_thumbnails"])
+        # Reset restores the protective defaults and clears the ack.
+        response = self.client.post("/api/protections/reset/")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["settings"]["blur_thumbnails"])
+        self.assertFalse(self.client.get("/api/nsfw/status/").json()["ack"])
+
+    def test_provider_tokens_are_never_returned(self):
+        self.ack_nsfw()
+        response = self.post_json("/api/settings/secrets/", {"civitai_api_key": "secret-value-123"})
+        self.assertEqual(response.status_code, 200)
+        settings_response = self.client.get("/api/settings/").json()
+        self.assertTrue(settings_response["secret_presence"]["civitai"])
+        self.assertNotIn("secret-value-123", json.dumps(settings_response))
+
+    def test_asset_upload_and_catalog(self):
+        upload = SimpleUploadedFile("test-lora.safetensors", b"not-a-real-model", content_type="application/octet-stream")
+        response = self.client.post(
+            "/api/hub/upload/",
+            {"file": upload, "asset_type": "lora", "name": "Test LoRA", "license": "test"},
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["asset"]["type"], "lora")
+        self.assertNotIn("stored_path", data["asset"])
+        self.assertNotIn("metadata", data["asset"])
+        assets = self.client.get("/api/assets/").json()
+        self.assertEqual(assets["count"], 1)
+        self.assertNotIn("stored_path", assets["assets"][0])
+
+    def test_adult_asset_preview_requires_gate(self):
+        buffer = io.BytesIO()
+        Image.new("RGB", (64, 64), (150, 80, 120)).save(buffer, format="PNG")
+        preview = SimpleUploadedFile("preview.png", buffer.getvalue(), content_type="image/png")
+        model = SimpleUploadedFile("adult-lora.safetensors", b"model", content_type="application/octet-stream")
+        response = self.client.post(
+            "/api/hub/upload/",
+            {"file": model, "preview": preview, "asset_type": "lora", "name": "Adult test", "adult": "1"},
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        asset = response.json()["asset"]
+        self.assertIn("nsfw", asset.get("content_flags", []))
+        preview_url = f"/api/assets/{asset['id']}/preview/"
+        blocked = self.client.get(preview_url)
+        self.assertEqual(blocked.status_code, 403)
+        self.ack_nsfw()
+        image = self.client.get(preview_url)
+        self.assertEqual(image.status_code, 200)
+        self.assertTrue(b"".join(image.streaming_content))
+        image.close()
+
+    def test_import_infotext(self):
+        text = "masterpiece, 1girl, blue eyes\nNegative prompt: lowres, bad hands\nSteps: 20, Sampler: Euler a, CFG scale: 7, Seed: 123, Size: 512x512"
+        response = self.post_json("/api/import/parse/", {"text": text, "text_is_infotext": True, "source_ui": "a1111"})
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertIn("masterpiece", data["positive"])
+        self.assertIn("lowres", data["negative"])
+        self.assertEqual(data["settings"].get("steps"), "20")
+        self.assertEqual(data["settings"].get("sampler"), "Euler a")
+        self.assertTrue(data["is_infotext"])
+
+    def test_diagnose_upload(self):
+        buffer = io.BytesIO()
+        Image.new("RGB", (128, 128), (128, 80, 80)).save(buffer, format="PNG")
+        upload = SimpleUploadedFile("test.png", buffer.getvalue(), content_type="image/png")
+        response = self.client.post("/api/diagnose/", {"image": upload})
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()["diagnosis"]
+        self.assertEqual(data["technical"]["width"], 128)
+        self.assertTrue(data["findings"])
+        image = self.client.get(data["image_url"])
+        self.assertEqual(image.status_code, 200)
+        # Consume/close streaming responses so Windows releases the temp file
+        # before the next test resets the data directory.
+        self.assertTrue(b"".join(image.streaming_content))
+        image.close()
+
+
+class RepositoryTests(StudioTestBase):
+    def test_provider_registry_includes_mercurial_and_svn_not_mercury(self):
+        data = self.client.get("/api/hub/providers/").json()
+        ids = {provider["id"] for provider in data["providers"]}
+        self.assertIn("mercurial", ids)
+        self.assertIn("svn", ids)
+        self.assertNotIn("mercury", ids)
+        self.assertEqual(set(data["repo_tools"]), {"mercurial", "svn"})
+        status = repository_tool_status()
+        self.assertIn("available", status["mercurial"])
+        self.assertIn("available", status["svn"])
+
+    def test_repository_command_builders(self):
+        with patch(
+            "studio.services.repositories._cached_tool",
+            return_value={"available": True, "command": ["svn"], "version": "svn test"},
+        ):
+            command, env = build_repository_command("svn", "https://example.test/repo", "42", Path("dest"))
+            self.assertIn("export", command)
+            self.assertIn("--ignore-externals", command)
+            self.assertIn("42", command)
+            self.assertIn("https://example.test/repo", command)
+            self.assertEqual(env["LC_ALL"], "C")
+        with patch(
+            "studio.services.repositories._cached_tool",
+            return_value={"available": True, "command": ["hg"], "version": "hg test"},
+        ):
+            command, env = build_repository_command("mercurial", "https://example.test/repo", "tip", Path("dest"))
+            self.assertIn("clone", command)
+            self.assertIn("-u", command)
+            self.assertIn("tip", command)
+            self.assertEqual(env["HGPLAIN"], "1")
+
+    def test_local_repository_url_is_blocked(self):
+        response = self.post_json(
+            "/api/hub/repo/",
+            {"provider": "mercurial", "url": "http://127.0.0.1:8765/repo", "asset_type": "auto"},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["ok"], False)
+
+    def test_fetch_mercurial_repository_end_to_end(self):
+        tool = _cached_tool("mercurial")
+        if not tool.get("available"):
+            self.skipTest("Mercurial no está instalado en este entorno.")
+        repo_cmd = list(tool["command"])
+        env = os.environ.copy()
+        env["HGPLAIN"] = "1"
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as source_dir:
+            source = Path(source_dir) / "repo"
+            subprocess.run(repo_cmd + ["init", str(source)], check=True, capture_output=True, env=env)
+            models = source / "models"
+            models.mkdir()
+            (models / "my_lora.safetensors").write_bytes(b"fake model bytes")
+            (source / "README.md").write_text("# test repository", encoding="utf-8")
+            subprocess.run(repo_cmd + ["-R", str(source), "add"], check=True, capture_output=True, env=env)
+            subprocess.run(
+                repo_cmd + ["-R", str(source), "commit", "-u", "tester", "-m", "initial model"],
+                check=True,
+                capture_output=True,
+                env=env,
+            )
+            with patch("studio.services.repositories.validate_repository_url", side_effect=lambda _provider, value: value):
+                response = self.post_json(
+                    "/api/hub/repo/",
+                    {
+                        "provider": "mercurial",
+                        "url": str(source),
+                        "asset_type": "lora",
+                        "name": "Repo import",
+                    },
+                )
+            self.assertEqual(response.status_code, 200, response.content)
+            data = response.json()
+            self.assertEqual(data["imported_count"], 1)
+            self.assertEqual(data["created_count"], 1)
+            self.assertGreaterEqual(data["skipped_non_assets"], 1)
+            imported = data["imported"][0]
+            self.assertEqual(imported["type"], "lora")
+            self.assertTrue(imported["created"])
+            catalog = load_catalog()
+            asset = next(item for item in catalog if item["id"] == imported["id"])
+            self.assertEqual(asset["provider"], "mercurial")
+            self.assertEqual(asset["metadata"]["repository"]["path"], "models/my_lora.safetensors")
+            self.assertEqual(asset["metadata"]["repository"]["provider"], "mercurial")
+
+
+class _FakeDownloadResponse:
+    def __init__(self, body: bytes, *, status: int, headers: dict, url: str, delay: float = 0.0):
+        self._body = body
+        self.status_code = status
+        self.headers = headers
+        self.url = url
+        self._delay = delay
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        return False
+
+    def iter_content(self, chunk_size: int = 65536):
+        step = 16 * 1024
+        for offset in range(0, len(self._body), step):
+            if self._delay:
+                time.sleep(self._delay)
+            yield self._body[offset : offset + step]
+
+
+class _FakeDownloadStore:
+    def __init__(self, data: bytes, *, filename: str = "my_lora.safetensors", delay: float = 0.0, etag: str = '"etag-1"'):
+        self.data = data
+        self.filename = filename
+        self.delay = delay
+        self.etag = etag
+        self.requests: list[dict] = []
+
+    def open(self, url: str, headers: dict | None = None):
+        request_headers = dict(headers or {})
+        self.requests.append(request_headers)
+        offset = 0
+        range_header = request_headers.get("Range") or ""
+        match = re.match(r"bytes=(\d+)-", range_header)
+        if match:
+            offset = int(match.group(1))
+        body = self.data[offset:]
+        status = 206 if offset > 0 else 200
+        response_headers = {
+            "Content-Type": "application/octet-stream",
+            "Content-Length": str(len(body)),
+            "Content-Disposition": f'attachment; filename="{self.filename}"',
+            "ETag": self.etag,
+        }
+        if offset > 0:
+            response_headers["Content-Range"] = f"bytes {offset}-{len(self.data) - 1}/{len(self.data)}"
+        return _FakeDownloadResponse(body, status=status, headers=response_headers, url=url, delay=self.delay)
+
+
+class DownloadQueueTests(StudioTestBase):
+    def _make_manager(self) -> DownloadManager:
+        manager = DownloadManager(str(settings.STUDIO_DATA_DIR))
+        self.addCleanup(manager.shutdown)
+        return manager
+
+    def test_pause_resume_uses_range_and_registers_asset(self):
+        data = (b"0123456789abcdef" * 65536)  # 1 MiB
+        store = _FakeDownloadStore(data, delay=0.01)
+        manager = self._make_manager()
+        with patch("studio.services.download_manager._validate_download_url", return_value=None), patch(
+            "studio.services.download_manager._open_download", side_effect=store.open
+        ):
+            job = manager.enqueue(
+                "https://example.test/my_lora.safetensors",
+                asset_type="lora",
+                display_name="Paused LoRA",
+            )
+            job_id = job["id"]
+            deadline = time.monotonic() + 5
+            snapshot = job
+            while time.monotonic() < deadline:
+                snapshot = manager.get_job(job_id)
+                if snapshot["status"] in {"error", "done"}:
+                    break
+                if snapshot["status"] == "downloading" and snapshot["bytes_done"] >= 16 * 1024:
+                    break
+                time.sleep(0.005)
+            self.assertEqual(snapshot["status"], "downloading", snapshot)
+            manager.pause(job_id)
+            paused = manager.wait_for_job(job_id, timeout=5, outcome_statuses={"paused", "done", "error"})
+            self.assertEqual(paused["status"], "paused", paused)
+            self.assertGreater(paused["bytes_done"], 0)
+            self.assertLess(paused["bytes_done"], len(data))
+            self.assertEqual(len(store.requests), 1)
+            self.assertNotIn("Range", store.requests[0])
+            manager.resume(job_id)
+            finished = manager.wait_for_job(job_id, timeout=15)
+            self.assertEqual(finished["status"], "done", finished)
+            self.assertGreaterEqual(len(store.requests), 2)
+            self.assertIn("Range", store.requests[-1])
+            self.assertEqual(store.requests[-1].get("If-Range"), '"etag-1"')
+            self.assertEqual(finished["asset_name"], "Paused LoRA")
+            asset = get_asset(finished["asset_id"])
+            self.assertIsNotNone(asset)
+            path = asset_path(asset)
+            self.assertIsNotNone(path)
+            self.assertEqual(path.read_bytes(), data)
+
+    def test_cancel_and_retry(self):
+        data = b"x" * (512 * 1024)
+        store = _FakeDownloadStore(data, delay=0.01)
+        manager = self._make_manager()
+        with patch("studio.services.download_manager._validate_download_url", return_value=None), patch(
+            "studio.services.download_manager._open_download", side_effect=store.open
+        ):
+            job = manager.enqueue("https://example.test/cancel.safetensors", asset_type="lora")
+            job_id = job["id"]
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                snapshot = manager.get_job(job_id)
+                if snapshot["status"] in {"error", "done"}:
+                    break
+                if snapshot["bytes_done"] > 0:
+                    break
+                time.sleep(0.005)
+            self.assertEqual(snapshot["status"], "downloading", snapshot)
+            manager.cancel(job_id)
+            canceled = manager.wait_for_job(job_id, timeout=5, outcome_statuses={"canceled", "done", "error"})
+            self.assertEqual(canceled["status"], "canceled", canceled)
+            self.assertEqual(canceled["bytes_done"], 0)
+            manager.retry(job_id)
+            finished = manager.wait_for_job(job_id, timeout=15)
+            self.assertEqual(finished["status"], "done", finished)
+            asset = get_asset(finished["asset_id"])
+            self.assertEqual(asset_path(asset).read_bytes(), data)
+
+    def test_queue_api_requires_gate_for_adult_and_completes(self):
+        blocked = self.post_json(
+            "/api/hub/downloads/",
+            {"url": "https://example.test/adult.safetensors", "asset_type": "lora", "adult": True},
+        )
+        self.assertEqual(blocked.status_code, 403)
+        self.assertEqual(blocked.json()["code"], "nsfw_gate_required")
+        data = b"z" * (128 * 1024)
+        store = _FakeDownloadStore(data, filename="api_download.safetensors")
+        self.addCleanup(reset_download_manager)
+        with patch("studio.services.download_manager._validate_download_url", return_value=None), patch(
+            "studio.services.download_manager._open_download", side_effect=store.open
+        ):
+            created = self.post_json(
+                "/api/hub/downloads/",
+                {"url": "https://example.test/api_download.safetensors", "asset_type": "lora", "name": "API download"},
+            )
+            self.assertEqual(created.status_code, 201, created.content)
+            job_id = created.json()["job"]["id"]
+            manager = get_download_manager()
+            finished = manager.wait_for_job(job_id, timeout=15)
+            self.assertEqual(finished["status"], "done", finished)
+            listed = self.client.get("/api/hub/downloads/").json()
+            self.assertEqual(listed["ok"], True)
+            self.assertEqual(listed["count"], 1)
+            self.assertEqual(listed["jobs"][0]["status"], "done")
+            self.assertTrue(listed["jobs"][0]["asset_id"])
+            self.assertEqual(listed["jobs"][0]["url"], "https://example.test/api_download.safetensors")
+
+
+class TaxonomyTests(StudioTestBase):
+    def _taxonomy_from_api(self) -> dict:
+        response = self.client.get("/api/taxonomy/")
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()
+
+    def test_custom_taxonomy_option_compiles_and_resets(self):
+        data = self._taxonomy_from_api()
+        old_version = data["version"]
+        taxonomy = data["taxonomy"]
+        style_category = next(category for category in taxonomy["scope"]["scene"] if category["id"] == "style")
+        style_category["options"].append(
+            {
+                "id": "style_test_custom",
+                "label": {"es": "Estilo de prueba", "en": "Test style"},
+                "tags": ["test style tag"],
+                "nl": "a test style",
+            }
+        )
+        response = self.put_json("/api/taxonomy/", taxonomy)
+        self.assertEqual(response.status_code, 200, response.content)
+        saved = response.json()
+        self.assertEqual(saved["source"], "custom")
+        self.assertNotEqual(saved["version"], old_version)
+        self.assertTrue(any(option["id"] == "style_test_custom" for option in next(c for c in saved["taxonomy"]["scope"]["scene"] if c["id"] == "style")["options"]))
+
+        project = self.create_project()
+        project["scene"]["options"] = ["style_test_custom"]
+        compiled = self.post_json(f"/api/projects/{project['id']}/compile/", {"project": project})
+        self.assertEqual(compiled.status_code, 200, compiled.content)
+        self.assertIn("test style tag", compiled.json()["positive"])
+
+        reset = self.post_json("/api/taxonomy/reset/", {})
+        self.assertEqual(reset.status_code, 200, reset.content)
+        self.assertEqual(reset.json()["source"], "default")
+        reset_taxonomy_ids = {
+            option["id"]
+            for category in reset.json()["taxonomy"]["scope"]["scene"]
+            for option in category["options"]
+        }
+        self.assertNotIn("style_test_custom", reset_taxonomy_ids)
+
+    def test_taxonomy_editor_blocks_removing_safety_ids(self):
+        data = self._taxonomy_from_api()
+        taxonomy = data["taxonomy"]
+        age_category = next(category for category in taxonomy["scope"]["character"] if category["id"] == "age_presentation")
+        age_category["options"] = [option for option in age_category["options"] if option["id"] != "age_child"]
+        response = self.put_json("/api/taxonomy/", taxonomy)
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn("age_child", response.json()["error"])
+
+    def test_custom_taxonomy_cannot_bypass_hard_safety_rule(self):
+        data = self._taxonomy_from_api()
+        taxonomy = data["taxonomy"]
+        distinctive = next(category for category in taxonomy["scope"]["character"] if category["id"] == "distinctive")
+        distinctive["options"].append(
+            {
+                "id": "custom_child_presentation",
+                "label": {"es": "Presentación infantil", "en": "Child presentation"},
+                "tags": ["child"],
+                "nl": "a child",
+            }
+        )
+        response = self.put_json("/api/taxonomy/", taxonomy)
+        self.assertEqual(response.status_code, 200, response.content)
+        project = new_project("Custom safety")
+        project["content_mode"] = "nsfw"
+        project["content_rating"] = "explicit"
+        project["characters"] = [
+            {
+                "id": "c1",
+                "name": "Adult metadata",
+                "gender": "female",
+                "age_class": "adult",
+                "options": ["custom_child_presentation"],
+            }
+        ]
+        compiled = compile_project(project)
+        self.assertTrue(compiled["blocked"], compiled["diagnostics"])
+        self.assertIn("minor_presentation", {item["code"] for item in compiled["diagnostics"]})
+
+
+class ReferenceAnalysisTests(StudioTestBase):
+    def _gradient_image(self) -> bytes:
+        image = Image.new("RGB", (240, 320))
+        pixels = image.load()
+        for y in range(320):
+            for x in range(240):
+                pixels[x, y] = (int(80 + 150 * x / 240), int(50 + 80 * y / 320), int(20 + 40 * y / 320))
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    def test_reference_page_and_local_analysis(self):
+        page = self.client.get("/reference/")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "reference-file")
+        uploaded = SimpleUploadedFile("reference.png", self._gradient_image(), content_type="image/png")
+        response = self.client.post("/api/reference/analyze/", {"image": uploaded, "use_external": "0"})
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertTrue(data["ok"])
+        self.assertFalse(data["semantic"]["requested"])
+        self.assertEqual(data["heuristics"]["metrics"]["width"], 240)
+        self.assertEqual(data["heuristics"]["metrics"]["orientation"], "portrait")
+        self.assertIn("pal_warm", {item["option_id"] for item in data["heuristics"]["suggestions"]})
+
+    def test_reference_external_adapter_and_taxonomy_mapping(self):
+        save_settings(
+            {
+                "vision_endpoint": "http://vision.test/v1/chat/completions",
+                "vision_model": "test-vlm",
+            }
+        )
+
+        class FakeResponse:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {
+                                        "caption": "a woman with long blue hair in a forest at night, warm colors",
+                                        "tags": ["blue hair", "forest", "night", "warm colors"],
+                                    }
+                                )
+                            }
+                        }
+                    ]
+                }
+
+        uploaded = SimpleUploadedFile("reference.png", self._gradient_image(), content_type="image/png")
+        with patch("studio.services.reference_analysis.requests.post", return_value=FakeResponse()) as post:
+            response = self.client.post("/api/reference/analyze/", {"image": uploaded, "use_external": "1"})
+            self.assertEqual(response.status_code, 200, response.content)
+            data = response.json()
+            self.assertTrue(data["semantic"]["requested"])
+            self.assertEqual(data["semantic"]["caption"], "a woman with long blue hair in a forest at night, warm colors")
+            self.assertIn("blue hair", data["semantic"]["tags"])
+            suggested = {item["option_id"] for item in data["semantic"]["suggestions"]}
+            self.assertIn("env_forest", suggested)
+            self.assertIn("light_night", suggested)
+            self.assertIn("pal_warm", suggested)
+            self.assertTrue(post.called)
+            request_body = post.call_args.kwargs["json"]
+            self.assertEqual(request_body["model"], "test-vlm")
+            image_url = request_body["messages"][1]["content"][1]["image_url"]["url"]
+            self.assertTrue(image_url.startswith("data:image/png;base64,"))
+
+    def test_reference_apply_adds_controls_and_raw_tags(self):
+        project = self.create_project(title="Reference target")
+        response = self.post_json(
+            "/api/reference/apply/",
+            {
+                "project_id": project["id"],
+                "option_ids": ["pal_warm", "light_night"],
+                "raw_tags": ["blue hair", "forest", "blue hair"],
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        updated = response.json()["project"]
+        self.assertIn("pal_warm", updated["scene"]["options"])
+        self.assertIn("light_night", updated["scene"]["options"])
+        self.assertIn("blue hair", updated["raw_positive"])
+        self.assertEqual(response.json()["applied"]["raw_tags"], ["blue hair", "forest"])
+        self.assertEqual(response.json()["applied"]["option_ids"], ["pal_warm", "light_night"])

@@ -1,0 +1,289 @@
+{% extends "studio/base.html" %}
+{% load static studio_tags %}
+{% block title %}{% tr "settings.title" %} · {% tr "app.name" %}{% endblock %}
+{% block content %}
+<div class="studio-page-head">
+  <div>
+    <h1>{% tr "settings.title" %}</h1>
+    <p>{% tr "settings.subtitle" %}</p>
+  </div>
+  <div class="d-flex gap-2">
+    <button class="btn btn-accent save-settings-button" type="button"><i class="bi bi-save me-1"></i>{% tr "settings.save" %}</button>
+  </div>
+</div>
+
+<div id="settings-alert"></div>
+
+<div class="row g-3">
+  <div class="col-12 col-xl-7">
+    <div class="studio-card mb-3">
+      <div class="card-header"><i class="bi bi-sliders2 me-1"></i>{% tr "settings.general" %}</div>
+      <div class="card-body">
+        <div class="row g-3">
+          <div class="col-12 col-md-6">
+            <label class="form-label" for="settings-language">{% tr "settings.language" %}</label>
+            <select class="form-select" id="settings-language">
+              {% for language in studio_languages %}<option value="{{ language.code }}">{{ language.name }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-12 col-md-6">
+            <label class="form-label" for="settings-theme">{% tr "settings.theme" %}</label>
+            <select class="form-select" id="settings-theme">
+              <option value="dark">{% tr "theme.dark" %}</option>
+              <option value="light">{% tr "theme.light" %}</option>
+              <option value="system">{% tr "theme.system" %}</option>
+              <option value="contrast">{% tr "theme.contrast" %}</option>
+            </select>
+          </div>
+          <div class="col-12 col-md-4">
+            <label class="form-label" for="settings-accent">{% tr "settings.accent" %}</label>
+            <input class="form-control form-control-color w-100" type="color" id="settings-accent">
+          </div>
+          <div class="col-6 col-md-4">
+            <label class="form-label" for="settings-density">{% tr "settings.density" %}</label>
+            <select class="form-select" id="settings-density">
+              <option value="comfortable">{% tr "settings.density_comfortable" %}</option>
+              <option value="compact">{% tr "settings.density_compact" %}</option>
+            </select>
+          </div>
+          <div class="col-6 col-md-4">
+            <label class="form-label" for="settings-font-size">{% tr "settings.font_size" %}</label>
+            <input class="form-control" id="settings-font-size" type="number" min="11" max="22" step="1">
+          </div>
+          <div class="col-12">
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" id="settings-reduced-motion">
+              <label class="form-check-label" for="settings-reduced-motion">{% tr "settings.reduced_motion" %}</label>
+            </div>
+          </div>
+          <div class="col-12 col-md-6">
+            <label class="form-label" for="settings-default-profile">{% tr "settings.default_profile" %}</label>
+            <select class="form-select" id="settings-default-profile">
+              {% for profile in profiles %}<option value="{{ profile.id }}">{{ profile.label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-12 col-md-6">
+            <label class="form-label" for="settings-default-style">{% tr "settings.default_style" %}</label>
+            <select class="form-select" id="settings-default-style">
+              <option value="balanced">Balanced</option>
+              <option value="cinematic">Cinematic</option>
+              <option value="anime">Anime</option>
+              <option value="photoreal">Photorealistic</option>
+              <option value="dark_fantasy">Dark fantasy</option>
+              <option value="watercolor">Watercolor</option>
+            </select>
+          </div>
+        </div>
+        <hr>
+        <div class="studio-section-title">{% tr "settings.styling" %}</div>
+        <div class="row g-3">
+          <div class="col-12 col-md-4">
+            <label class="form-label" for="settings-style-quality">{% tr "settings.quality" %}</label>
+            <select class="form-select" id="settings-style-quality">
+              <option value="high">High</option>
+              <option value="standard">Standard</option>
+              <option value="low">Low</option>
+            </select>
+          </div>
+          <div class="col-12 col-md-4">
+            <label class="form-label" for="settings-style-detail">{% tr "settings.detail" %}</label>
+            <select class="form-select" id="settings-style-detail">
+              <option value="normal">Normal</option>
+              <option value="high">High</option>
+            </select>
+          </div>
+          <div class="col-12 col-md-4">
+            <label class="form-label" for="settings-style-tone">{% tr "settings.tone" %}</label>
+            <select class="form-select" id="settings-style-tone">
+              <option value="balanced">Balanced</option>
+              <option value="warm">Warm</option>
+              <option value="cool">Cool</option>
+              <option value="dramatic">Dramatic</option>
+            </select>
+          </div>
+        </div>
+        <p class="small text-body-secondary mt-2 mb-0">{% tr "settings.styling_hint" %}</p>
+      </div>
+    </div>
+
+    <div class="studio-card mb-3">
+      <div class="card-header"><i class="bi bi-box-seam me-1"></i>{% tr "settings.hub" %}</div>
+      <div class="card-body">
+        <div class="row g-3">
+          <div class="col-12 col-md-4">
+            <label class="form-label" for="settings-download-timeout">{% tr "settings.download_timeout" %}</label>
+            <input class="form-control" id="settings-download-timeout" type="number" min="5" max="300" step="5">
+          </div>
+          <div class="col-12 col-md-4">
+            <label class="form-label" for="settings-download-concurrency">{% tr "settings.download_concurrency" %}</label>
+            <input class="form-control" id="settings-download-concurrency" type="number" min="1" max="4" step="1">
+          </div>
+          <div class="col-12 col-md-4">
+            <label class="form-label" for="settings-low-memory">{% tr "settings.low_memory" %}</label>
+            <select class="form-select" id="settings-low-memory">
+              <option value="auto">Auto</option>
+              <option value="on">On</option>
+              <option value="off">Off</option>
+            </select>
+          </div>
+          <div class="col-12 col-md-4">
+            <label class="form-label" for="settings-device">{% tr "settings.device" %}</label>
+            <select class="form-select" id="settings-device">
+              <option value="auto">Auto</option>
+              <option value="cpu">CPU</option>
+              <option value="cuda">CUDA / NVIDIA</option>
+              <option value="rocm">ROCm / AMD</option>
+              <option value="xpu">XPU / Intel</option>
+              <option value="mps">MPS / Apple</option>
+              <option value="tpu">TPU (remote)</option>
+            </select>
+          </div>
+          <div class="col-6 col-md-4 d-flex align-items-end">
+            <div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="settings-auto-segment"><label class="form-check-label" for="settings-auto-segment">{% tr "settings.auto_break" %}</label></div>
+          </div>
+          <div class="col-6 col-md-4 d-flex align-items-end">
+            <div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="settings-token-warnings"><label class="form-check-label" for="settings-token-warnings">{% tr "settings.token_warnings" %}</label></div>
+          </div>
+        </div>
+        <p class="small text-body-secondary mt-2 mb-0">{% tr "settings.data_dir" %}: <code>{{ studio_data_dir }}</code></p>
+        <p class="small text-body-secondary mt-1 mb-0">{% tr "settings.hub_paths_hint" %}</p>
+      </div>
+    </div>
+
+    <div class="studio-card mb-3">
+      <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span><i class="bi bi-eye me-1"></i>{% tr "settings.content" %}</span>
+        <span class="badge text-bg-secondary" id="nsfw-status-badge">—</span>
+      </div>
+      <div class="card-body">
+        <p class="small text-body-secondary">{% tr "settings.risk_disclaimer_hint" %}</p>
+        <div class="alert alert-secondary py-2 small">
+          <i class="bi bi-shield-lock me-1"></i>{% tr "settings.hard_rule" %}
+        </div>
+        <div class="row g-3">
+          <div class="col-12 col-md-6">
+            <label class="form-label" for="settings-nsfw-gate">{% tr "settings.nsfw_gate" %}</label>
+            <select class="form-select" id="settings-nsfw-gate">
+              <option value="session">{% tr "settings.gate_session" %}</option>
+              <option value="remember">{% tr "settings.gate_remember" %}</option>
+            </select>
+          </div>
+          <div class="col-12 col-md-6 d-flex align-items-end">
+            <button class="btn btn-outline-secondary" type="button" id="view-risk-notice"><i class="bi bi-file-earmark-text me-1"></i>{% tr "settings.open_disclaimer" %}</button>
+          </div>
+          <div class="col-12">
+            <div class="row g-2">
+              <div class="col-12 col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="settings-show-adult"><label class="form-check-label" for="settings-show-adult">{% tr "settings.adult_results" %}</label></div></div>
+              <div class="col-12 col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="settings-blur"><label class="form-check-label" for="settings-blur">{% tr "settings.blur" %}</label></div></div>
+              <div class="col-12 col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="settings-warn"><label class="form-check-label" for="settings-warn">{% tr "settings.warn_before_open" %}</label></div></div>
+              <div class="col-12 col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="settings-confirm-adult"><label class="form-check-label" for="settings-confirm-adult">{% tr "settings.confirm_adult_download" %}</label></div></div>
+              <div class="col-12 col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="settings-flags"><label class="form-check-label" for="settings-flags">{% tr "settings.content_flags" %}</label></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="d-flex flex-wrap gap-2 mt-3">
+          <button class="btn btn-outline-secondary" type="button" id="accept-risk-notice"><i class="bi bi-shield-check me-1"></i>{% tr "settings.accept_disclaimer" %}</button>
+          <button class="btn btn-outline-danger" type="button" id="reset-protections"><i class="bi bi-arrow-counterclockwise me-1"></i>{% tr "settings.reset" %}</button>
+        </div>
+        <p class="small text-body-secondary mt-2 mb-0">{% tr "settings.disclaimer_version" %}: <code id="disclaimer-version">—</code></p>
+      </div>
+    </div>
+
+    <div class="studio-card mb-3">
+      <div class="card-header"><i class="bi bi-archive me-1"></i>{% tr "settings.backup" %}</div>
+      <div class="card-body">
+        <div class="d-flex flex-wrap gap-2">
+          <button class="btn btn-outline-secondary" type="button" id="export-settings"><i class="bi bi-download me-1"></i>{% tr "settings.export_settings" %}</button>
+          <label class="btn btn-outline-secondary mb-0" for="settings-import-file"><i class="bi bi-upload me-1"></i>{% tr "settings.import_settings" %}</label>
+          <input class="visually-hidden" type="file" id="settings-import-file" accept="application/json,.json">
+        </div>
+        <p class="small text-body-secondary mt-2 mb-0">{% tr "settings.backup_hint" %}</p>
+      </div>
+    </div>
+
+    <div class="studio-card mb-3">
+      <div class="card-header"><i class="bi bi-diagram-2 me-1"></i>{% tr "settings.taxonomy" %}</div>
+      <div class="card-body">
+        <p class="small text-body-secondary">{% tr "settings.taxonomy_hint" %}</p>
+        <div class="alert alert-secondary py-2 small">{% tr "settings.taxonomy_safety" %}</div>
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+          <span class="badge text-bg-secondary">{% tr "settings.taxonomy_version" %}: <span id="taxonomy-version-badge">—</span></span>
+          <span class="badge text-bg-secondary" id="taxonomy-source-badge">—</span>
+          <button class="btn btn-sm btn-outline-secondary" type="button" id="download-taxonomy"><i class="bi bi-download me-1"></i>{% tr "common.download_json" %}</button>
+          <button class="btn btn-sm btn-accent" type="button" id="save-taxonomy"><i class="bi bi-save me-1"></i>{% tr "settings.taxonomy_save" %}</button>
+          <button class="btn btn-sm btn-outline-danger" type="button" id="reset-taxonomy"><i class="bi bi-arrow-counterclockwise me-1"></i>{% tr "settings.taxonomy_reset" %}</button>
+        </div>
+        <textarea class="form-control prompt-box" id="taxonomy-editor" rows="18" spellcheck="false" aria-label="{% tr "settings.taxonomy" %}"></textarea>
+        <div id="taxonomy-message" class="mt-2"></div>
+      </div>
+    </div>
+
+    <div class="studio-card mb-3">
+      <div class="card-header"><i class="bi bi-eye me-1"></i>{% tr "settings.vision_assist" %}</div>
+      <div class="card-body">
+        <p class="small text-body-secondary">{% tr "settings.vision_hint" %}</p>
+        <div class="row g-2">
+          <div class="col-12 col-md-7">
+            <label class="form-label" for="settings-vision-endpoint">{% tr "settings.vision_endpoint" %}</label>
+            <input class="form-control" id="settings-vision-endpoint" type="url" placeholder="http://127.0.0.1:11434/v1/chat/completions" autocomplete="off">
+          </div>
+          <div class="col-12 col-md-5">
+            <label class="form-label" for="settings-vision-model">{% tr "settings.vision_model" %}</label>
+            <input class="form-control" id="settings-vision-model" type="text" placeholder="qwen2.5vl:7b" autocomplete="off">
+          </div>
+        </div>
+        <p class="small text-body-secondary mt-2 mb-0">{% tr "settings.vision_token_hint" %}</p>
+      </div>
+    </div>
+
+    <div class="studio-card mb-3">
+      <div class="card-header"><i class="bi bi-key me-1"></i>{% tr "settings.provider_tokens" %}</div>
+      <div class="card-body">
+        <p class="small text-body-secondary">{% tr "settings.provider_tokens_hint" %}</p>
+        <div id="provider-token-fields" class="row g-3"></div>
+        <div class="d-flex flex-wrap gap-2 mt-3">
+          <button class="btn btn-outline-secondary" type="button" id="forget-tokens"><i class="bi bi-eraser me-1"></i>{% tr "settings.forget_tokens" %}</button>
+        </div>
+        <p class="small text-body-secondary mt-2 mb-0">{% tr "settings.tokens_local_hint" %}</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-xl-5">
+    <div class="studio-card mb-3">
+      <div class="card-header"><i class="bi bi-cpu me-1"></i>{% tr "dashboard.hardware" %}</div>
+      <div class="card-body">
+        <div class="row g-2 small">
+          <div class="col-6 text-body-secondary">OS</div><div class="col-6">{{ hardware.os }} · {{ hardware.machine }}</div>
+          <div class="col-6 text-body-secondary">{% tr "settings.python" %}</div><div class="col-6">{{ hardware.python }}</div>
+          <div class="col-6 text-body-secondary">RAM</div><div class="col-6">{{ hardware.ram.total_gb|default:"?" }} GB ({{ hardware.ram.available_gb|default:"?" }} GB {% tr "settings.available" %})</div>
+          <div class="col-6 text-body-secondary">CPU</div><div class="col-6">{{ hardware.cpu_count }}</div>
+          <div class="col-6 text-body-secondary">Torch</div><div class="col-6">{% if hardware.torch.available %}{{ hardware.torch.version }}{% else %}no instalado{% endif %}</div>
+          <div class="col-6 text-body-secondary">{% tr "settings.devices" %}</div><div class="col-6">{% for device in hardware.supported_devices %}<span class="badge text-bg-secondary me-1">{{ device }}</span>{% endfor %}</div>
+        </div>
+        <hr>
+        <ul class="small text-body-secondary mb-0 ps-3">
+          <li>Sin base de datos ni login: los proyectos y preferencias son archivos locales.</li>
+          <li>La puerta de edad NSFW no se puede desactivar; el bloqueo de menores tampoco.</li>
+          <li>El Studio no genera imágenes ni ejecuta checkpoints.</li>
+          <li>Los analizadores de visión pesados son opcionales y no corren en el proceso web.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="studio-card mb-3">
+      <div class="card-header"><i class="bi bi-info-circle me-1"></i>{% tr "settings.about" %}</div>
+      <div class="card-body small text-body-secondary">
+        <p>SD Prompter Studio 0.1 · Django LTS + Bootstrap 5 + jQuery 3.</p>
+        <p class="mb-0">{% tr "settings.provider_limits" %}</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="d-flex justify-content-end mb-4">
+  <button class="btn btn-accent save-settings-button" type="button"><i class="bi bi-save me-1"></i>{% tr "settings.save" %}</button>
+</div>
+{% endblock %}
+{% block page_scripts %}
+<script src="{% static 'studio/settings.js' %}"></script>
+{% endblock %}

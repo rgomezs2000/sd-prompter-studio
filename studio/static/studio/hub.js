@@ -1,0 +1,607 @@
+(function () {
+  "use strict";
+  var T = function (key, fallback) { return window.Studio.t(key, fallback); };
+  var ESC = function (value) { return window.Studio.escapeHtml(value); };
+  var table = null;
+  var assetMap = {};
+  var previousQueueStatuses = {};
+  var profileAssetId = null;
+  var OVERRIDE_FIELDS = [
+    { key: "dialect", labelKey: "project.profile_overrides_dialect", kind: "string" },
+    { key: "token_limit", labelKey: "project.profile_overrides_token_limit", kind: "int" },
+    { key: "quality_tags", labelKey: "project.profile_overrides_quality_tags", kind: "tags" },
+    { key: "negative_defaults", labelKey: "project.profile_overrides_negative_defaults", kind: "tags" },
+    { key: "nl_quality", labelKey: "project.profile_overrides_nl_quality", kind: "string" },
+    { key: "artist_prefix", labelKey: "project.profile_overrides_artist_prefix", kind: "string" },
+    { key: "weight_min", labelKey: "project.profile_overrides_weight_min", kind: "float" },
+    { key: "weight_max", labelKey: "project.profile_overrides_weight_max", kind: "float" }
+  ];
+
+  function byId(id) { return document.getElementById(id); }
+
+  function message(html, type) {
+    var target = byId("hub-message");
+    if (target) target.innerHTML = html ? '<div class="alert alert-' + ESC(type || "info") + ' py-2 mb-0">' + html + "</div>" : "";
+  }
+
+  function searchMessage(html, type) {
+    var target = byId("provider-search-message");
+    if (target) target.innerHTML = html ? '<div class="alert alert-' + ESC(type || "info") + ' py-2 mb-0">' + html + "</div>" : "";
+  }
+
+  function assetRowHtml(asset) {
+    var flags = asset.content_flags || [];
+    var adult = flags.indexOf("nsfw") !== -1 || flags.indexOf("adult") !== -1;
+    var preview = asset.preview && (!adult || window.STUDIO.nsfwAck)
+      ? '<img class="asset-preview' + (adult && window.STUDIO.blurThumbnails ? " blurred" : "") + '" src="/api/assets/' + encodeURIComponent(asset.id) + '/preview/" alt="">'
+      : '<span class="asset-preview"><i class="bi ' + (adult && asset.preview ? "bi-lock" : "bi-box") + '"></i></span>';
+    var profileOverrideCount = asset.profile_overrides ? Object.keys(asset.profile_overrides).length : 0;
+    return '<tr data-asset-id="' + ESC(asset.id) + '">' +
+      "<td>" + preview + "</td>" +
+      '<td><div class="asset-name">' + ESC(asset.name || asset.filename || "") +
+      (profileOverrideCount && asset.type === "checkpoint" ? ' <span class="badge text-bg-info">' + ESC(T("hub.profile_overrides_badge", "Profile")) + "</span>" : "") +
+      "</div>" +
+      (adult && window.STUDIO.showContentFlags ? '<span class="badge text-bg-danger">' + ESC(T("hub.adult_badge", "Adult")) + "</span> " : "") +
+      '<div class="asset-meta">' + ESC((asset.sha256 || "").slice(0, 12)) + "</div></td>" +
+      "<td><code>" + ESC(asset.type || "") + "</code></td>" +
+      '<td data-order="' + ESC(asset.size || 0) + '">' + ESC(window.Studio.formatBytes(asset.size)) + "</td>" +
+      "<td>" + ESC(asset.provider || "") + "</td>" +
+      "<td>" + ESC(asset.license || "—") + "</td>" +
+      '<td class="text-end text-nowrap">' +
+      (asset.type === "checkpoint" ? '<button class="btn btn-sm btn-outline-info" type="button" data-profile-asset="' + ESC(asset.id) + '" title="' + ESC(T("hub.checkpoint_profile", "Checkpoint profile")) + '"><i class="bi bi-sliders2"></i></button> ' : "") +
+      (asset.preview ? '<button class="btn btn-sm btn-outline-secondary" type="button" data-preview-asset="' + ESC(asset.id) + '" title="' + ESC(asset.name || "") + '"><i class="bi ' + (adult && !window.STUDIO.nsfwAck ? "bi-shield-lock" : "bi-eye") + '"></i></button> ' : "") +
+      '<button class="btn btn-sm btn-outline-danger" type="button" data-delete-asset="' + ESC(asset.id) + '"><i class="bi bi-trash"></i></button>' +
+      "</td></tr>";
+  }
+
+  async function loadAssets() {
+    try {
+      var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.assets);
+      var assets = data.assets || [];
+      assetMap = {};
+      assets.forEach(function (asset) { assetMap[asset.id] = asset; });
+      byId("asset-count").textContent = String(assets.length);
+      var jq = window.jQuery;
+      // Destroy DataTables before replacing rows: destroying after replacing the
+      // tbody restores the old cached rows and hides newly added assets.
+      if (jq && jq.fn && jq.fn.DataTable && jq.fn.DataTable.isDataTable("#assets-table")) {
+        jq("#assets-table").DataTable().destroy();
+      }
+      byId("assets-table-body").innerHTML = assets.map(assetRowHtml).join("");
+      byId("assets-empty").classList.toggle("d-none", assets.length > 0);
+      if (jq && jq.fn && jq.fn.DataTable) {
+        table = jq("#assets-table").DataTable({
+          order: [[1, "asc"]],
+          pageLength: 10,
+          lengthMenu: [5, 10, 25, 50],
+          columnDefs: [{ orderable: false, targets: [0, 6] }],
+          language: {
+            search: T("common.search", "Search") + ":",
+            lengthMenu: "_MENU_",
+            emptyTable: T("common.dt_empty", "No data available in table"),
+            zeroRecords: T("common.dt_zero", "No matching records found"),
+            info: T("common.dt_info", "Showing _START_ to _END_ of _TOTAL_ entries"),
+            infoEmpty: T("common.dt_info_empty", "Showing 0 to 0 of 0 entries"),
+            infoFiltered: T("common.dt_info_filtered", "(filtered from _MAX_ total entries)"),
+            loadingRecords: T("common.dt_loading", "Loading…"),
+            paginate: { first: "«", last: "»", next: "›", previous: "‹" }
+          }
+        });
+      }
+    } catch (error) {
+      message(ESC(error.message), "danger");
+    }
+  }
+
+  function setBusy(button, busy) {
+    if (!button) return;
+    button.disabled = busy;
+  }
+
+  async function afterMutation() {
+    await loadAssets();
+  }
+
+  async function uploadAsset() {
+    var fileInput = byId("upload-file");
+    if (!fileInput.files || !fileInput.files.length) {
+      message(ESC(T("hub.choose_file", "Asset file")), "warning");
+      return;
+    }
+    var adult = byId("upload-adult").checked;
+    if (adult) {
+      try { await window.Studio.ensureNsfwGate(); }
+      catch (error) { return; }
+    }
+    var form = new FormData();
+    form.append("file", fileInput.files[0]);
+    if (byId("upload-preview").files.length) form.append("preview", byId("upload-preview").files[0]);
+    form.append("asset_type", byId("upload-type").value);
+    form.append("name", byId("upload-name").value);
+    form.append("license", byId("upload-license").value);
+    form.append("adult", adult ? "1" : "");
+    var button = byId("upload-asset");
+    setBusy(button, true);
+    message("");
+    try {
+      var data = await window.Studio.apiFetch("POST", window.STUDIO.urls.hubUpload, form);
+      if (window.Swal) Swal.fire({ toast: true, position: "top-end", icon: "success", title: T("hub.upload_done", "Asset uploaded and registered."), showConfirmButton: false, timer: 2200 });
+      byId("upload-file").value = "";
+      byId("upload-preview").value = "";
+      byId("upload-name").value = "";
+      byId("upload-license").value = "";
+      byId("upload-adult").checked = false;
+      await afterMutation();
+    } catch (error) {
+      message(ESC(error.message), "danger");
+    } finally {
+      setBusy(button, false);
+    }
+  }
+
+  async function downloadUrl() {
+    var url = byId("download-url-input").value.trim();
+    if (!url) {
+      message(ESC(T("hub.url_label", "URL")), "warning");
+      return;
+    }
+    var adult = byId("download-adult").checked;
+    if (adult) {
+      try { await window.Studio.ensureNsfwGate(); }
+      catch (error) { return; }
+      if (window.STUDIO.confirmAdultDownload) {
+        var confirm = await Swal.fire({
+          icon: "warning",
+          title: T("hub.confirm_adult_download_title", "Download adult asset?"),
+          text: T("hub.confirm_adult_download_text", "This will save adult content on this computer."),
+          showCancelButton: true,
+          confirmButtonText: T("common.yes", "Yes"),
+          cancelButtonText: T("common.cancel", "Cancel")
+        });
+        if (!confirm.isConfirmed) return;
+      }
+    }
+    var button = byId("download-url");
+    setBusy(button, true);
+    message("");
+    try {
+      var data = await window.Studio.apiFetch("POST", window.STUDIO.urls.hubDownloads, {
+        url: url,
+        asset_type: byId("download-type").value,
+        name: byId("download-name").value,
+        license: byId("download-license").value,
+        adult: adult
+      });
+      message(ESC(T("hub.queue_download_started", "Download queued.")) + " · " + ESC(data.job ? (data.job.display_name || data.job.filename || data.job.id) : ""), "success");
+      byId("download-url-input").value = "";
+      byId("download-name").value = "";
+      byId("download-license").value = "";
+      byId("download-adult").checked = false;
+      await loadQueue();
+    } catch (error) {
+      message(ESC(error.message), "danger");
+    } finally {
+      setBusy(button, false);
+    }
+  }
+
+  function queueStatusLabel(status) {
+    return T("hub.status_" + status, status);
+  }
+
+  function queueJobHtml(job) {
+    var status = job.status || "queued";
+    var badgeClass = {
+      done: "text-bg-success",
+      error: "text-bg-danger",
+      canceled: "text-bg-secondary",
+      paused: "text-bg-warning",
+      interrupted: "text-bg-warning",
+      queued: "text-bg-info",
+      downloading: "text-bg-info",
+      cancelling: "text-bg-info",
+      canceling: "text-bg-info"
+    }[status] || "text-bg-secondary";
+    var total = Number(job.bytes_total || 0);
+    var done = Number(job.bytes_done || 0);
+    var progress = job.progress;
+    if (progress === null || progress === undefined) {
+      progress = total > 0 ? Math.min(100, done * 100 / total) : (status === "done" ? 100 : 0);
+    }
+    progress = Math.max(0, Math.min(100, Number(progress)));
+    var title = job.asset_name || job.display_name || job.filename || job.id;
+    var bytes = window.Studio.formatBytes(done) + (total ? " / " + window.Studio.formatBytes(total) : "");
+    var actions = "";
+    if (job.can_pause) actions += '<button class="btn btn-sm btn-outline-warning" type="button" data-queue-action="pause" data-job-id="' + ESC(job.id) + '" title="' + ESC(T("hub.pause", "Pause")) + '" aria-label="' + ESC(T("hub.pause", "Pause")) + '"><i class="bi bi-pause-fill"></i></button>';
+    if (job.can_resume) actions += '<button class="btn btn-sm btn-outline-success" type="button" data-queue-action="resume" data-job-id="' + ESC(job.id) + '" title="' + ESC(T("hub.resume", "Resume")) + '" aria-label="' + ESC(T("hub.resume", "Resume")) + '"><i class="bi bi-play-fill"></i></button>';
+    if (job.can_cancel) actions += '<button class="btn btn-sm btn-outline-danger" type="button" data-queue-action="cancel" data-job-id="' + ESC(job.id) + '" title="' + ESC(T("hub.cancel", "Cancel")) + '" aria-label="' + ESC(T("hub.cancel", "Cancel")) + '"><i class="bi bi-x-lg"></i></button>';
+    if (job.can_retry) actions += '<button class="btn btn-sm btn-outline-secondary" type="button" data-queue-action="retry" data-job-id="' + ESC(job.id) + '" title="' + ESC(T("hub.retry", "Retry")) + '" aria-label="' + ESC(T("hub.retry", "Retry")) + '"><i class="bi bi-arrow-clockwise"></i></button>';
+    var speed = job.speed_bps ? " · " + window.Studio.formatBytes(job.speed_bps) + "/s" : "";
+    return '<div class="border rounded p-2 queue-job" data-queue-job="' + ESC(job.id) + '">' +
+      '<div class="d-flex flex-wrap justify-content-between align-items-start gap-2">' +
+      '<div class="flex-grow-1"><div class="fw-semibold text-break">' + ESC(title) + '</div><div class="small text-body-secondary">' +
+      '<span class="badge ' + badgeClass + ' me-1">' + ESC(queueStatusLabel(status)) + "</span>" + ESC(bytes) + ESC(speed) + "</div></div>" +
+      '<div class="d-flex gap-1">' + actions + "</div></div>" +
+      '<div class="progress mt-2" role="progressbar" aria-label="' + ESC(title) + '" aria-valuenow="' + progress + '" aria-valuemin="0" aria-valuemax="100" style="height:6px"><div class="progress-bar ' + (status === "error" ? "bg-danger" : status === "paused" ? "bg-warning" : "bg-info") + '" style="width:' + progress + '%"></div></div>' +
+      (status === "error" && job.error ? '<div class="small text-danger mt-1">' + ESC(job.error) + "</div>" : "") +
+      "</div>";
+  }
+
+  function renderQueue(jobs) {
+    var list = byId("download-queue");
+    if (!list) return;
+    var visible = jobs.slice(0, 100);
+    list.innerHTML = visible.map(queueJobHtml).join("");
+    byId("queue-count").textContent = String(jobs.length);
+    byId("download-queue-empty").classList.toggle("d-none", jobs.length > 0);
+  }
+
+  async function loadQueue(showErrors) {
+    try {
+      var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.hubDownloads);
+      var jobs = data.jobs || [];
+      var completed = false;
+      var nextStatuses = {};
+      jobs.forEach(function (job) {
+        nextStatuses[job.id] = job.status;
+        if (job.status === "done" && previousQueueStatuses[job.id] !== "done") completed = true;
+      });
+      previousQueueStatuses = nextStatuses;
+      renderQueue(jobs);
+      if (completed) await loadAssets();
+    } catch (error) {
+      if (showErrors) message(ESC(error.message), "danger");
+    }
+  }
+
+  async function queueAction(action, jobId) {
+    if (!action || !jobId) return;
+    try {
+      var data = await window.Studio.apiFetch("POST", window.STUDIO.urls.hubDownloads + encodeURIComponent(jobId) + "/" + action + "/", {});
+      await loadQueue(true);
+      if (data.job && data.job.status === "done") await loadAssets();
+    } catch (error) {
+      message(ESC(error.message), "danger");
+      await loadQueue(false);
+    }
+  }
+
+  async function fetchRepository() {
+    var provider = byId("repo-provider").value;
+    var url = byId("repo-url").value.trim();
+    if (!url) {
+      message(ESC(T("hub.repository_url", "Repository HTTP(S) URL")), "warning");
+      return;
+    }
+    var button = byId("fetch-repository");
+    setBusy(button, true);
+    message(ESC(T("hub.repository_fetching", "Cloning/exporting repository…")), "info");
+    try {
+      var data = await window.Studio.apiFetch("POST", window.STUDIO.urls.hubRepo, {
+        provider: provider,
+        url: url,
+        revision: byId("repo-revision").value.trim(),
+        asset_type: byId("repo-asset-type").value,
+        name: byId("repo-name").value.trim(),
+        license: byId("repo-license").value.trim()
+      });
+      var label = T("hub.repository_done", "Repository imported.") +
+        " " + (data.created_count || 0) + " " + T("hub.repository_new", "new") +
+        ", " + (data.duplicate_count || 0) + " " + T("hub.repository_duplicates", "duplicates") +
+        ", " + (data.skipped_non_assets || 0) + " " + T("hub.repository_skipped", "non-asset files skipped") + ".";
+      var names = (data.imported || []).slice(0, 8).map(function (item) { return item.name; }).join(", ");
+      message(ESC(label) + (names ? "<div class='small text-body-secondary mt-1'>" + ESC(names) + "</div>" : ""), "success");
+      byId("repo-url").value = "";
+      byId("repo-revision").value = "";
+      byId("repo-name").value = "";
+      byId("repo-license").value = "";
+      await afterMutation();
+    } catch (error) {
+      message(ESC(error.message), "danger");
+    } finally {
+      setBusy(button, false);
+    }
+  }
+
+  async function registerLocalPath() {
+    var path = byId("local-path-input").value.trim();
+    if (!path) {
+      message(ESC(T("hub.local_path", "Local path")), "warning");
+      return;
+    }
+    var button = byId("register-local-path");
+    setBusy(button, true);
+    try {
+      var data = await window.Studio.apiFetch("POST", window.STUDIO.urls.hubLocal, {
+        path: path,
+        asset_type: byId("local-path-type").value,
+        name: byId("local-path-name").value
+      });
+      message(ESC(T("hub.local_path_registered", "Local file registered")) + (data.created ? "" : " · duplicate"), "success");
+      byId("local-path-input").value = "";
+      byId("local-path-name").value = "";
+      await afterMutation();
+    } catch (error) {
+      message(ESC(error.message), "danger");
+    } finally {
+      setBusy(button, false);
+    }
+  }
+
+  function renderSearchResults(data) {
+    var results = data.results || [];
+    var target = byId("provider-search-results");
+    var html = "";
+    if (data.warning) {
+      searchMessage(ESC(data.warning), "info");
+    }
+    if (data.adult_results_hidden) {
+      html += '<div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2 py-2"><span>' + ESC(T("hub.adult_hidden", "Adult results are hidden until the age gate is confirmed.")) + '</span><button class="btn btn-sm btn-outline-secondary" type="button" id="search-gate-button"><i class="bi bi-shield-check me-1"></i>' + ESC(T("hub.show_adult", "Show adult results")) + "</button></div>";
+    }
+    if (!results.length) {
+      html += '<div class="text-body-secondary">' + ESC(T("hub.no_results", "No results.")) + "</div>";
+    } else {
+      html += '<div class="d-flex flex-column gap-2">' + results.map(function (result) {
+        var meta = [result.type, result.creator].filter(Boolean).join(" · ");
+        return '<div class="provider-result">' +
+          '<div class="d-flex justify-content-between align-items-start gap-2">' +
+          '<div><a class="fw-semibold text-decoration-none" target="_blank" rel="noopener" href="' + ESC(result.url || "#") + '">' + ESC(result.title || "") + "</a>" +
+          '<div class="small text-body-secondary">' + ESC(meta) + "</div></div>" +
+          '<div class="text-nowrap">' + (result.adult ? '<span class="badge text-bg-danger">18+</span> ' : "") + '<span class="badge text-bg-secondary">' + ESC(result.source || "") + "</span></div></div>" +
+          (result.version ? '<div class="small mt-1">' + ESC(result.version) + "</div>" : "") +
+          (result.description ? '<div class="small text-body-secondary mt-1">' + ESC(result.description) + "</div>" : "") +
+          (result.files && result.files.length ? '<div class="small text-body-secondary mt-1">' + ESC(result.files.join(", ")) + "</div>" : "") +
+          "</div>";
+      }).join("") + "</div>";
+    }
+    target.innerHTML = html;
+    var gateButton = byId("search-gate-button");
+    if (gateButton) {
+      gateButton.addEventListener("click", function () {
+        window.Studio.ensureNsfwGate().then(function () {
+          runProviderSearch();
+        }).catch(function () {});
+      });
+    }
+  }
+
+  async function runProviderSearch() {
+    var provider = byId("provider-search").value;
+    var query = byId("provider-query").value.trim();
+    if (!query) {
+      searchMessage(ESC(T("hub.query", "Search")), "warning");
+      return;
+    }
+    var button = byId("provider-search-run");
+    setBusy(button, true);
+    searchMessage(ESC(T("hub.searching", "Searching…")), "info");
+    byId("provider-search-results").innerHTML = "";
+    try {
+      var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.hubSearch + "?provider=" + encodeURIComponent(provider) + "&q=" + encodeURIComponent(query) + "&limit=10");
+      if (!data.warning) searchMessage(data.total !== undefined ? (data.total + " · " + T("hub.results", "results")) : "", "info");
+      renderSearchResults(data);
+    } catch (error) {
+      searchMessage(ESC(error.message), "danger");
+    } finally {
+      setBusy(button, false);
+    }
+  }
+
+  async function previewAsset(assetId) {
+    if (!assetId) return;
+    var asset = assetMap[assetId];
+    if (!asset) return;
+    var flags = asset.content_flags || [];
+    var adult = flags.indexOf("nsfw") !== -1 || flags.indexOf("adult") !== -1;
+    if (adult && !window.STUDIO.nsfwAck) {
+      try { await window.Studio.ensureNsfwGate(); }
+      catch (error) { return; }
+      await loadAssets();
+    }
+    if (adult && window.STUDIO.warnBeforeOpen) {
+      var result = await Swal.fire({
+        icon: "warning",
+        title: T("hub.open_adult_title", "Open adult asset preview?"),
+        text: T("hub.open_adult_text", "The preview will be shown without blur."),
+        showCancelButton: true,
+        confirmButtonText: T("common.open", "Open"),
+        cancelButtonText: T("common.cancel", "Cancel")
+      });
+      if (!result.isConfirmed) return;
+    }
+    var imageUrl = "/api/assets/" + encodeURIComponent(assetId) + "/preview/";
+    if (window.Swal) {
+      Swal.fire({ imageUrl: imageUrl, imageAlt: "preview", showConfirmButton: false, showCloseButton: true, width: 760 });
+    }
+  }
+
+  function splitOverrideTags(value) {
+    var seen = {};
+    return String(value || "").split(/[,\n]/).map(function (part) { return part.trim(); }).filter(function (part) {
+      if (!part || seen[part]) return false;
+      seen[part] = true;
+      return true;
+    });
+  }
+
+  function assetProfileMessage(html, type) {
+    var target = byId("asset-profile-message");
+    if (!target) return;
+    target.innerHTML = html ? '<div class="alert alert-' + ESC(type || "info") + ' py-2 mb-0">' + html + "</div>" : "";
+  }
+
+  function assetProfileUrl(assetId) {
+    var template = (window.STUDIO.urls && window.STUDIO.urls.assetProfile) || "/api/assets/ASSET_ID/profile/";
+    return template.replace("ASSET_ID", encodeURIComponent(assetId));
+  }
+
+  function openAssetProfile(assetId) {
+    var asset = assetMap[assetId];
+    if (!asset) return;
+    if (asset.type !== "checkpoint") {
+      message(ESC(T("hub.checkpoint_profile_note", "Checkpoint profile overrides")), "warning");
+      return;
+    }
+    var modalEl = byId("asset-profile-modal");
+    if (!modalEl || !window.bootstrap) return;
+    profileAssetId = assetId;
+    var name = byId("asset-profile-name");
+    if (name) name.textContent = asset.name || asset.filename || "";
+    var overrides = asset.profile_overrides || {};
+    OVERRIDE_FIELDS.forEach(function (field) {
+      var checkbox = modalEl.querySelector('[data-override-enabled="' + field.key + '"]');
+      var input = modalEl.querySelector('[data-override-input="' + field.key + '"]');
+      if (!checkbox || !input) return;
+      var has = Object.prototype.hasOwnProperty.call(overrides, field.key);
+      var value = has ? overrides[field.key] : "";
+      if (Array.isArray(value)) value = value.join(", ");
+      if (value === null || value === undefined) value = "";
+      checkbox.checked = has;
+      input.value = String(value);
+      input.disabled = !has;
+    });
+    assetProfileMessage("");
+    window.bootstrap.Modal.getOrCreateInstance(modalEl).show();
+  }
+
+  function collectAssetOverrides() {
+    var modalEl = byId("asset-profile-modal");
+    var result = {};
+    OVERRIDE_FIELDS.forEach(function (field) {
+      var checkbox = modalEl.querySelector('[data-override-enabled="' + field.key + '"]');
+      var input = modalEl.querySelector('[data-override-input="' + field.key + '"]');
+      if (!checkbox || !checkbox.checked) return;
+      var raw = input ? String(input.value || "").trim() : "";
+      if (field.kind === "tags") {
+        result[field.key] = splitOverrideTags(raw);
+      } else if (field.kind === "int" || field.kind === "float") {
+        var number = Number(raw);
+        if (raw === "" || !Number.isFinite(number)) {
+          throw new Error(T("hub.checkpoint_profile_invalid", "Enter a valid value for:") + " " + T(field.labelKey, field.key));
+        }
+        if (field.kind === "int" && Math.round(number) !== number) {
+          throw new Error(T("hub.checkpoint_profile_invalid", "Enter a valid value for:") + " " + T(field.labelKey, field.key));
+        }
+        result[field.key] = field.kind === "int" ? Math.round(number) : number;
+      } else {
+        result[field.key] = raw;
+      }
+    });
+    if (result.weight_min !== undefined && result.weight_max !== undefined && result.weight_min >= result.weight_max) {
+      throw new Error(T("hub.checkpoint_profile_weight_error", "Min weight must be lower than max weight."));
+    }
+    return result;
+  }
+
+  async function saveAssetProfile(clear) {
+    if (!profileAssetId) return;
+    var modalEl = byId("asset-profile-modal");
+    var overrides = {};
+    if (clear) {
+      if (window.Swal) {
+        var confirm = await Swal.fire({
+          icon: "warning",
+          title: T("hub.checkpoint_profile_title", "Checkpoint profile overrides"),
+          text: T("hub.checkpoint_profile_clear_confirm", "Clear all profile overrides for this checkpoint?"),
+          showCancelButton: true,
+          confirmButtonText: T("common.yes", "Yes"),
+          cancelButtonText: T("common.cancel", "Cancel"),
+          confirmButtonColor: "#dc3545"
+        });
+        if (!confirm.isConfirmed) return;
+      }
+    } else {
+      try {
+        overrides = collectAssetOverrides();
+      } catch (error) {
+        assetProfileMessage(ESC(error.message), "danger");
+        return;
+      }
+    }
+    var saveButton = byId("save-asset-profile");
+    setBusy(saveButton, true);
+    try {
+      await window.Studio.apiFetch("PUT", assetProfileUrl(profileAssetId), { profile_overrides: overrides });
+      if (modalEl && window.bootstrap) window.bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+      await loadAssets();
+      profileAssetId = null;
+      message(ESC(T(clear ? "hub.checkpoint_profile_cleared" : "hub.checkpoint_profile_saved", "Checkpoint overrides saved.")), "success");
+    } catch (error) {
+      assetProfileMessage(ESC(error.message), "danger");
+    } finally {
+      setBusy(saveButton, false);
+    }
+  }
+
+  async function handleDelete(assetId) {
+    var result = await Swal.fire({
+      icon: "warning",
+      title: ESC(T("hub.delete_asset", "Delete asset entry?")),
+      html: ESC(T("hub.delete_asset_text", "Removes the catalog entry. The file stays on disk unless you choose to delete it.")),
+      showCancelButton: true,
+      confirmButtonText: T("common.delete", "Delete"),
+      cancelButtonText: T("common.cancel", "Cancel"),
+      confirmButtonColor: "#dc3545"
+    });
+    if (!result.isConfirmed) return;
+    try {
+      await window.Studio.apiFetch("DELETE", "/api/assets/" + encodeURIComponent(assetId) + "/");
+      await afterMutation();
+    } catch (error) {
+      message(ESC(error.message), "danger");
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    loadAssets();
+    var upload = byId("upload-asset");
+    if (upload) upload.addEventListener("click", uploadAsset);
+    var download = byId("download-url");
+    if (download) download.addEventListener("click", downloadUrl);
+    var local = byId("register-local-path");
+    if (local) local.addEventListener("click", registerLocalPath);
+    var search = byId("provider-search-run");
+    if (search) search.addEventListener("click", runProviderSearch);
+    var repo = byId("fetch-repository");
+    if (repo) repo.addEventListener("click", fetchRepository);
+    var refresh = byId("refresh-assets");
+    if (refresh) refresh.addEventListener("click", loadAssets);
+    var refreshQueue = byId("refresh-queue");
+    if (refreshQueue) refreshQueue.addEventListener("click", function () { loadQueue(true); });
+    var queueList = byId("download-queue");
+    if (queueList) queueList.addEventListener("click", function (event) {
+      var button = event.target.closest ? event.target.closest("[data-queue-action]") : null;
+      if (!button) return;
+      queueAction(button.getAttribute("data-queue-action"), button.getAttribute("data-job-id"));
+    });
+    loadQueue(false);
+    window.setInterval(function () { loadQueue(false); }, 1500);
+    var saveProfile = byId("save-asset-profile");
+    if (saveProfile) saveProfile.addEventListener("click", function () { saveAssetProfile(false); });
+    var clearProfile = byId("clear-asset-profile");
+    if (clearProfile) clearProfile.addEventListener("click", function () { saveAssetProfile(true); });
+    var profileModal = byId("asset-profile-modal");
+    if (profileModal) profileModal.addEventListener("change", function (event) {
+      var checkbox = event.target.closest ? event.target.closest("[data-override-enabled]") : null;
+      if (!checkbox) return;
+      var key = checkbox.getAttribute("data-override-enabled");
+      var input = profileModal.querySelector('[data-override-input="' + key + '"]');
+      if (input) input.disabled = !checkbox.checked;
+    });
+    var tbody = byId("assets-table-body");
+    if (tbody) tbody.addEventListener("click", function (event) {
+      var profileButton = event.target.closest ? event.target.closest("[data-profile-asset]") : null;
+      if (profileButton) {
+        openAssetProfile(profileButton.getAttribute("data-profile-asset"));
+        return;
+      }
+      var deleteButton = event.target.closest ? event.target.closest("[data-delete-asset]") : null;
+      if (deleteButton) {
+        handleDelete(deleteButton.getAttribute("data-delete-asset"));
+        return;
+      }
+      var previewButton = event.target.closest ? event.target.closest("[data-preview-asset]") : null;
+      if (previewButton) previewAsset(previewButton.getAttribute("data-preview-asset"));
+    });
+  });
+})();

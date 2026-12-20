@@ -1,0 +1,586 @@
+"""Project -> prompt compiler.
+
+The compiler is deterministic: given the same project, profiles and interface
+it returns the same prompt, negative prompt and diagnostics.  It never calls a
+diffusion runtime and never writes to the catalog.
+"""
+
+from __future__ import annotations
+
+import re
+from copy import deepcopy
+
+from .assets import find_checkpoint_asset
+from .parser import estimate_tokens, normalise_tag, split_top_level
+from .profile_overrides import apply_profile_overrides
+from .profiles import PROFILE_MAP, get_interface, get_profile, profile_defaults
+from .safety import is_sexual_content, validate_safety
+from .taxonomy import CATEGORY_MAP, CATEGORY_ORDER, OPTION_MAP, get_category, get_option
+
+WEIGHT_PATTERN = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
+
+
+def _diag(diagnostics: list[dict], severity: str, code: str, message: str) -> None:
+    diagnostics.append({"severity": severity, "code": code, "message": message})
+
+
+def _weight(project: dict, key: str, options: list[str] | None = None) -> float:
+    weights = project.get("weights") or {}
+    if not isinstance(weights, dict):
+        return 1.0
+    candidates = [key] + (options or [])
+    for candidate in candidates:
+        value = weights.get(candidate)
+        if value is None:
+            continue
+        try:
+            weight = float(value)
+        except (TypeError, ValueError):
+            continue
+        if WEIGHT_PATTERN.match(str(value)) or isinstance(value, (int, float)):
+            return max(0.0, min(4.0, weight))
+    return 1.0
+
+
+def _clamp_weight(profile: dict, requested: float, diagnostics: list[dict], label: str) -> float:
+    if not profile.get("supports_weights"):
+        if abs(requested - 1.0) > 0.001:
+            _diag(
+                diagnostics,
+                "warning",
+                "weight_unsupported",
+                f"{label}: el perfil {profile.get('label', profile.get('id'))} no admite pesos; se usa 1.0.",
+            )
+        return 1.0
+    low = float(profile.get("weight_min", 0.5))
+    high = float(profile.get("weight_max", 1.6))
+    effective = max(low, min(high, requested))
+    if abs(effective - requested) > 0.001:
+        _diag(
+            diagnostics,
+            "warning",
+            "weight_clamped",
+            f"{label}: peso {requested:g} recortado al rango {low:g}–{high:g} del perfil; efectivo {effective:g}.",
+        )
+    return effective
+
+
+def _option_weight(project: dict, option_id: str, scope: str, character_id: str | None) -> float:
+    if scope == "scene":
+        return _weight(project, f"scene:{option_id}", [option_id])
+    return _weight(project, f"char:{character_id}:{option_id}", [f"character:{character_id}:{option_id}", option_id])
+
+
+def _format_weighted(token: str, weight: float) -> str:
+    if abs(weight - 1.0) < 0.001:
+        return token
+    return f"({token}:{weight:g})"
+
+
+def _dedupe(tags: list[str]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for tag in tags:
+        key = normalise_tag(tag)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        result.append(tag.strip())
+    return result
+
+
+def _gender_counts(characters: list[dict]) -> tuple[list[str], list[dict]]:
+    counts = {"female": 0, "male": 0, "other": 0}
+    for character in characters:
+        gender = str(character.get("gender") or "other").lower()
+        if gender not in counts:
+            gender = "other"
+        counts[gender] += 1
+    tags: list[str] = []
+    for gender, count in counts.items():
+        if count <= 0:
+            continue
+        if gender == "female":
+            tags.append("1girl" if count == 1 else f"{count}girls")
+        elif gender == "male":
+            tags.append("1boy" if count == 1 else f"{count}boys")
+        else:
+            tags.append("1other" if count == 1 else f"{count}others")
+    return tags, []
+
+
+def _subject_phrase(characters: list[dict]) -> str:
+    counts = {"female": 0, "male": 0, "other": 0}
+    for character in characters:
+        gender = str(character.get("gender") or "other").lower()
+        if gender not in counts:
+            gender = "other"
+        counts[gender] += 1
+    words = []
+    if counts["female"]:
+        words.append("a woman" if counts["female"] == 1 else f"{counts['female']} women")
+    if counts["male"]:
+        words.append("a man" if counts["male"] == 1 else f"{counts['male']} men")
+    if counts["other"]:
+        words.append("a person" if counts["other"] == 1 else f"{counts['other']} people")
+    return " and ".join(words)
+
+
+def _quality_mode(project: dict) -> str:
+    options = project.get("scene", {}).get("options") or []
+    quality_options = [
+        option_id
+        for option_id in options
+        if (OPTION_MAP.get(option_id) or {}).get("category") == "quality"
+    ]
+    if not quality_options:
+        return "high"
+    if "quality_low" in quality_options:
+        return "low"
+    if "quality_standard" in quality_options and "quality_high" not in quality_options:
+        return "standard"
+    return "high"
+
+
+def _quality_prompt(profile: dict, mode: str, dialect: str) -> list[str]:
+    if mode == "low":
+        return []
+    if dialect == "nl":
+        quality = profile.get("nl_quality", "")
+        if mode == "standard":
+            return []
+        return [quality] if quality else []
+    tags = list(profile.get("quality_tags", []) or [])
+    if mode == "standard":
+        return tags[:1]
+    return tags
+
+
+def _quality_option_category(category: dict) -> bool:
+    return category.get("special") == "quality"
+
+
+def _raw_tokens(value: str) -> list[str]:
+    return split_top_level(value or "")
+
+
+def _ordered_scene_options(project: dict) -> list[str]:
+    options = list(project.get("scene", {}).get("options") or [])
+    return sorted(
+        options,
+        key=lambda option_id: (
+            CATEGORY_ORDER.get((OPTION_MAP.get(option_id) or {}).get("category"), 999),
+            options.index(option_id),
+        ),
+    )
+
+
+def _compile_tags(project: dict, profile: dict, diagnostics: list[dict]) -> tuple[list[dict], list[str]]:
+    """Return ordered blocks of tags and the negative tags."""
+    blocks: list[dict] = []
+    quality_mode = _quality_mode(project)
+    quality_tags = _quality_prompt(profile, quality_mode, "tags")
+    if quality_tags:
+        blocks.append({"id": "quality", "tags": quality_tags})
+
+    characters = project.get("characters") or []
+    count_tags, _ = _gender_counts(characters)
+    if count_tags:
+        blocks.append({"id": "counts", "tags": count_tags})
+
+    supported_weights = bool(profile.get("supports_weights"))
+    for character in characters:
+        character_id = str(character.get("id") or character.get("name") or "character")
+        name = character.get("name") or character_id
+        identity = _raw_tokens(str(character.get("identity") or ""))
+        char_blocks: list[dict] = []
+        for category_id, category in CATEGORY_MAP.items():
+            if category.get("scope") != "character":
+                continue
+            if _quality_option_category(category):
+                continue
+            for option_id in character.get("options") or []:
+                option = OPTION_MAP.get(option_id)
+                if not option or option.get("category") != category_id:
+                    continue
+                requested = _option_weight(project, option_id, "character", character_id)
+                effective = _clamp_weight(profile, requested, diagnostics, f"{name} / {option.get('id')}")
+                for tag in option.get("tags") or []:
+                    if supported_weights:
+                        char_blocks.append({"tag": _format_weighted(tag, effective)})
+                    else:
+                        char_blocks.append({"tag": tag})
+        raw = _raw_tokens(str(character.get("raw_tags") or ""))
+        if identity or char_blocks or raw:
+            blocks.append(
+                {
+                    "id": f"character:{character_id}",
+                    "tags": identity + [item["tag"] for item in char_blocks] + raw,
+                }
+            )
+
+    scene = project.get("scene") or {}
+    scene_blocks: list[dict] = []
+    for option_id in _ordered_scene_options(project):
+        option = OPTION_MAP.get(option_id)
+        if not option:
+            _diag(diagnostics, "warning", "unknown_option", f"Opción de escena desconocida: {option_id}")
+            continue
+        category = CATEGORY_MAP.get(option.get("category"))
+        if category and _quality_option_category(category):
+            continue
+        requested = _option_weight(project, option_id, "scene", None)
+        effective = _clamp_weight(profile, requested, diagnostics, f"Escena / {option.get('id')}")
+        for tag in option.get("tags") or []:
+            if supported_weights:
+                scene_blocks.append(_format_weighted(tag, effective))
+            else:
+                scene_blocks.append(tag)
+    raw_scene = _raw_tokens(str(project.get("raw_positive") or ""))
+    if scene_blocks or raw_scene:
+        blocks.append({"id": "scene", "tags": scene_blocks + raw_scene})
+
+    # LoRA/embedding references + triggers are appended to the prompt when the
+    # target profile supports that dialect.
+    recipe = project.get("recipe") or {}
+    has_tag_dialect = profile.get("dialect") in {"tags", "hybrid"} and profile.get("family") in {"sd15", "sdxl", "anima"}
+    if has_tag_dialect:
+        adapters: list[str] = []
+        triggers: list[str] = []
+        for item in recipe.get("loras") or []:
+            name = str(item.get("name") or "").strip()
+            if not name:
+                continue
+            try:
+                weight = max(0.0, min(2.0, float(item.get("weight", 1.0))))
+            except (TypeError, ValueError):
+                weight = 1.0
+            if name.lower().endswith(".safetensors"):
+                name = name[:-12]
+            references = f"<lora:{name}:{weight:g}>"
+            adapters.append(references)
+            for trigger in (item.get("trigger") or "").split(","):
+                trigger = trigger.strip()
+                if trigger:
+                    triggers.append(trigger)
+        for item in recipe.get("embeddings") or []:
+            name = str(item.get("name") or "").strip()
+            if not name:
+                continue
+            try:
+                weight = float(item.get("weight", 1.0))
+            except (TypeError, ValueError):
+                weight = 1.0
+            if abs(weight - 1.0) < 0.001:
+                adapters.append(f"embedding:{name}")
+            else:
+                adapters.append(f"(embedding:{name}:{weight:g})")
+        if triggers or adapters:
+            blocks.append({"id": "adapters", "tags": _dedupe(triggers) + adapters})
+
+    negative: list[str] = []
+    if profile.get("supports_negative"):
+        negative.extend(profile.get("negative_defaults", []) or [])
+        negative.extend(_raw_tokens(str(project.get("negative") or "")))
+        negative.extend(_raw_tokens(str(project.get("raw_negative") or "")))
+    return blocks, _dedupe(negative)
+
+
+def _compile_nl(project: dict, profile: dict, diagnostics: list[dict]) -> tuple[list[dict], list[str]]:
+    """Natural-language compilation for FLUX/Qwen/SD3."""
+    blocks: list[dict] = []
+    quality_mode = _quality_mode(project)
+    quality = _quality_prompt(profile, quality_mode, "nl")
+    if quality:
+        blocks.append({"id": "quality", "phrases": quality})
+
+    characters = project.get("characters") or []
+    if characters:
+        subject = _subject_phrase(characters)
+        if subject:
+            blocks.append({"id": "subjects", "phrases": [subject]})
+    for character in characters:
+        character_id = str(character.get("id") or character.get("name") or "character")
+        name = character.get("name") or character_id
+        phrases: list[str] = []
+        identity = str(character.get("identity") or "").strip()
+        if identity:
+            phrases.append(identity)
+        for category_id, category in CATEGORY_MAP.items():
+            if category.get("scope") != "character" or _quality_option_category(category):
+                continue
+            for option_id in character.get("options") or []:
+                option = OPTION_MAP.get(option_id)
+                if not option or option.get("category") != category_id:
+                    continue
+                requested = _option_weight(project, option_id, "character", character_id)
+                _clamp_weight(profile, requested, diagnostics, f"{name} / {option.get('id')}")
+                phrase = option.get("nl") or option.get("tags", [""])[0]
+                if phrase:
+                    phrases.append(str(phrase))
+        raw = str(character.get("raw_tags") or "").strip()
+        if raw:
+            phrases.extend(_raw_tokens(raw))
+        if phrases:
+            blocks.append({"id": f"character:{character_id}", "phrases": [", ".join(phrases)]})
+
+    scene_phrases: list[str] = []
+    scene = project.get("scene") or {}
+    for option_id in _ordered_scene_options(project):
+        option = OPTION_MAP.get(option_id)
+        if not option:
+            _diag(diagnostics, "warning", "unknown_option", f"Opción de escena desconocida: {option_id}")
+            continue
+        category = CATEGORY_MAP.get(option.get("category"))
+        if category and _quality_option_category(category):
+            continue
+        requested = _option_weight(project, option_id, "scene", None)
+        _clamp_weight(profile, requested, diagnostics, f"Escena / {option.get('id')}")
+        phrase = option.get("nl") or option.get("tags", [""])[0]
+        if phrase:
+            scene_phrases.append(str(phrase))
+    raw_scene = str(project.get("raw_positive") or "").strip()
+    if raw_scene:
+        scene_phrases.append(raw_scene)
+    if scene_phrases:
+        blocks.append({"id": "scene", "phrases": [", ".join(scene_phrases)]})
+
+    recipe = project.get("recipe") or {}
+    if recipe.get("loras") or recipe.get("embeddings"):
+        _diag(
+            diagnostics,
+            "warning",
+            "assets_not_emitted",
+            "El perfil de lenguaje natural no recibe referencias LoRA/embedding en el texto; están en la receta.",
+        )
+        triggers = []
+        for item in recipe.get("loras") or []:
+            for trigger in (item.get("trigger") or "").split(","):
+                if trigger.strip():
+                    triggers.append(trigger.strip())
+        if triggers:
+            blocks.append({"id": "triggers", "phrases": [", ".join(_dedupe(triggers))]})
+
+    negative: list[str] = []
+    if profile.get("supports_negative"):
+        negative.extend(profile.get("negative_defaults", []) or [])
+        negative.extend(_raw_tokens(str(project.get("negative") or "")))
+        negative.extend(_raw_tokens(str(project.get("raw_negative") or "")))
+    return blocks, _dedupe(negative)
+
+
+def _render_blocks(blocks: list[dict], dialect: str, *, use_break: bool, break_token: str) -> tuple[str, list[dict]]:
+    rendered_blocks: list[str] = []
+    for block in blocks:
+        tags = block.get("tags") or []
+        phrases = block.get("phrases") or []
+        if dialect == "nl":
+            text = ". ".join(phrases).strip()
+            if text and not text.endswith("."):
+                text += "."
+        else:
+            text = ", ".join(tags).strip()
+        if text:
+            rendered_blocks.append({"id": block.get("id", "block"), "text": text})
+    if use_break and break_token:
+        joined = f" {break_token} ".join(item["text"] for item in rendered_blocks)
+    else:
+        separator = " " if dialect == "nl" else ", "
+        joined = separator.join(item["text"] for item in rendered_blocks)
+    return joined.strip(), rendered_blocks
+
+
+def _token_report(prompt: str, profile: dict, segments: list[dict]) -> dict:
+    limit = int(profile.get("token_limit") or 77)
+    per_segment = [
+        {"id": item["id"], "estimated": estimate_tokens(item["text"]), "text": item["text"]}
+        for item in segments
+    ]
+    total = estimate_tokens(prompt)
+    return {
+        "estimated": total,
+        "limit": limit,
+        "over": total > limit,
+        "method": "estimación heurística (no tokenizer real)",
+        "per_segment": per_segment,
+    }
+
+
+def resolve_recipe(project: dict, profile_id: str | None = None) -> dict:
+    profile = get_profile(profile_id or project.get("profile") or "") or PROFILE_MAP["sdxl"]
+    recipe = dict(project.get("recipe") or {})
+    resolved = profile_defaults(profile["id"])
+    for key in ("sampler", "scheduler", "steps", "cfg", "width", "height", "checkpoint", "vae", "encoder", "seed", "upscaler", "adetailer", "controlnet"):
+        if key in recipe and recipe[key] not in (None, ""):
+            resolved[key] = recipe[key]
+        elif key not in resolved:
+            resolved[key] = recipe.get(key)
+    resolved["loras"] = [
+        {
+            "name": item.get("name", ""),
+            "weight": item.get("weight", 1.0),
+            "trigger": item.get("trigger", ""),
+            "kind": item.get("kind", "lora"),
+        }
+        for item in (recipe.get("loras") or [])
+        if isinstance(item, dict) and item.get("name")
+    ]
+    resolved["embeddings"] = [
+        {"name": item.get("name", ""), "weight": item.get("weight", 1.0)}
+        for item in (recipe.get("embeddings") or [])
+        if isinstance(item, dict) and item.get("name")
+    ]
+    resolved["profile"] = profile["id"]
+    return resolved
+
+
+def compile_project(
+    project: dict,
+    *,
+    interface_id: str | None = None,
+    language: str = "es",
+    preferences: dict | None = None,
+) -> dict:
+    diagnostics: list[dict] = []
+    prefs = preferences if isinstance(preferences, dict) else {}
+    token_warnings = bool(prefs.get("token_warnings", True))
+    auto_segment = bool(prefs.get("auto_segment", True))
+    profile_id = str(project.get("profile") or "sdxl")
+    profile = get_profile(profile_id)
+    if not profile:
+        profile = PROFILE_MAP["sdxl"]
+        _diag(diagnostics, "warning", "profile_fallback", f"Perfil desconocido '{profile_id}'; se usa SDXL.")
+    checkpoint_name = str((project.get("recipe") or {}).get("checkpoint") or "").strip()
+    checkpoint_asset = find_checkpoint_asset(checkpoint_name) if checkpoint_name else None
+    if checkpoint_asset and checkpoint_asset.get("profile_overrides"):
+        try:
+            profile = apply_profile_overrides(profile, checkpoint_asset.get("profile_overrides"))
+            _diag(
+                diagnostics,
+                "info",
+                "checkpoint_profile_applied",
+                f"Overrides de perfil del checkpoint '{checkpoint_asset.get('name') or checkpoint_asset.get('filename')}' aplicados.",
+            )
+        except ValueError as exc:
+            _diag(
+                diagnostics,
+                "warning",
+                "checkpoint_profile_invalid",
+                f"Overrides del checkpoint inválidos: {exc}. Se ignoran.",
+            )
+    try:
+        profile = apply_profile_overrides(profile, project.get("profile_overrides"))
+    except ValueError as exc:
+        _diag(
+            diagnostics,
+            "warning",
+            "profile_overrides_invalid",
+            f"Overrides de perfil del proyecto inválidos: {exc}. Se ignoran.",
+        )
+    interface = get_interface(interface_id or project.get("interface") or "a1111") or get_interface("a1111")
+    if interface is None:
+        interface = get_interface("a1111")
+    interface = dict(interface)
+
+    # Content safety is validated before any prompt text is returned.
+    safety_errors = validate_safety(project)
+    if safety_errors:
+        diagnostics.extend(safety_errors)
+        _diag(diagnostics, "error", "compile_blocked", "La compilación se bloqueó por la regla de contenido.")
+        return {
+            "blocked": True,
+            "profile": profile["id"],
+            "interface": interface["id"],
+            "positive": "",
+            "negative": "",
+            "segments": [],
+            "negative_segments": [],
+            "diagnostics": diagnostics,
+            "tokens": {"estimated": 0, "limit": int(profile.get("token_limit") or 77), "over": False, "per_segment": []},
+            "recipe": resolve_recipe(project, profile["id"]),
+        }
+
+    use_break = bool(project.get("use_break"))
+    if use_break and not (profile.get("supports_break") and interface.get("supports_break")):
+        _diag(
+            diagnostics,
+            "warning",
+            "break_unsupported",
+            f"El perfil {profile.get('label')} o la interfaz {interface.get('label')} no soportan BREAK; se unen los bloques.",
+        )
+        use_break = False
+    break_token = interface.get("break_token") or "BREAK"
+
+    dialect = profile.get("dialect", "tags")
+    if dialect == "nl":
+        blocks, negative_tags = _compile_nl(project, profile, diagnostics)
+        positive, rendered = _render_blocks(blocks, "nl", use_break=use_break, break_token=break_token)
+        neg_text = ". ".join(negative_tags).strip() if negative_tags else ""
+        if neg_text and not neg_text.endswith("."):
+            neg_text += "."
+    else:
+        blocks, negative_tags = _compile_tags(project, profile, diagnostics)
+        positive, rendered = _render_blocks(blocks, "tags", use_break=use_break, break_token=break_token)
+        neg_text = ", ".join(negative_tags)
+        if use_break and profile.get("supports_break"):
+            neg_blocks = []
+            defaults = profile.get("negative_defaults", []) or []
+            if defaults:
+                neg_blocks.append(", ".join(defaults))
+            authored = _dedupe(_raw_tokens(str(project.get("negative") or "")) + _raw_tokens(str(project.get("raw_negative") or "")))
+            if authored:
+                neg_blocks.append(", ".join(authored))
+            if neg_blocks:
+                neg_text = f" {break_token} ".join(neg_blocks)
+    negative_enabled = bool(profile.get("supports_negative"))
+    if not negative_enabled:
+        negative = ""
+        if project.get("negative") or project.get("raw_negative"):
+            _diag(diagnostics, "warning", "negative_unsupported", "El perfil destino no soporta prompt negativo; se conserva en el proyecto, no se emite.")
+    else:
+        negative = neg_text
+
+    token_report = _token_report(positive, profile, rendered)
+    if token_report["over"] and token_warnings:
+        if (
+            auto_segment
+            and profile.get("supports_break")
+            and interface.get("supports_break")
+            and not use_break
+        ):
+            _diag(
+                diagnostics,
+                "warning",
+                "token_over_limit",
+                "El prompt supera el presupuesto estimado. Considera reducir tags o activar BREAK; no se truncó en silencio.",
+            )
+        else:
+            _diag(
+                diagnostics,
+                "warning",
+                "token_over_limit",
+                "El prompt supera el presupuesto estimado del perfil; no se truncó en silencio.",
+            )
+    if token_warnings and negative:
+        neg_tokens = estimate_tokens(negative)
+        if neg_tokens > int(profile.get("token_limit") or 77) and profile.get("supports_break") and not use_break:
+            _diag(diagnostics, "warning", "negative_over_limit", "El prompt negativo supera el presupuesto estimado.")
+    if profile.get("supports_negative") and not negative and (project.get("negative") or profile.get("negative_defaults")):
+        _diag(diagnostics, "info", "negative_empty", "No hay prompt negativo final para este perfil.")
+
+    return {
+        "blocked": False,
+        "profile": profile["id"],
+        "profile_label": profile.get("label"),
+        "interface": interface["id"],
+        "interface_label": interface.get("label"),
+        "positive": positive,
+        "negative": negative,
+        "segments": rendered,
+        "negative_segments": [{"id": "negative", "text": negative}] if negative else [],
+        "diagnostics": diagnostics,
+        "tokens": token_report,
+        "negative_tokens": estimate_tokens(negative),
+        "recipe": resolve_recipe(project, profile["id"]),
+        "requires_age_gate": is_sexual_content(project),
+    }

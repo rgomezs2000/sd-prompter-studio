@@ -1,0 +1,102 @@
+"""Environment diagnostic for local and cloud installs."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import platform
+import uuid
+from pathlib import Path
+
+import django
+from django.conf import settings
+from django.core.management.base import BaseCommand
+
+from studio.services.hardware import hardware_report, low_memory_active
+from studio.services.reference_analysis import analysis_configured
+from studio.services.repositories import repository_tool_status
+from studio.services.settings_store import load_settings
+from studio.services.storage import ensure_dirs
+from studio.services.taxonomy import get_taxonomy_version
+
+
+class Command(BaseCommand):
+    help = "Comprueba el entorno de SD Prompter Studio (sin base de datos ni login)."
+
+    def add_arguments(self, parser):
+        parser.add_argument("--json", action="store_true", help="Salida JSON legible por máquina.")
+
+    def _data_dir_writable(self) -> bool:
+        try:
+            ensure_dirs()
+            probe = Path(settings.STUDIO_DATA_DIR) / f".studio-doctor-{uuid.uuid4().hex}.tmp"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+            return True
+        except OSError:
+            return False
+
+    def _report(self) -> dict:
+        prefs = load_settings()
+        optional = {
+            "Pillow": bool(importlib.util.find_spec("PIL")),
+            "requests": bool(importlib.util.find_spec("requests")),
+            "psutil": bool(importlib.util.find_spec("psutil")),
+            "Mercurial": bool(importlib.util.find_spec("mercurial")),
+            "WhiteNoise": bool(importlib.util.find_spec("whitenoise")),
+            "gunicorn": bool(importlib.util.find_spec("gunicorn")),
+        }
+        engines = [
+            str(config.get("ENGINE") or "")
+            for config in getattr(settings, "DATABASES", {}).values()
+            if isinstance(config, dict)
+        ]
+        real_engines = [engine for engine in engines if engine and engine != "django.db.backends.dummy"]
+        database = "none" if not real_engines else "configured"
+        return {
+            "app": "SD Prompter Studio",
+            "python": platform.python_version(),
+            "platform": platform.platform(),
+            "django": django.get_version(),
+            "database": database,
+            "login_required": False,
+            "data_dir": str(settings.STUDIO_DATA_DIR),
+            "data_dir_writable": self._data_dir_writable(),
+            "static_root": str(settings.STATIC_ROOT),
+            "static_root_exists": Path(settings.STATIC_ROOT).is_dir(),
+            "language": prefs.get("language"),
+            "low_memory_active": low_memory_active(prefs),
+            "vision_configured": analysis_configured(),
+            "taxonomy_version": get_taxonomy_version(),
+            "optional_modules": optional,
+            "repository_clients": repository_tool_status(),
+            "hardware": hardware_report(),
+        }
+
+    def handle(self, *args, **options):
+        report = self._report()
+        if options.get("json"):
+            self.stdout.write(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+            return
+        lines = [
+            "SD Prompter Studio — diagnóstico de entorno",
+            f"Python: {report['python']} · Django: {report['django']}",
+            f"Plataforma: {report['platform']}",
+            f"Base de datos: {report['database']} (esperado: none)",
+            f"Login: {'sí' if report['login_required'] else 'no'} (sin cuentas)",
+            f"Datos: {report['data_dir']} · escribible: {'sí' if report['data_dir_writable'] else 'no'}",
+            f"Static root: {report['static_root']} · existe: {'sí' if report['static_root_exists'] else 'no'}",
+            f"Idioma: {report['language']} · bajo consumo activo: {'sí' if report['low_memory_active'] else 'no'}",
+            f"VLM externo configurado: {'sí' if report['vision_configured'] else 'no'}",
+            f"Taxonomía: {report['taxonomy_version']}",
+            "Módulos opcionales: " + ", ".join(f"{name}={'sí' if present else 'no'}" for name, present in report["optional_modules"].items()),
+            "Clientes de repositorio:",
+        ]
+        for provider, info in report["repository_clients"].items():
+            lines.append(f"  - {info.get('label', provider)}: {'disponible' if info.get('available') else 'no disponible'} {info.get('version', '')}".rstrip())
+        ram = report["hardware"].get("ram", {})
+        if ram.get("total_gb") is not None:
+            lines.append(
+                f"RAM: {ram.get('total_gb')} GB total · {ram.get('available_gb')} GB disponibles · {ram.get('percent')}% en uso"
+            )
+        self.stdout.write("\n".join(lines))

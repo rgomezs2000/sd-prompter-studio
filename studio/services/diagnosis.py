@@ -1,0 +1,361 @@
+"""Deterministic, local image diagnostics.
+
+This is the 0.1 technical analyzer: integrity, dimensions, exposure/contrast,
+color casts, clipping, focus/noise heuristics and JPEG compression.  Heavier
+vision analyzers are optional workers and are not run inside the Django process.
+"""
+
+from __future__ import annotations
+
+import math
+import tempfile
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from statistics import mean
+
+from django.conf import settings
+from PIL import Image, ImageChops, ImageFile, ImageFilter, ImageStat, UnidentifiedImageError
+
+from .parser import parse_infotext
+from .storage import ensure_dirs, sanitize_filename, write_json
+
+# The operator explicitly asked to diagnose images; truncated files should be
+# reported as findings, not silently repaired.
+ImageFile.LOAD_TRUNCATED_IMAGES = False
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _finding(severity: str, code: str, title: str, cause: str, recommendation: str, *, confidence: str = "media") -> dict:
+    return {
+        "severity": severity,
+        "code": code,
+        "title": title,
+        "cause": cause,
+        "recommendation": recommendation,
+        "confidence": confidence,
+    }
+
+
+def _clipped_percent(rgb: Image.Image) -> float:
+    hist = rgb.histogram()
+    total = rgb.width * rgb.height * 3
+    if not total:
+        return 0.0
+    # Histogram has 256 buckets per channel, concatenated.
+    per_channel = []
+    for channel in range(3):
+        offset = channel * 256
+        per_channel.append(sum(hist[offset : offset + 3]) + sum(hist[offset + 253 : offset + 256]))
+    return 100.0 * sum(per_channel) / total
+
+
+def _analyse_image(image_path: Path) -> dict:
+    findings: list[dict] = []
+    metrics: dict = {}
+    technical: dict = {}
+    try:
+        with Image.open(image_path) as probe:
+            technical["format"] = probe.format or ""
+            technical["mode"] = probe.mode or ""
+            technical["width"], technical["height"] = probe.size
+            technical["frames"] = getattr(probe, "n_frames", 1)
+            technical["info_keys"] = sorted(str(key) for key in probe.info.keys())
+            raw_info = {str(key): str(value)[:4000] for key, value in probe.info.items() if key != "icc_profile"}
+            probe.verify()
+        with Image.open(image_path) as image:
+            image.load()
+            if image.mode in {"RGBA", "LA", "P"}:
+                pass
+            rgb = image.convert("RGB")
+            technical["has_alpha"] = "A" in image.getbands() or image.mode == "P"
+            width, height = rgb.size
+            if width * height > 4096 * 4096:
+                findings.append(
+                    _finding(
+                        "info",
+                        "large_image",
+                        "Imagen de gran tamaño",
+                        f"La imagen tiene {width}×{height} píxeles; el análisis se hace sobre una copia reducida.",
+                        "El diagnóstico puede ser menos preciso en detalles pequeños; revisa a resolución completa en tu visor.",
+                        confidence="alta",
+                    )
+                )
+            max_side = 1024
+            if max(width, height) > max_side:
+                ratio = max_side / max(width, height)
+                work = rgb.resize((max(1, int(width * ratio)), max(1, int(height * ratio))), Image.Resampling.LANCZOS)
+            else:
+                work = rgb.copy()
+            stat = ImageStat.Stat(work)
+            means = stat.mean
+            stddevs = stat.stddev
+            gray = work.convert("L")
+            gray_stat = ImageStat.Stat(gray)
+            luminance = float(gray_stat.mean[0])
+            contrast = float(gray_stat.stddev[0])
+            saturation = mean(means) - luminance
+            if max(means) - min(means) > 25:
+                findings.append(
+                    _finding(
+                        "warning",
+                        "color_cast",
+                        "Posible dominante de color",
+                        f"Las medias RGB son {tuple(round(value, 1) for value in means)}; un canal domina sobre los otros.",
+                        "Revisa el balance de blancos, la iluminación o la paleta. Si es intencional, ignora el aviso.",
+                        confidence="media",
+                    )
+                )
+
+            if luminance < 28:
+                findings.append(
+                    _finding(
+                        "warning",
+                        "too_dark",
+                        "Imagen muy oscura",
+                        f"Luminancia media {luminance:.1f}/255.",
+                        "Prueba más luz, un CFG/guidance algo mayor o un prompt de iluminación; evita perder detalle en sombras.",
+                    )
+                )
+            elif luminance > 232:
+                findings.append(
+                    _finding(
+                        "warning",
+                        "too_bright",
+                        "Imagen sobreexpuesta",
+                        f"Luminancia media {luminance:.1f}/255.",
+                        "Baja la exposición o la intensidad de la luz; revisa si el VAE o el postprocesado lavaron las luces.",
+                    )
+                )
+            if contrast < 16:
+                findings.append(
+                    _finding(
+                        "info",
+                        "low_contrast",
+                        "Contraste bajo",
+                        f"Desviación estándar de luminancia {contrast:.1f}.",
+                        "Puede ser un estilo intencional; si buscabas volumen, agrega iluminación direccional o mayor contraste.",
+                    )
+                )
+
+            clipped = _clipped_percent(work)
+            if clipped > 12:
+                findings.append(
+                    _finding(
+                        "warning",
+                        "clipping",
+                        "Posible recorte de altas luces/sombras",
+                        f"Alrededor del {clipped:.1f}% de los píxeles están en valores extremos.",
+                        "Ajusta exposición, contraste o el postprocesado; si usas un upscaler, prueba con menos sharpen.",
+                    )
+                )
+
+            edge = gray.filter(ImageFilter.FIND_EDGES)
+            edge_std = float(ImageStat.Stat(edge).stddev[0])
+            metrics["edge_std"] = round(edge_std, 2)
+            if edge_std < 7:
+                findings.append(
+                    _finding(
+                        "warning",
+                        "blurry",
+                        "Enfoque bajo (posible blur)",
+                        f"Energía de bordes muy baja ({edge_std:.1f}). Puede deberse a blur, movimiento o pérdida de detalle.",
+                        "Prueba un sampler con más pasos, ajusta denoise si usas img2img, revisa el upscaler y evita pesos excesivos de tags de estilo.",
+                        confidence="baja",
+                    )
+                )
+            elif edge_std > 95:
+                findings.append(
+                    _finding(
+                        "info",
+                        "high_edge_energy",
+                        "Bordes muy energéticos / posible sobreenfoque",
+                        f"Energía de bordes alta ({edge_std:.1f}); puede ser detalle real o sharpen/noise.",
+                        "Compara con una versión sin postprocesado; si hay halos, reduce sharpening o CFG.",
+                        confidence="baja",
+                    )
+                )
+
+            blurred = work.filter(ImageFilter.GaussianBlur(radius=2))
+            # ImageChops is used for the difference to keep this dependency-free.
+            diff_image = ImageChops.difference(work, blurred)
+            noise = float(ImageStat.Stat(diff_image).mean[0])
+            metrics["high_frequency_noise"] = round(noise, 2)
+            if noise > 22:
+                findings.append(
+                    _finding(
+                        "warning",
+                        "noise",
+                        "Ruido o artefactos de alta frecuencia",
+                        f"Diferencia media tras suavizado {noise:.1f}; puede ser grano, ruido de sampler o compresión.",
+                        "Prueba otro sampler/scheduler, más pasos o un upscaler distinto; revisa si el ruido aparece en zonas planas.",
+                        confidence="baja",
+                    )
+                )
+
+            if technical.get("format") == "JPEG":
+                quant = getattr(image, "quantization", None) or {}
+                if quant:
+                    averages = [mean(table) for table in quant.values() if table]
+                    avg_q = mean(averages) if averages else 0
+                    metrics["jpeg_quantization_mean"] = round(avg_q, 2)
+                    if avg_q > 18:
+                        findings.append(
+                            _finding(
+                                "warning",
+                                "jpeg_compression",
+                                "Compresión JPEG fuerte",
+                                f"Tablas de cuantización con media {avg_q:.1f}.",
+                                "Guarda en PNG o usa calidad JPEG más alta; la compresión puede ocultar o simular artefactos.",
+                            )
+                       )
+
+            small = work.resize((min(128, work.width), min(128, work.height)), Image.Resampling.BILINEAR)
+            colors = small.getcolors(maxcolors=128 * 128)
+            if colors is not None and len(colors) < 400:
+                findings.append(
+                    _finding(
+                        "info",
+                        "low_color_count",
+                        "Pocos colores únicos (posible banding/posterización)",
+                        f"La miniatura de análisis contiene {len(colors)} colores únicos.",
+                        "Si hay bandas en degradados, prueba un sampler con menos pasos agresivos, evita VAE defectuoso o revisa el postprocesado.",
+                        confidence="baja",
+                    )
+                )
+
+            a1111_settings = {}
+            if raw_info.get("parameters"):
+                parsed = parse_infotext(raw_info["parameters"])
+                a1111_settings = parsed.get("settings") or {}
+            technical["metrics"] = {
+                "mean": [round(value, 2) for value in means],
+                "stddev": [round(value, 2) for value in stddevs],
+                "luminance": round(luminance, 2),
+                "contrast": round(contrast, 2),
+                "saturation_proxy": round(float(saturation), 2),
+                "clipped_percent": round(clipped, 2),
+                "unique_colors_thumb": len(colors) if colors is not None else None,
+            }
+            technical["info"] = raw_info
+            technical["a1111_settings"] = a1111_settings
+            metrics.update(technical["metrics"])
+            technical["metrics"] = metrics
+
+    except UnidentifiedImageError:
+        findings.append(
+            _finding(
+                "error",
+                "unreadable",
+                "Archivo de imagen no reconocido",
+                "Pillow no pudo identificar el formato. Puede estar corrupto o no ser una imagen.",
+                "Vuelve a exportar desde el generador o abre el archivo en otro visor para confirmar que está íntegro.",
+                confidence="alta",
+            )
+        )
+        technical = {"error": "unidentified_image"}
+    except Exception as exc:  # noqa: BLE001 - report integrity problems instead of crashing
+        findings.append(
+            _finding(
+                "error",
+                "decode_error",
+                "No se pudo decodificar la imagen",
+                f"{type(exc).__name__}: {exc}",
+                "El archivo puede estar truncado o corrupto. Prueba con otra copia o vuelve a generarlo.",
+                confidence="alta",
+            )
+        )
+        technical = {"error": f"{type(exc).__name__}: {exc}"}
+
+    if not findings:
+        findings.append(
+            _finding(
+                "info",
+                "no_technical_findings",
+                "Sin hallazgos técnicos automáticos",
+                "Las pruebas incluidas no detectaron corrupción, exposición extrema ni problemas evidentes de foco/color.",
+                "El diagnóstico es técnico y heurístico; no garantiza ausencia de artefactos semánticos como manos o caras deformadas.",
+                confidence="baja",
+            )
+        )
+
+    return {
+        "technical": technical,
+        "findings": findings,
+        "summary": {
+            "errors": sum(1 for item in findings if item["severity"] == "error"),
+            "warnings": sum(1 for item in findings if item["severity"] == "warning"),
+            "info": sum(1 for item in findings if item["severity"] == "info"),
+        },
+    }
+
+
+def diagnose_image_file(path: Path, *, image_id: str | None = None, language: str = "es", recipe_hint: str = "") -> dict:
+    ensure_dirs()
+    image_id = image_id or uuid.uuid4().hex[:12]
+    report = _analyse_image(path)
+    technical = report.setdefault("technical", {})
+    hint_text = (recipe_hint or "").strip()
+    if hint_text:
+        parsed_hint = parse_infotext(hint_text)
+        technical["hint_text"] = hint_text[:4000]
+        technical["hint_settings"] = parsed_hint.get("settings") or {}
+    try:
+        file_size = path.stat().st_size
+    except OSError:
+        file_size = None
+    report.update(
+        {
+            "id": image_id,
+            "created_at": _now(),
+            "filename": path.name,
+            "image_file": path.name,
+            "file_size": file_size,
+            "language": language,
+            "limits": "Diagnóstico técnico local y heurístico; no repara ni regenera la imagen.",
+        }
+    )
+    write_json(settings.STUDIO_DIAGNOSTICS_DIR / f"{image_id}.json", report)
+    return report
+
+
+def save_uploaded_image(uploaded_file) -> tuple[str, Path]:
+    ensure_dirs()
+    image_id = uuid.uuid4().hex[:12]
+    filename = sanitize_filename(uploaded_file.name or "image.png")
+    target = settings.STUDIO_REFERENCE_DIR / f"{image_id}_{filename}"
+    with target.open("wb") as handle:
+        for chunk in uploaded_file.chunks():
+            handle.write(chunk)
+    return image_id, target
+
+
+def diagnose_upload(uploaded_file, *, language: str = "es", recipe_hint: str = "") -> dict:
+    image_id, path = save_uploaded_image(uploaded_file)
+    report = diagnose_image_file(path, image_id=image_id, language=language, recipe_hint=recipe_hint)
+    report["filename"] = sanitize_filename(uploaded_file.name or path.name)
+    report["saved_path"] = path.name
+    report["image_url"] = f"/api/diagnostics/{image_id}/image/"
+    write_json(settings.STUDIO_DIAGNOSTICS_DIR / f"{image_id}.json", report)
+    return report
+
+
+def get_diagnosis(image_id: str) -> dict | None:
+    import json
+
+    if not re_safe(image_id):
+        return None
+    path = settings.STUDIO_DIAGNOSTICS_DIR / f"{image_id}.json"
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def re_safe(value: str) -> bool:
+    return bool(value and all(ch.isalnum() or ch in "-_" for ch in value))

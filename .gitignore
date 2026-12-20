@@ -1,3 +1,9 @@
+# SD Prompter Studio local state (projects, assets, tokens, diagnostics)
+/data/
+/staticfiles/
+/.env
+.env.local
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
