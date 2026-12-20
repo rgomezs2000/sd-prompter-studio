@@ -351,6 +351,7 @@
     if (!results.length) {
       html += '<div class="text-body-secondary">' + ESC(T("hub.no_results", "No results.")) + "</div>";
     } else {
+      html += '<div class="small text-body-secondary mb-2">' + ESC(T("hub.provider_download_note", "Download uses the first compatible model file of the result (safetensors, ckpt, pt, bin…). The queue handles progress, pause and resume.")) + "</div>";
       html += '<div class="d-flex flex-column gap-2">' + results.map(function (result) {
         var meta = [result.type, result.creator].filter(Boolean).join(" · ");
         return '<div class="provider-result">' +
@@ -361,6 +362,7 @@
           (result.version ? '<div class="small mt-1">' + ESC(result.version) + "</div>" : "") +
           (result.description ? '<div class="small text-body-secondary mt-1">' + ESC(result.description) + "</div>" : "") +
           (result.files && result.files.length ? '<div class="small text-body-secondary mt-1">' + ESC(result.files.join(", ")) + "</div>" : "") +
+          '<div class="mt-2"><button class="btn btn-sm btn-accent" type="button" data-provider-download="' + ESC(result.id) + '" data-provider="' + ESC(data.provider) + '" data-title="' + ESC(result.title || "") + '" data-adult="' + (result.adult ? "1" : "0") + '"><i class="bi bi-download me-1"></i>' + ESC(T("hub.download_provider", "Download")) + "</button></div>" +
           "</div>";
       }).join("") + "</div>";
     }
@@ -390,6 +392,40 @@
       var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.hubSearch + "?provider=" + encodeURIComponent(provider) + "&q=" + encodeURIComponent(query) + "&limit=10");
       if (!data.warning) searchMessage(data.total !== undefined ? (data.total + " · " + T("hub.results", "results")) : "", "info");
       renderSearchResults(data);
+    } catch (error) {
+      searchMessage(ESC(error.message), "danger");
+    } finally {
+      setBusy(button, false);
+    }
+  }
+
+  async function providerDownloadFromSearch(button) {
+    var provider = button.getAttribute("data-provider");
+    var reference = button.getAttribute("data-provider-download");
+    var adult = button.getAttribute("data-adult") === "1";
+    if (adult && !window.STUDIO.nsfwAck) {
+      try { await window.Studio.ensureNsfwGate(); }
+      catch (error) { return; }
+    }
+    if (adult && window.STUDIO.confirmAdultDownload) {
+      var confirm = await Swal.fire({
+        icon: "warning",
+        title: T("hub.confirm_adult_download_title", "Download adult asset?"),
+        text: T("hub.confirm_adult_download_text", "This will save adult content on this computer."),
+        showCancelButton: true,
+        confirmButtonText: T("common.yes", "Yes"),
+        cancelButtonText: T("common.cancel", "Cancel"),
+        confirmButtonColor: "#dc3545"
+      });
+      if (!confirm.isConfirmed) return;
+    }
+    setBusy(button, true);
+    try {
+      await window.Studio.apiFetch("POST", window.STUDIO.urls.hubProviderDownload, { provider: provider, reference: reference });
+      if (window.Swal) {
+        Swal.fire({ toast: true, position: "top-end", icon: "success", title: T("hub.provider_download_queued", "Provider download queued."), showConfirmButton: false, timer: 2400 });
+      }
+      loadQueue(true);
     } catch (error) {
       searchMessage(ESC(error.message), "danger");
     } finally {
@@ -626,6 +662,11 @@
     if (local) local.addEventListener("click", registerLocalPath);
     var search = byId("provider-search-run");
     if (search) search.addEventListener("click", runProviderSearch);
+    var searchResults = byId("provider-search-results");
+    if (searchResults) searchResults.addEventListener("click", function (event) {
+      var button = event.target.closest ? event.target.closest("[data-provider-download]") : null;
+      if (button) providerDownloadFromSearch(button);
+    });
     var repo = byId("fetch-repository");
     if (repo) repo.addEventListener("click", fetchRepository);
     var refresh = byId("refresh-assets");

@@ -25,6 +25,7 @@ from .services.assets import (
     catalog_path,
     delete_asset,
     get_asset,
+    infer_asset_type,
     list_assets,
     load_catalog,
     preview_path,
@@ -39,7 +40,7 @@ from .services.diagnosis import diagnose_upload, get_diagnosis, re_safe
 from .services.download_manager import get_download_manager
 from .services.exporter import ExportBlockedError, export_project_zip
 from .services.hardware import hardware_report, low_memory_active
-from .services.hub import provider_list, register_local_path, search_provider, download_url
+from .services.hub import download_url, provider_list, register_local_path, resolve_provider_download, search_provider
 from .services.i18n import available_languages
 from .services.importers import extract_image_metadata, import_analysis
 from .services.pages import normalize_pages
@@ -853,6 +854,49 @@ def api_hub_download(request):
     if isinstance(result.get("asset"), dict):
         result["asset"] = public_asset(result["asset"])
     return JsonResponse({"ok": True, **result})
+
+
+@require_POST
+@json_api(("POST",))
+def api_hub_provider_download(request):
+    """Resolve a provider search result and enqueue it in the download queue."""
+    data = parse_json(request)
+    provider_id = str(data.get("provider") or "").strip()
+    reference = data.get("reference") or ""
+    resolved = resolve_provider_download(
+        provider_id,
+        reference,
+        file_index=int(data.get("file_index") or 0),
+        filename_hint=str(data.get("filename_hint") or ""),
+    )
+    if resolved.get("adult") and not nsfw_ack_valid(request):
+        return api_error(
+            "Se requiere la puerta de edad para descargar contenido marcado como adulto.",
+            403,
+            code="nsfw_gate_required",
+        )
+    asset_type = str(data.get("asset_type") or "").strip()
+    if not asset_type:
+        asset_type = infer_asset_type(str(resolved.get("filename") or ""))
+    job = get_download_manager().enqueue(
+        str(resolved.get("url") or ""),
+        asset_type=asset_type,
+        display_name=str(data.get("name") or resolved.get("display_name") or ""),
+        license=str(data.get("license") or resolved.get("license") or ""),
+        adult=bool(resolved.get("adult")),
+    )
+    return JsonResponse(
+        {
+            "ok": True,
+            "job": job,
+            "resolved": {
+                key: value
+                for key, value in resolved.items()
+                if key not in {"url"}
+            },
+        },
+        status=201,
+    )
 
 
 @require_http_methods(["GET", "POST"])

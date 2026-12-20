@@ -11,7 +11,8 @@ import time
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from urllib.parse import quote
 
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -30,6 +31,8 @@ from .services.download_manager import (
     reset_download_manager,
 )
 from .services.exporter import export_project_zip
+from .services.hub import _open_download as hub_open_download
+from .services.hub import resolve_provider_download
 from .services.pages import compile_page_plan
 from .services.parser import parse_prompt
 from .services.repositories import (
@@ -38,7 +41,7 @@ from .services.repositories import (
     repository_tool_status,
 )
 from .services.safety import DISCLAIMER_VERSION, NSFW_COOKIE, validate_safety
-from .services.settings_store import save_settings
+from .services.settings_store import save_provider_secrets, save_settings
 from .services.storage import ensure_dirs, new_project, read_json, write_json
 from .services.taxonomy import reset_taxonomy
 
@@ -1357,6 +1360,199 @@ class DownloadQueueWorkerModeTests(StudioTestBase):
         self.assertEqual(listed[0]["status"], "done", listed)
         asset = get_asset(listed[0]["asset_id"])
         self.assertEqual(asset_path(asset).read_bytes(), data)
+
+
+class HubProviderDownloadTests(StudioTestBase):
+    def _response(self, payload=None, *, status=200):
+        response = Mock()
+        response.status_code = status
+        response.headers = {}
+        response.json.return_value = payload if payload is not None else {}
+        if status >= 400:
+            response.raise_for_status.side_effect = Exception(f"HTTP {status}")
+        return response
+
+    def test_civitai_resolve_uses_first_version_file_and_flags_adult(self):
+        payload = {
+            "name": "Cool Model",
+            "nsfw": True,
+            "modelVersions": [
+                {
+                    "name": "v1",
+                    "files": [
+                        {"name": "cool.safetensors", "downloadUrl": "https://civitai.com/api/download/models/1?token=a"},
+                        {"name": "cool2.safetensors", "downloadUrl": "https://civitai.com/api/download/models/2"},
+                    ],
+                }
+            ],
+        }
+        with patch("studio.services.hub.requests.get", return_value=self._response(payload)):
+            resolved = resolve_provider_download("civitai", {"id": "123"})
+        self.assertEqual(resolved["url"], "https://civitai.com/api/download/models/1?token=a")
+        self.assertTrue(resolved["adult"])
+        self.assertEqual(resolved["filename"], "cool.safetensors")
+        self.assertIn("Cool Model", resolved["display_name"])
+        with patch("studio.services.hub.requests.get", return_value=self._response(payload)):
+            second = resolve_provider_download("civitai", "123", file_index=1)
+        self.assertEqual(second["url"], "https://civitai.com/api/download/models/2")
+
+    def test_civitai_without_download_url_raises_clear_error(self):
+        payload = {"name": "M", "nsfw": False, "modelVersions": [{"name": "v", "files": [{"name": "m.safetensors", "downloadUrl": ""}]}]}
+        with patch("studio.services.hub.requests.get", return_value=self._response(payload)):
+            with self.assertRaisesRegex(ValueError, "API key"):
+                resolve_provider_download("civitai", "1")
+
+    def test_huggingface_resolve_picks_model_file_license_and_token(self):
+        save_provider_secrets({"huggingface_token": "hf_test"})
+        payload = {
+            "id": "org/repo",
+            "siblings": [{"rfilename": "config.json"}, {"rfilename": "sub/model.safetensors"}],
+            "cardData": {"license": "openrail++"},
+            "tags": ["diffusers"],
+        }
+        with patch("studio.services.hub.requests.get", return_value=self._response(payload)) as getter:
+            resolved = resolve_provider_download("huggingface", "org/repo")
+        expected_url = f"https://huggingface.co/org/repo/resolve/main/{quote('sub/model.safetensors', safe='')}"
+        self.assertEqual(resolved["url"], expected_url)
+        self.assertEqual(resolved["filename"], "model.safetensors")
+        self.assertEqual(resolved["license"], "openrail++")
+        self.assertFalse(resolved["adult"])
+        headers = getter.call_args.kwargs.get("headers") or {}
+        self.assertEqual(headers.get("Authorization"), "Bearer hf_test")
+
+    def test_huggingface_without_model_files_raises(self):
+        payload = {"id": "org/repo", "siblings": [{"rfilename": "config.json"}], "cardData": {}}
+        with patch("studio.services.hub.requests.get", return_value=self._response(payload)):
+            with self.assertRaisesRegex(ValueError, "reconocibles"):
+                resolve_provider_download("huggingface", "org/repo")
+
+    def test_github_resolve_picks_release_model_asset_and_license(self):
+        releases = [
+            {"assets": [{"name": "notes.md", "url": "https://api.github.com/repos/o/r/releases/assets/9"}]},
+            {"assets": [{"name": "v2.safetensors", "url": "https://api.github.com/repos/o/r/releases/assets/42"}]},
+        ]
+        repo = {"license": {"spdx_id": "MIT"}}
+
+        def fake_get(url, **kwargs):
+            if "/releases" in url:
+                return self._response(releases)
+            return self._response(repo)
+
+        with patch("studio.services.hub.requests.get", side_effect=fake_get):
+            resolved = resolve_provider_download("github", "org/repo")
+        self.assertEqual(resolved["url"], "https://api.github.com/repos/o/r/releases/assets/42")
+        self.assertEqual(resolved["filename"], "v2.safetensors")
+        self.assertEqual(resolved["license"], "MIT")
+        self.assertFalse(resolved["adult"])
+
+    def test_github_resolve_hint_selects_named_asset(self):
+        releases = [
+            {
+                "assets": [
+                    {"name": "v1.safetensors", "url": "https://api.github.com/repos/o/r/releases/assets/1"},
+                    {"name": "v2-fp16.safetensors", "url": "https://api.github.com/repos/o/r/releases/assets/2"},
+                ]
+            }
+        ]
+
+        def fake_get(url, **kwargs):
+            if "/releases" in url:
+                return self._response(releases)
+            return self._response({"license": {"spdx_id": "Apache-2.0"}})
+
+        with patch("studio.services.hub.requests.get", side_effect=fake_get):
+            resolved = resolve_provider_download("github", "org/repo", filename_hint="fp16")
+        self.assertEqual(resolved["url"], "https://api.github.com/repos/o/r/releases/assets/2")
+
+    def test_internetarchive_resolve_picks_model_file_and_license(self):
+        payload = {
+            "metadata": {"title": "Archive Model", "licenseurl": "https://creativecommons.org/licenses/by/4.0/"},
+            "files": [
+                {"name": "item_files.xml"},
+                {"name": "item_meta.xml"},
+                {"name": "weights/model.safetensors"},
+            ],
+        }
+        with patch("studio.services.hub.requests.get", return_value=self._response(payload)):
+            resolved = resolve_provider_download("internetarchive", "arch-id")
+        self.assertEqual(
+            resolved["url"],
+            f"https://archive.org/download/arch-id/{quote('weights/model.safetensors', safe='')}",
+        )
+        self.assertEqual(resolved["filename"], "model.safetensors")
+        self.assertEqual(resolved["license"], "https://creativecommons.org/licenses/by/4.0/")
+
+    def test_open_download_attaches_provider_auth_and_accept(self):
+        save_provider_secrets({"huggingface_token": "hf_test", "github_token": "gh_test"})
+        stream = Mock()
+        stream.status_code = 200
+        stream.headers = {"Content-Type": "application/octet-stream"}
+        stream.url = "https://huggingface.co/org/repo/resolve/main/model.safetensors"
+
+        def iter_content(chunk_size=65536):
+            return iter([b"data"])
+
+        stream.iter_content = iter_content
+        with patch("studio.services.hub._validate_download_url", return_value=None), patch(
+            "studio.services.hub.requests.get", return_value=stream
+        ) as getter:
+            response = hub_open_download("https://huggingface.co/org/repo/resolve/main/model.safetensors", headers={"Range": "bytes=0-"})
+            self.assertIs(response, stream)
+            headers = getter.call_args.kwargs.get("headers") or {}
+            self.assertEqual(headers.get("Authorization"), "Bearer hf_test")
+            self.assertEqual(headers.get("Range"), "bytes=0-")
+            stream2 = Mock()
+            stream2.status_code = 200
+            stream2.headers = {}
+            stream2.url = "https://api.github.com/repos/o/r/releases/assets/1"
+            stream2.iter_content = iter_content
+            getter.return_value = stream2
+            response2 = hub_open_download("https://api.github.com/repos/o/r/releases/assets/1")
+            self.assertIs(response2, stream2)
+            headers2 = getter.call_args.kwargs.get("headers") or {}
+            self.assertEqual(headers2.get("Authorization"), "Bearer gh_test")
+            self.assertEqual(headers2.get("Accept"), "application/octet-stream")
+
+    def test_provider_download_endpoint_enqueues_and_completes(self):
+        payload = {
+            "id": "org/repo",
+            "siblings": [{"rfilename": "model.safetensors"}],
+            "cardData": {"license": "apache-2.0"},
+            "tags": [],
+        }
+        data = b"p" * (48 * 1024)
+        store = _FakeDownloadStore(data, filename="model.safetensors")
+        self.addCleanup(reset_download_manager)
+        with patch("studio.services.hub.requests.get", return_value=self._response(payload)), patch(
+            "studio.services.download_manager._validate_download_url", return_value=None
+        ), patch("studio.services.download_manager._open_download", side_effect=store.open):
+            response = self.post_json(
+                "/api/hub/provider-download/",
+                {"provider": "huggingface", "reference": "org/repo"},
+            )
+            self.assertEqual(response.status_code, 201, response.content)
+            self.assertEqual(response.json()["resolved"]["license"], "apache-2.0")
+            job_id = response.json()["job"]["id"]
+            manager = get_download_manager()
+            finished = manager.wait_for_job(job_id, timeout=15)
+        self.assertEqual(finished["status"], "done", finished)
+        asset = get_asset(finished["asset_id"])
+        self.assertEqual(asset["provider"], "huggingface")
+        self.assertEqual(asset["license"], "apache-2.0")
+
+    def test_provider_download_endpoint_adult_requires_gate(self):
+        payload = {
+            "name": "NSFW Model",
+            "nsfw": True,
+            "modelVersions": [{"name": "v", "files": [{"name": "m.safetensors", "downloadUrl": "https://civitai.com/api/download/models/7"}]}],
+        }
+        with patch("studio.services.hub.requests.get", return_value=self._response(payload)):
+            blocked = self.post_json(
+                "/api/hub/provider-download/",
+                {"provider": "civitai", "reference": "7"},
+            )
+        self.assertEqual(blocked.status_code, 403)
+        self.assertEqual(blocked.json()["code"], "nsfw_gate_required")
 
 
 class TaxonomyTests(StudioTestBase):

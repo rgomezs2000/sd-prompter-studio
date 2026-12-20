@@ -48,6 +48,7 @@ urlpatterns = [
     # Hub / assets
     path("api/hub/providers/", api_views.api_hub_providers, name="api_hub_providers"),
     path("api/hub/search/", api_views.api_hub_search, name="api_hub_search"),
+    path("api/hub/provider-download/", api_views.api_hub_provider_download, name="api_hub_provider_download"),
     path("api/hub/download/", api_views.api_hub_download, name="api_hub_download"),
     path("api/hub/downloads/", api_views.api_downloads, name="api_hub_downloads"),
     path("api/hub/downloads/<str:job_id>/", api_views.api_download_detail, name="api_hub_download_detail"),

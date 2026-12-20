@@ -12,7 +12,7 @@ import ipaddress
 import re
 import socket
 from pathlib import Path
-from urllib.parse import unquote, urljoin, urlparse
+from urllib.parse import quote, unquote, urljoin, urlparse
 
 import requests
 from django.conf import settings
@@ -368,6 +368,206 @@ def search_provider(provider_id: str, query: str, limit: int = 10) -> dict:
     }
 
 
+# --- Provider API download resolution ---------------------------------------
+# Resolves a search result (or a provider id) into an authorized direct
+# download URL plus metadata, using official APIs only.  The URL is then
+# downloaded by the resumable queue, which re-validates every hop.
+
+MODEL_FILE_SUFFIXES = (".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf", ".onnx", ".sft", ".pkl")
+
+
+def _pick_model_file(names: list[str], hint: str = "") -> str:
+    candidates = [str(name) for name in names if name]
+    if not candidates:
+        return ""
+    hint_lower = (hint or "").strip().lower()
+    if hint_lower:
+        matches = [name for name in candidates if hint_lower in name.lower()]
+        if matches:
+            return matches[0]
+    model_files = [name for name in candidates if name.lower().endswith(MODEL_FILE_SUFFIXES)]
+    return model_files[0] if model_files else ""
+
+
+def _reference_id(reference) -> tuple[str, str]:
+    if isinstance(reference, dict):
+        return str(reference.get("id") or ""), str(reference.get("title") or "")
+    return str(reference or "").strip(), ""
+
+
+def resolve_provider_download(provider_id: str, reference, *, file_index: int = 0, filename_hint: str = "") -> dict:
+    """Resolve a provider search result into a downloadable file.
+
+    Returns ``{provider, url, filename, display_name, license, adult}``.  The
+    caller is responsible for the NSFW gate and for enqueueing the URL.
+    """
+    provider = PROVIDER_MAP.get(provider_id)
+    if not provider:
+        raise ValueError("Proveedor desconocido.")
+    if not provider.get("search"):
+        raise ValueError(
+            "Este proveedor no tiene descarga API integrada en esta fase. Usa un enlace autorizado o un archivo local."
+        )
+    ref_id, _title = _reference_id(reference)
+    if not ref_id:
+        raise ValueError("Referencia del proveedor requerida.")
+    if provider_id == "civitai":
+        return _resolve_civitai(ref_id, int(file_index or 0))
+    if provider_id == "huggingface":
+        return _resolve_huggingface(ref_id, filename_hint)
+    if provider_id == "github":
+        return _resolve_github(ref_id, filename_hint)
+    if provider_id == "internetarchive":
+        return _resolve_internetarchive(ref_id, filename_hint)
+    raise ValueError("Resolución de descarga no disponible para este proveedor.")
+
+
+def _resolve_civitai(model_id: str, file_index: int) -> dict:
+    response = requests.get(
+        f"https://civitai.com/api/v1/models/{quote(model_id, safe='')}",
+        headers=_api_headers("civitai"),
+        timeout=_requests_timeout(),
+    )
+    response.raise_for_status()
+    model = response.json()
+    versions = model.get("modelVersions") or []
+    if not versions:
+        raise ValueError("El modelo de CivitAI no tiene versiones publicadas.")
+    version = versions[0]
+    files = version.get("files") or []
+    if not files:
+        raise ValueError("La versión de CivitAI no tiene archivos descargables.")
+    index = max(0, min(file_index, len(files) - 1))
+    selected = files[index]
+    download = str(selected.get("downloadUrl") or "").strip()
+    if not download:
+        raise ValueError(
+            "CivitAI no entrega la URL de descarga para este archivo; puede requerir tu API key en Configuración o acceso a esa versión."
+        )
+    return {
+        "provider": "civitai",
+        "url": download,
+        "filename": str(selected.get("name") or ""),
+        "display_name": f"{model.get('name', '')} — {version.get('name', '')}".strip(" —"),
+        "license": "",
+        "adult": bool(model.get("nsfw")),
+    }
+
+
+def _resolve_huggingface(repo_id: str, filename_hint: str) -> dict:
+    response = requests.get(
+        f"https://huggingface.co/api/models/{quote(repo_id, safe='')}",
+        headers=_api_headers("huggingface"),
+        timeout=_requests_timeout(),
+    )
+    response.raise_for_status()
+    payload = response.json()
+    siblings = payload.get("siblings") or []
+    names = [str(item.get("rfilename") or "") for item in siblings if item.get("rfilename")]
+    chosen = _pick_model_file(names, filename_hint)
+    if not chosen:
+        raise ValueError("El repositorio no tiene archivos de modelo reconocibles (safetensors, ckpt, pt, bin, gguf…).")
+    card = payload.get("cardData") or {}
+    license_value = ""
+    if isinstance(card.get("license"), str):
+        license_value = card["license"]
+    elif isinstance(card.get("license"), list):
+        license_value = ", ".join(str(item) for item in card["license"])
+    adult = any(str(tag).lower() in {"nsfw", "not-for-all-audiences"} for tag in (payload.get("tags") or []))
+    return {
+        "provider": "huggingface",
+        "url": f"https://huggingface.co/{repo_id}/resolve/main/{quote(chosen, safe='')}",
+        "filename": Path(chosen).name,
+        "display_name": f"{repo_id} · {chosen}",
+        "license": license_value,
+        "adult": adult,
+    }
+
+
+def _resolve_github(full_name: str, filename_hint: str) -> dict:
+    full_name = full_name.strip().strip("/")
+    if "/" not in full_name:
+        raise ValueError("Referencia de GitHub inválida; usa el formato propietario/repositorio.")
+    headers = _api_headers("github")
+    headers["Accept"] = "application/vnd.github+json"
+    response = requests.get(
+        f"https://api.github.com/repos/{quote(full_name, safe='/')}/releases",
+        params={"per_page": 10},
+        headers=headers,
+        timeout=_requests_timeout(),
+    )
+    response.raise_for_status()
+    releases = response.json()
+    if not isinstance(releases, list) or not releases:
+        raise ValueError("El repositorio no tiene releases con assets; usa una URL directa autorizada.")
+    picked = None
+    for release in releases:
+        assets = release.get("assets") or []
+        if not assets:
+            continue
+        if filename_hint:
+            for asset in assets:
+                if (filename_hint or "").strip().lower() in str(asset.get("name") or "").lower():
+                    picked = asset
+                    break
+        if picked is None:
+            chosen_name = _pick_model_file([str(asset.get("name") or "") for asset in assets], "")
+            for asset in assets:
+                if chosen_name and asset.get("name") == chosen_name:
+                    picked = asset
+                    break
+        if picked is not None:
+            break
+    if not picked:
+        raise ValueError("No se encontró un archivo de modelo en los releases del repositorio.")
+    asset_url = str(picked.get("url") or "").strip()
+    if not asset_url:
+        raise ValueError("El asset de GitHub no tiene URL de descarga.")
+    repo_license = ""
+    try:
+        repo_response = requests.get(
+            f"https://api.github.com/repos/{quote(full_name, safe='/')}",
+            headers=headers,
+            timeout=_requests_timeout(),
+        )
+        if repo_response.ok:
+            repo_license = str((repo_response.json().get("license") or {}).get("spdx_id") or "")
+    except requests.RequestException:
+        pass
+    return {
+        "provider": "github",
+        "url": asset_url,
+        "filename": str(picked.get("name") or ""),
+        "display_name": f"{full_name} · {picked.get('name')}",
+        "license": repo_license,
+        "adult": False,
+    }
+
+
+def _resolve_internetarchive(identifier: str, filename_hint: str) -> dict:
+    response = requests.get(
+        f"https://archive.org/metadata/{quote(identifier, safe='')}",
+        headers=_api_headers("internetarchive"),
+        timeout=_requests_timeout(),
+    )
+    response.raise_for_status()
+    payload = response.json()
+    files = payload.get("files") or []
+    names = [str(item.get("name") or "") for item in files]
+    chosen = _pick_model_file(names, filename_hint)
+    if not chosen:
+        raise ValueError("El item de Internet Archive no tiene archivos de modelo reconocibles.")
+    metadata = payload.get("metadata") or {}
+    return {
+        "provider": "internetarchive",
+        "url": f"https://archive.org/download/{quote(identifier, safe='')}/{quote(chosen, safe='')}",
+        "filename": Path(chosen).name,
+        "display_name": f"{metadata.get('title') or identifier} · {chosen}",
+        "license": str(metadata.get("licenseurl") or ""),
+        "adult": False,
+    }
+
+
 def _validate_download_url(url: str) -> None:
     parsed = urlparse(url or "")
     if parsed.scheme not in {"http", "https"}:
@@ -399,12 +599,22 @@ def _open_download(url: str, headers: dict | None = None):
     Requests follows redirects by default; for a local tool that can be exposed
     on a network we validate each hop to avoid an SSRF redirect to localhost or
     a private address.  Extra headers are used by the resumable download queue
-    (Range / If-Range / If-None-Match).
+    (Range / If-Range / If-None-Match).  Provider credentials configured by the
+    operator are attached automatically for CivitAI, Hugging Face and GitHub
+    downloads (including GitHub API asset downloads, which need an octet-stream
+    Accept header).
     """
     current = url
     for _ in range(6):
         _validate_download_url(current)
         request_headers = {"User-Agent": USER_AGENT}
+        provider_id = provider_for_url(current)
+        if provider_id in {"civitai", "huggingface", "github"}:
+            provider_headers = _api_headers(provider_id)
+            parsed = urlparse(current)
+            if provider_id == "github" and parsed.hostname == "api.github.com" and "/assets/" in parsed.path:
+                provider_headers["Accept"] = "application/octet-stream"
+            request_headers.update(provider_headers)
         if headers:
             request_headers.update(headers)
         response = requests.get(
