@@ -83,6 +83,22 @@ def _depth_model_path() -> Path:
     return Path(settings.STUDIO_CONFIG_DIR) / "depth_model.onnx"
 
 
+def _pose_model_path() -> Path:
+    configured = str(os.environ.get("STUDIO_POSE_MODEL") or "").strip()
+    if configured:
+        return Path(configured)
+    return Path(settings.STUDIO_CONFIG_DIR) / "pose_model.onnx"
+
+
+def pose_backend() -> str:
+    """Return the pose backend in use: ``onnx``, ``mediapipe`` or ``""``."""
+    if _module_available("onnxruntime") and _module_available("numpy") and _pose_model_path().is_file():
+        return "onnx"
+    if _module_available("mediapipe") and _module_available("numpy"):
+        return "mediapipe"
+    return ""
+
+
 def optional_guide_info(kind: str) -> dict[str, Any]:
     if kind == "depth":
         return {
@@ -97,7 +113,9 @@ def optional_guide_info(kind: str) -> dict[str, Any]:
         return {
             "kind": "pose",
             "packages": ["mediapipe", "numpy"],
-            "model": "MediaPipe Pose (incluido en el extra mediapipe)",
+            "model": "MediaPipe Pose (extra mediapipe) o un modelo ONNX de mapa de pose (STUDIO_POSE_MODEL / data/config/pose_model.onnx con onnxruntime+numpy)",
+            "model_path": str(_pose_model_path()),
+            "backend": pose_backend(),
             "ram": "8 GB+ recomendados",
             "worker": "python manage.py studio_guide --kind pose --image <ruta> --output <png>",
         }
@@ -106,6 +124,8 @@ def optional_guide_info(kind: str) -> dict[str, Any]:
 
 def _optional_available(kind: str) -> bool:
     info = optional_guide_info(kind)
+    if kind == "pose":
+        return bool(pose_backend())
     if not all(_module_available(package) for package in info["packages"]):
         return False
     if kind == "depth" and not _depth_model_path().is_file():
@@ -140,6 +160,11 @@ def _optional_reason(kind: str) -> str:
         return (
             "Falta el modelo ONNX de profundidad: define STUDIO_DEPTH_MODEL o coloca "
             "depth_model.onnx en data/config. Consulta requirements-extra.txt."
+        )
+    if kind == "pose" and _pose_model_path().is_file() and not (_module_available("onnxruntime") and _module_available("numpy")):
+        return (
+            "El mapa de pose ONNX requiere onnxruntime y numpy (ver requirements-extra.txt); "
+            "alternativamente instala mediapipe."
         )
     return (
         f"El mapa de {kind} requiere los extras opcionales ({', '.join(info['packages'])}) "

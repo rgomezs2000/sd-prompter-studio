@@ -22,6 +22,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command, load_command_class
 from django.test import Client, SimpleTestCase, override_settings
 from PIL import Image
+import requests
 
 from .services.assets import asset_path, get_asset, load_catalog
 from .services.compiler import compile_project, resolve_recipe
@@ -568,6 +569,9 @@ class PagePlannerTests(StudioTestBase):
         self.assertIn("pages.json", names)
         self.assertIn("pages/page-01-panel-01.txt", names)
         self.assertIn("pages/page-01-panel-02.txt", names)
+        self.assertIn("pages/page-01.png", names)
+        png_bytes = archive.read("pages/page-01.png")
+        self.assertEqual(png_bytes[:8], b"\x89PNG\r\n\x1a\n")
         self.assertIn("pages/page-01-wireframe.svg", names)
         self.assertIn(b"<svg", archive.read("pages/page-01-wireframe.svg"))
         self.assertIn(b"blue hair", archive.read("pages/page-01-panel-01.txt"))
@@ -577,6 +581,7 @@ class PagePlannerTests(StudioTestBase):
         self.assertEqual(manifest["page_plan"]["panels"], 2)
         self.assertEqual(manifest["page_plan"]["prompts"], 2)
         self.assertEqual(manifest["page_plan"]["wireframes"], 1)
+        self.assertEqual(manifest["page_plan"]["renders"], 1)
         self.assertEqual(len(saved["pages"]), 1)
 
     def test_blocked_panel_blocks_export(self):
@@ -2147,6 +2152,56 @@ class ComfyTemplateAndFeaturesTests(StudioTestBase):
         self.assertEqual(built["api"]["3"]["inputs"]["denoise"], 0.55)
         self.assertIn("Plantilla img2img", "\n".join(built["notes"]))
 
+    def test_operator_extensions_apply_only_to_api_when_enabled(self):
+        from .services.comfy import build_comfyui_workflow
+
+        base = Path(settings.STUDIO_CONFIG_DIR)
+        extension = {
+            "extensions": [
+                {
+                    "name": "fake_detailer",
+                    "requires": "FakePack",
+                    "nodes": {
+                        "80": {
+                            "class_type": "FakeDetailer",
+                            "inputs": {"image": "__IMAGE__", "model": ["4", "0"], "cfg": 5},
+                        }
+                    },
+                    "image_output": {"node": "80", "slot": 0, "type": "IMAGE"},
+                }
+            ]
+        }
+        (base / "comfy_extensions.json").write_text(json.dumps(extension), encoding="utf-8")
+        project = self._project()
+        compiled = compile_project(project)
+        recipe = resolve_recipe(project)
+        disabled = build_comfyui_workflow(project, compiled, recipe)
+        self.assertNotIn("80", disabled["api"])
+        save_settings({"comfy_extensions_enabled": True})
+        self.assertContains(self.client.get("/settings/"), 'id="settings-comfy-extensions"')
+        enabled = build_comfyui_workflow(project, compiled, recipe)
+        self.assertIn("80", enabled["api"])
+        self.assertEqual(enabled["api"]["80"]["inputs"]["image"], ["8", 0])
+        self.assertEqual(enabled["api"]["9"]["inputs"]["images"], ["80", 0])
+        self.assertEqual(enabled["extensions"][0]["name"], "fake_detailer")
+        self.assertIn("Extensión ComfyUI aplicada", "\n".join(enabled["notes"]))
+        self.assertNotIn("FakeDetailer", {node["type"] for node in enabled["workflow"]["nodes"]})
+        features = {item["feature"]: item for item in enabled["features"]}
+        self.assertTrue(features["custom_extensions"]["supported"])
+        collision = {
+            "extensions": [
+                {
+                    "name": "collides",
+                    "nodes": {"8": {"class_type": "FakeDetailer", "inputs": {"image": "__IMAGE__"}}},
+                    "image_output": {"node": "8", "slot": 0, "type": "IMAGE"},
+                }
+            ]
+        }
+        (base / "comfy_extensions.json").write_text(json.dumps(collision), encoding="utf-8")
+        collided = build_comfyui_workflow(project, compiled, recipe)
+        self.assertEqual(collided["extensions"], [])
+        self.assertIn("colisión", "\n".join(collided["notes"]))
+
     def test_regional_template_builds_native_area_nodes(self):
         from .services.comfy import build_comfyui_workflow
 
@@ -2612,6 +2667,74 @@ class HubLinkAssistantTests(StudioTestBase):
         with self.assertRaises(ValueError):
             detect_link("ftp://example.com/file")
 
+    def test_discord_and_twitter_links_resolve_with_saved_tokens(self):
+        from .services.links import detect_link, resolve_link_via_api
+
+        discord_link = "https://discord.com/channels/111/222/333"
+        detection = detect_link(discord_link)
+        self.assertEqual(detection["api_resolver"], "discord")
+        twitter_link = "https://x.com/someone/status/987654321"
+        self.assertEqual(detect_link(twitter_link)["api_resolver"], "twitter")
+        self.assertEqual(detect_link("https://x.com/someone")["api_resolver"], "")
+        with self.assertRaises(ValueError):
+            resolve_link_via_api(discord_link)
+        save_provider_secrets({"discord_token": "bot-token", "twitter_token": "x-token"})
+        message_response = Mock(status_code=200)
+        message_response.raise_for_status.return_value = None
+        message_response.json.return_value = {
+            "attachments": [
+                {"filename": "readme.txt", "url": "https://cdn.discordapp.com/attachments/1/2/readme.txt"},
+                {"filename": "model.safetensors", "url": "https://cdn.discordapp.com/attachments/1/2/model.safetensors"},
+            ]
+        }
+        with patch("studio.services.links.requests.get", return_value=message_response) as fake_get:
+            resolved = resolve_link_via_api(discord_link)
+        self.assertEqual(resolved["provider"], "discord")
+        self.assertEqual(resolved["filename"], "model.safetensors")
+        self.assertIn("cdn.discordapp.com", resolved["url"])
+        self.assertEqual(fake_get.call_args.kwargs["headers"].get("Authorization"), "Bot bot-token")
+        tweet_response = Mock(status_code=200)
+        tweet_response.raise_for_status.return_value = None
+        tweet_response.json.return_value = {
+            "includes": {"media": [{"type": "photo", "url": "https://pbs.twimg.com/media/abc123.jpg"}]}
+        }
+        with patch("studio.services.links.requests.get", return_value=tweet_response) as fake_get:
+            resolved = resolve_link_via_api(twitter_link)
+        self.assertEqual(resolved["provider"], "twitter")
+        self.assertEqual(resolved["filename"], "abc123.jpg")
+        self.assertEqual(fake_get.call_args.kwargs["headers"].get("Authorization"), "Bearer x-token")
+        denied = Mock(status_code=401)
+        with patch("studio.services.links.requests.get", return_value=denied):
+            with self.assertRaises(ValueError):
+                resolve_link_via_api(discord_link)
+
+    def test_discord_resolve_endpoint_enqueues(self):
+        resolved = {
+            "provider": "discord",
+            "url": "https://cdn.discordapp.com/attachments/1/2/model.safetensors",
+            "filename": "model.safetensors",
+            "display_name": "Discord · model.safetensors",
+            "license": "",
+            "adult": False,
+        }
+        manager = Mock()
+        manager.enqueue.return_value = {"id": "dl_1", "display_name": "Discord · model.safetensors"}
+        with patch("studio.api_views.resolve_link_via_api", return_value=resolved), patch(
+            "studio.api_views.get_download_manager", return_value=manager
+        ):
+            response = self.post_json(
+                "/api/hub/link/resolve/",
+                {"url": "https://discord.com/channels/1/2/3", "asset_type": "checkpoint"},
+            )
+        self.assertEqual(response.status_code, 201, response.content)
+        payload = response.json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["job"]["id"], "dl_1")
+        self.assertNotIn("url", payload["resolved"])
+        enqueued = manager.enqueue.call_args
+        self.assertEqual(enqueued.args[0], resolved["url"])
+        self.assertEqual(enqueued.kwargs["asset_type"], "checkpoint")
+
     def test_hub_link_api_and_ui(self):
         response = self.client.get("/api/hub/link/?url=" + quote("https://mega.nz/file/abc", safe=""))
         self.assertEqual(response.status_code, 200, response.content)
@@ -2691,6 +2814,45 @@ class SettingsTokenManagerTests(StudioTestBase):
         settings_js = Path(settings.BASE_DIR, "studio", "static", "studio", "settings.js").read_text(encoding="utf-8")
         for marker in ("token_defs", "data-token-clear", "data-token-toggle", "providerSecretClear", "settings.token_group_"):
             self.assertIn(marker, settings_js)
+
+
+class ProviderRateLimitAndLicenseTests(StudioTestBase):
+    def test_provider_rate_limit_sets_cooldown(self):
+        from .services import hub
+
+        hub._RATE_LIMITS.clear()
+        response = Mock(status_code=429)
+        response.raise_for_status.side_effect = requests.HTTPError(response=response)
+        with patch("studio.services.hub.requests.get", return_value=response):
+            with self.assertRaises(ValueError) as context:
+                hub.search_provider("github", "model")
+        self.assertIn("429", str(context.exception))
+        with patch("studio.services.hub.requests.get") as fake_get:
+            with self.assertRaises(ValueError) as context:
+                hub.search_provider("github", "model")
+        fake_get.assert_not_called()
+        self.assertIn("espera", str(context.exception))
+        hub._RATE_LIMITS.clear()
+
+    def test_export_manifest_includes_asset_license_report(self):
+        upload = SimpleUploadedFile("licensed.safetensors", b"licensed-model", content_type="application/octet-stream")
+        response = self.client.post(
+            "/api/hub/upload/",
+            {"file": upload, "asset_type": "checkpoint", "name": "licensed.safetensors", "license": "MIT"},
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        project = self.create_project(profile="sdxl_illustrious")
+        project["recipe"] = {"checkpoint": "licensed.safetensors"}
+        saved = self.put_json(f"/api/projects/{project['id']}/", project)
+        self.assertEqual(saved.status_code, 200, saved.content)
+        export = self.client.get(f"/api/projects/{project['id']}/export/")
+        self.assertEqual(export.status_code, 200, export.content)
+        archive = zipfile.ZipFile(io.BytesIO(export.content))
+        manifest = json.loads(archive.read("manifest.json"))
+        self.assertTrue(manifest["licenses"])
+        entry = manifest["licenses"][0]
+        self.assertEqual(entry["asset"], "licensed.safetensors")
+        self.assertEqual(entry["license"], "MIT")
 
 
 class SemanticDiagnosisTests(StudioTestBase):
@@ -2813,6 +2975,25 @@ class ReleaseToolingTests(StudioTestBase):
         kinds = [item["kind"] for item in data["analyzers"]["guides"]["guides"]]
         self.assertEqual(kinds, ["edges", "depth", "pose"])
 
+    def test_queue_worker_lock_prevents_two_workers(self):
+        from .management.commands.studio_queue_worker import (
+            _acquire_worker_lock,
+            _lock_path,
+            _release_worker_lock,
+        )
+
+        path = _lock_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"pid": 424242}), encoding="utf-8")
+        with patch("studio.management.commands.studio_queue_worker._pid_alive", return_value=True):
+            with self.assertRaises(RuntimeError):
+                _acquire_worker_lock()
+        with patch("studio.management.commands.studio_queue_worker._pid_alive", return_value=False):
+            acquired = _acquire_worker_lock()
+        self.assertEqual(json.loads(acquired.read_text(encoding="utf-8"))["pid"], os.getpid())
+        _release_worker_lock(acquired)
+        self.assertFalse(acquired.exists())
+
     def test_deployment_scripts_and_compose_files_exist(self):
         base = Path(settings.BASE_DIR)
         for name in (
@@ -2888,6 +3069,8 @@ class AccessibilityShortcutTests(StudioTestBase):
         project_js = Path(settings.BASE_DIR, "studio", "static", "studio", "project.js").read_text(encoding="utf-8")
         self.assertIn("shortcuts-modal", studio_js)
         self.assertIn('event.key === "?"', studio_js)
+        self.assertIn("enhanceModals", studio_js)
+        self.assertIn("shown.bs.modal", studio_js)
         self.assertIn("openTagBank()", project_js)
         self.assertIn('event.key.toLowerCase() === "k"', project_js)
         for language in ("es", "en"):
@@ -3606,6 +3789,25 @@ class GuideBackendTests(StudioTestBase):
             with self.assertRaises(ValueError) as context:
                 guides.build_guide("pose", b"img")
         self.assertIn("pose humana", str(context.exception))
+
+    def test_pose_onnx_backend_detection(self):
+        from .services import guides
+
+        base = Path(settings.STUDIO_CONFIG_DIR)
+        (base / "pose_model.onnx").write_bytes(b"fake-pose")
+        with patch("studio.services.guides._module_available", side_effect=lambda name: name in {"onnxruntime", "numpy"}):
+            by_kind = {item["kind"]: item for item in guides.guide_availability()["guides"]}
+        self.assertTrue(by_kind["pose"]["available"])
+        self.assertEqual(by_kind["pose"]["backend"], "onnx")
+        (base / "pose_model.onnx").unlink()
+        with patch("studio.services.guides._module_available", side_effect=lambda name: name in {"onnxruntime", "numpy"}):
+            by_kind = {item["kind"]: item for item in guides.guide_availability()["guides"]}
+        self.assertFalse(by_kind["pose"]["available"])
+        self.assertIn("requirements-extra.txt", by_kind["pose"]["reason"])
+        with patch("studio.services.guides._module_available", side_effect=lambda name: name in {"mediapipe", "numpy"}):
+            by_kind = {item["kind"]: item for item in guides.guide_availability()["guides"]}
+        self.assertTrue(by_kind["pose"]["available"])
+        self.assertEqual(by_kind["pose"]["backend"], "mediapipe")
 
     def test_run_depth_maps_values_to_grayscale_image(self):
         from .services import guides_runtime

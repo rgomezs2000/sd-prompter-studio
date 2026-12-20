@@ -31,7 +31,7 @@ class Command(BaseCommand):
         parser.add_argument("--image", help="Ruta a la imagen de entrada.")
         parser.add_argument("--output", help="Ruta del PNG de salida.")
         parser.add_argument("--check", action="store_true", help="Solo informa la disponibilidad (JSON).")
-        parser.add_argument("--size", type=int, default=DEFAULT_DEPTH_SIZE, help="Tamaño de entrada para el modelo de profundidad.")
+        parser.add_argument("--size", type=int, default=DEFAULT_DEPTH_SIZE, help="Tamaño de entrada del modelo (profundidad/pose ONNX).")
         parser.add_argument("--invert", action="store_true", help="Invertir el mapa de profundidad (modelos con profundidad métrica).")
 
     def handle(self, *args, **options):
@@ -56,7 +56,11 @@ class Command(BaseCommand):
                     invert=bool(options.get("invert")),
                 )
             else:
-                result = run_pose(image_path.read_bytes())
+                result = run_pose(
+                    image_path.read_bytes(),
+                    size=int(options.get("size") or DEFAULT_DEPTH_SIZE),
+                    invert=bool(options.get("invert")),
+                )
         except ValueError as exc:
             raise CommandError(str(exc)) from exc
         Path(output).write_bytes(result)

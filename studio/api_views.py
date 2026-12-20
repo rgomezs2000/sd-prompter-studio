@@ -43,7 +43,7 @@ from .services.guides import build_guide, guide_availability
 from .services.hardware import hardware_report, low_memory_active
 from .services.hardware_matrix import matrix_report
 from .services.booru import booru_status, search_danbooru_tags
-from .services.links import detect_link
+from .services.links import detect_link, resolve_link_via_api
 from .services.negatives import negative_presets
 from .services.recipe_import import parse_recipe_import
 from .services.hub import download_url, provider_list, register_local_path, resolve_provider_download, search_provider
@@ -315,6 +315,32 @@ def api_negative_presets(request):
 def api_hub_link(request):
     url = request.GET.get("url") or ""
     return JsonResponse({"ok": True, "url": url, **detect_link(url)})
+
+
+@require_POST
+@json_api(("POST",))
+def api_hub_link_resolve(request):
+    data = parse_json(request)
+    url = str(data.get("url") or "").strip()
+    if not url:
+        raise ValueError("Pega un enlace de Discord o X/Twitter para resolverlo.")
+    resolved = resolve_link_via_api(url)
+    asset_type = str(data.get("asset_type") or "").strip() or infer_asset_type(str(resolved.get("filename") or ""))
+    job = get_download_manager().enqueue(
+        str(resolved.get("url") or ""),
+        asset_type=asset_type,
+        display_name=str(data.get("name") or resolved.get("display_name") or ""),
+        license=str(data.get("license") or resolved.get("license") or ""),
+        adult=False,
+    )
+    return JsonResponse(
+        {
+            "ok": True,
+            "job": job,
+            "resolved": {key: value for key, value in resolved.items() if key != "url"},
+        },
+        status=201,
+    )
 
 
 @require_GET

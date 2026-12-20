@@ -316,8 +316,22 @@
     modalNode.removeAttribute("aria-hidden");
   }
 
+  function enhanceModals() {
+    document.querySelectorAll(".modal").forEach(function (modalNode) {
+      modalNode.addEventListener("shown.bs.modal", function () {
+        var target = modalNode.querySelector("[autofocus]") || modalNode.querySelector("input:not([type=hidden]), select, textarea");
+        if (target) target.focus();
+      });
+      modalNode.addEventListener("hidden.bs.modal", function (event) {
+        var trigger = event.relatedTarget;
+        if (trigger && typeof trigger.focus === "function") trigger.focus();
+      });
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     bindPromptTools(document);
+    enhanceModals();
     var languageSelect = document.getElementById("language-select");
     if (languageSelect) {
       languageSelect.addEventListener("change", function () { languageSelect.form.submit(); });

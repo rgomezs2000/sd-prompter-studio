@@ -246,6 +246,7 @@ def _normalise(values: dict) -> dict:
         "auto_segment",
         "token_warnings",
         "extreme_consent",
+        "comfy_extensions_enabled",
     ):
         value = merged.get(key)
         if not isinstance(value, bool):

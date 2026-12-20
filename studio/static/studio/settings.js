@@ -156,6 +156,7 @@
       fill("settings-vision-model", prefs.vision_model);
       fill("settings-swarmui-url", prefs.swarmui_url);
       fill("settings-max-download-mb", prefs.max_download_mb);
+      fill("settings-comfy-extensions", prefs.comfy_extensions_enabled);
       renderTokenFields(data.secret_presence || {});
       showGateStatus(data);
       loadExtremeConsent();
@@ -184,6 +185,7 @@
       download_concurrency: Number(byId("settings-download-concurrency").value),
       low_memory: byId("settings-low-memory").value,
       device: byId("settings-device").value,
+      comfy_extensions_enabled: byId("settings-comfy-extensions").checked,
       auto_segment: byId("settings-auto-segment").checked,
       token_warnings: byId("settings-token-warnings").checked,
       nsfw_gate: byId("settings-nsfw-gate").value,

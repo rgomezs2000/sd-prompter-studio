@@ -77,8 +77,10 @@ sintéticos generados con `onnx.helper`:
   modelo sintético.
 - `manage.py studio_guide --kind depth --check` → profundidad disponible con el modelo; `--kind depth`
   generó un PNG gris del tamaño de la imagen.
-- La pose (MediaPipe) sigue pendiente de un equipo con el extra `mediapipe`; los modelos de producción
-  reales (tagger WD14/Depth Anything) también deben validarse en cada instalación.
+- `manage.py studio_guide --kind pose --check` → pose disponible con `backend=onnx` usando un modelo ONNX de
+  pose sintético; `--kind pose` generó su PNG.
+- La pose con **MediaPipe real** sigue pendiente de un equipo con el extra `mediapipe`; los modelos de
+  producción reales (tagger WD14/Depth Anything/pose) también deben validarse en cada instalación.
 - Los extras NO se instalaron en el entorno principal: la app sigue reportando los analizadores como no
   disponibles hasta que el operador los instale (`requirements-extra.txt`).
 
@@ -139,10 +141,9 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
 - **Tagger local**: `onnxruntime` + `numpy`, `STUDIO_TAGGER_MODEL` (o `data/config/tagger_model.onnx`) y etiquetas
   (`STUDIO_TAGGER_LABELS` o `data/config/tagger_labels.csv|.json|.txt`). Prueba: `python manage.py studio_tagger --check`.
 - **Profundidad**: `onnxruntime` + `numpy` y `STUDIO_DEPTH_MODEL` (o `data/config/depth_model.onnx`).
-- **Pose**: `mediapipe` + `numpy`.
+- **Pose**: `mediapipe` + `numpy` o bien un **modelo ONNX de mapa de pose** (`STUDIO_POSE_MODEL` o `data/config/pose_model.onnx` con `onnxruntime` + `numpy`; salida de 1 o 3 canales del tamaño de entrada). `studio_guide --check` indica `backend` (`onnx`/`mediapipe`).
 - Comprueba la disponibilidad: `python manage.py studio_guide --check`.
-- La validación con modelos reales instalados en cada equipo queda pendiente en el entorno de desarrollo
-  (aquí no hay `onnxruntime`/`mediapipe`/modelos); la UI y la API responden con el motivo hasta entonces.
+- **Validado aquí con `onnxruntime` real y modelos sintéticos** (tagger, profundidad y pose ONNX); quedan los modelos de producción y MediaPipe real en cada equipo.
 
 ## 7. Checklist de publicación
 

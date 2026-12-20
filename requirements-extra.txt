@@ -27,6 +27,8 @@
 # onnxruntime  # mapa de profundidad: modelo ONNX (STUDIO_DEPTH_MODEL o
 #              # data/config/depth_model.onnx) + numpy
 # mediapipe    # mapa de pose (MediaPipe Pose) + numpy
+#              # alternativa: modelo ONNX de pose (STUDIO_POSE_MODEL o
+#              # data/config/pose_model.onnx) con onnxruntime + numpy
 # El mapa de bordes Sobel y el VLM externo siguen disponibles sin extras.
 
 # --- Herramientas auxiliares ----------------------------------------------

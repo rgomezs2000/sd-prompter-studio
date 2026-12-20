@@ -11,6 +11,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlparse, urlunsplit
 
@@ -258,6 +259,14 @@ def _api_headers(provider_id: str) -> dict:
     return headers
 
 
+_RATE_LIMITS: dict[str, float] = {}
+
+
+def _rate_limit_remaining(provider_id: str) -> int:
+    until = _RATE_LIMITS.get(provider_id, 0.0)
+    return int(max(0.0, until - time.time()))
+
+
 def search_provider(provider_id: str, query: str, limit: int = 10) -> dict:
     provider = PROVIDER_MAP.get(provider_id)
     if not provider:
@@ -265,6 +274,26 @@ def search_provider(provider_id: str, query: str, limit: int = 10) -> dict:
     query = (query or "").strip()
     if not query:
         return {"provider": provider_id, "results": [], "notes": "Sin búsqueda."}
+    remaining = _rate_limit_remaining(provider_id)
+    if remaining > 0:
+        raise ValueError(
+            f"{provider.get('label', provider_id)} está en espera por límite de peticiones (429); "
+            f"reintenta en {remaining} s."
+        )
+    try:
+        return _search_provider_impl(provider_id, provider, query, limit)
+    except requests.HTTPError as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        if status == 429:
+            _RATE_LIMITS[provider_id] = time.time() + 600
+            raise ValueError(
+                f"{provider.get('label', provider_id)} limitó las peticiones (429); "
+                "reintenta en ~10 minutos o configura un token en Configuración."
+            ) from exc
+        raise
+
+
+def _search_provider_impl(provider_id: str, provider: dict, query: str, limit: int) -> dict:
     limit = max(1, min(30, int(limit or 10)))
     notes = provider.get("notes", "")
     if provider_id == "civitai":

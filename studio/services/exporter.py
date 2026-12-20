@@ -9,6 +9,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .assets import load_catalog
 from .compiler import compile_project, resolve_recipe
 from .comfy import comfyui_export_files
 from .pages import compile_page_plan, page_plan_files
@@ -26,6 +27,47 @@ class ExportBlockedError(ValueError):
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _license_report(recipe: dict) -> list[dict]:
+    """Collect license metadata of recipe assets known to the local catalog."""
+    try:
+        catalog = load_catalog()
+    except Exception:  # noqa: BLE001 - best effort report
+        return []
+    wanted: list[tuple[str, str]] = []
+    for role in ("checkpoint", "vae", "encoder"):
+        value = str(recipe.get(role) or "").strip().lower()
+        if value:
+            wanted.append((role, value))
+    for item in list(recipe.get("loras") or []) + list(recipe.get("embeddings") or []):
+        if isinstance(item, dict):
+            name = str(item.get("name") or "").strip().lower()
+            if name:
+                wanted.append(("lora/embedding", name))
+    report: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for role, value in wanted:
+        for asset in catalog:
+            names = [str(asset.get(key) or "").strip().lower() for key in ("name", "filename")]
+            matches = [name for name in names if name and (name == value or Path(name).stem == value)]
+            if not matches:
+                continue
+            asset_name = str(asset.get("name") or asset.get("id") or "")
+            key = (role, asset_name)
+            if key in seen:
+                break
+            seen.add(key)
+            report.append(
+                {
+                    "role": role,
+                    "asset": asset_name,
+                    "license": str(asset.get("license") or "").strip() or "unknown",
+                    "adult": bool(asset.get("adult")),
+                }
+            )
+            break
+    return report
 
 
 def _settings_text(recipe: dict, profile: dict | None) -> str:
@@ -165,6 +207,7 @@ def export_project_zip(project: dict, interfaces: tuple[str, ...] = ("a1111",)) 
         },
         "files": {},
         "diagnostics": prompt.get("diagnostics", []),
+        "licenses": _license_report(recipe),
     }
     if page_plan and page_plan.get("pages"):
         page_files = page_plan_files(page_plan)
@@ -177,6 +220,9 @@ def export_project_zip(project: dict, interfaces: tuple[str, ...] = ("a1111",)) 
             ),
             "wireframes": sum(
                 1 for name in page_files if name.startswith("pages/page-") and name.endswith(".svg")
+            ),
+            "renders": sum(
+                1 for name in page_files if name.startswith("pages/page-") and name.endswith(".png")
             ),
         }
     if region_export:
@@ -204,7 +250,12 @@ def export_project_zip(project: dict, interfaces: tuple[str, ...] = ("a1111",)) 
         files.update(swarmui_export_files(project, prompt, recipe))
         manifest["interfaces"]["swarmui"] = "swarmui/recipe.json"
     if page_plan and page_plan.get("pages"):
-        files.update({name: text.encode("utf-8") for name, text in page_plan_files(page_plan).items()})
+        files.update(
+            {
+                name: value if isinstance(value, bytes) else value.encode("utf-8")
+                for name, value in page_plan_files(page_plan).items()
+            }
+        )
     if region_export:
         files.update(region_export["files"])
     for name, data in files.items():

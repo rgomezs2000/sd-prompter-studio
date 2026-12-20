@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 LORA_TOKEN_RE = re.compile(r"<lora:[^>]+>", re.IGNORECASE)
 WORKFLOW_TEMPLATES = {"standard", "hires", "regional", "img2img"}
@@ -66,7 +67,45 @@ def comfyui_feature_matrix(project: dict | None = None, recipe: dict | None = No
         {"feature": "regional_masks", "supported": False, "requires": "nodos regionales personalizados (máscara)", "notes": "La máscara regional de A1111 se exporta en su archivo; ComfyUI no recibe máscaras en la plantilla actual."},
         {"feature": "upscaler_models", "supported": False, "requires": "nodos de upscale (Ultimate SD Upscale, ESRGAN…)", "notes": "El campo upscaler queda en recipe.json; la plantilla hires usa LatentUpscaleBy nativo."},
         {"feature": "pages", "supported": False, "notes": "La ejecución/render de páginas no está integrada."},
+        {"feature": "custom_extensions", "supported": True, "optional": True, "notes": "Hook de nodos de terceros (p. ej. ADetailer/Impact Pack) vía data/config/comfy_extensions.json cuando comfy_extensions_enabled=true; se aplica solo a workflow_api.json."},
     ]
+
+
+def _load_comfy_extensions() -> tuple[list[dict], list[str]]:
+    """Load operator-supplied ComfyUI API-format extension nodes (opt-in)."""
+    from django.conf import settings
+
+    from .settings_store import load_settings
+
+    warnings: list[str] = []
+    if not bool(load_settings().get("comfy_extensions_enabled", False)):
+        return [], warnings
+    path = Path(settings.STUDIO_CONFIG_DIR) / "comfy_extensions.json"
+    if not path.is_file():
+        return [], ["Extensiones ComfyUI activadas, pero no existe data/config/comfy_extensions.json."]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        return [], [f"No se pudo leer data/config/comfy_extensions.json: {exc}"]
+    entries = data.get("extensions") if isinstance(data, dict) else data
+    if not isinstance(entries, list):
+        return [], ['comfy_extensions.json debe ser una lista o {"extensions": [...]}.']
+    extensions: list[dict] = []
+    for index, entry in enumerate(entries):
+        label = str(entry.get("name") or index + 1) if isinstance(entry, dict) else str(index + 1)
+        if not isinstance(entry, dict) or not isinstance(entry.get("nodes"), dict):
+            warnings.append(f"Extensión ComfyUI '{label}' sin 'nodes'; se omite.")
+            continue
+        output = entry.get("image_output")
+        if not isinstance(output, dict) or not str(output.get("node") or ""):
+            warnings.append(f"Extensión ComfyUI '{label}' sin 'image_output'; se omite.")
+            continue
+        node_ids = {str(key) for key in entry["nodes"].keys()}
+        if str(output.get("node")) not in node_ids:
+            warnings.append(f"Extensión ComfyUI '{label}': image_output.node no está en nodes; se omite.")
+            continue
+        extensions.append(entry)
+    return extensions, warnings
 
 
 def _comfy_region_entries(project: dict, width: int, height: int) -> list[dict]:
@@ -478,12 +517,54 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
         str(node["id"]): {"class_type": node["type"], "inputs": _api_inputs(node["inputs"])}
         for node in nodes
     }
+    features = comfyui_feature_matrix(project, recipe)
+    extensions, extension_warnings = _load_comfy_extensions()
+    notes.extend(extension_warnings)
+    applied_extensions: list[dict] = []
+    if extensions:
+        image_ref = ["8", 0]
+        used_ids = set(api.keys())
+        for extension in extensions:
+            name = str(extension.get("name") or "extension")
+            requires = str(extension.get("requires") or "")
+            extension_nodes = extension.get("nodes") or {}
+            node_ids = [str(node_id) for node_id in extension_nodes.keys()]
+            if any(node_id in used_ids for node_id in node_ids):
+                notes.append(f"Extensión ComfyUI '{name}' omitida: colisión de IDs con nodos existentes.")
+                continue
+            extension_api: dict = {}
+            for node_id, node in extension_nodes.items():
+                if not isinstance(node, dict) or not str(node.get("class_type") or "").strip():
+                    continue
+                inputs = dict(node.get("inputs") or {})
+                for key, value in list(inputs.items()):
+                    if value == "__IMAGE__":
+                        inputs[key] = list(image_ref)
+                extension_api[str(node_id)] = {"class_type": str(node["class_type"]), "inputs": inputs}
+            output = extension.get("image_output") or {}
+            out_node = str(output.get("node") or "")
+            if out_node not in extension_api:
+                notes.append(f"Extensión ComfyUI '{name}' omitida: el nodo de salida no es válido.")
+                continue
+            api.update(extension_api)
+            used_ids.update(extension_api.keys())
+            image_ref = [out_node, int(output.get("slot") or 0)]
+            applied_extensions.append(
+                {"name": name, "requires": requires, "nodes": sorted(extension_api.keys())}
+            )
+            notes.append(
+                f"Extensión ComfyUI aplicada: '{name}'" + (f" (requiere {requires})" if requires else "")
+                + " — solo en workflow_api.json; workflow.json de UI no la incluye."
+            )
+        if applied_extensions and "9" in api:
+            api["9"]["inputs"]["images"] = list(image_ref)
     return {
         "workflow": workflow,
         "api": api,
         "notes": notes,
         "template": template,
-        "features": comfyui_feature_matrix(project, recipe),
+        "features": features,
+        "extensions": applied_extensions,
     }
 
 
@@ -506,7 +587,12 @@ def comfyui_export_files(project: dict, prompt: dict, recipe: dict) -> dict[str,
         "comfy/notes.md": ("# ComfyUI (adaptador experimental)\n\n" + "\n".join(f"- {note}" for note in built["notes"]) + "\n").encode("utf-8"),
         "comfy/features.json": (
             json.dumps(
-                {"template": built["template"], "features": built["features"], "notes": built["notes"]},
+                {
+                    "template": built["template"],
+                    "features": built["features"],
+                    "extensions": built.get("extensions") or [],
+                    "notes": built["notes"],
+                },
                 ensure_ascii=False,
                 indent=2,
             )

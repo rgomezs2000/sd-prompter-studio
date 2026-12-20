@@ -24,6 +24,7 @@ urlpatterns = [
     path("api/booru/tags/", api_views.api_booru_tags, name="api_booru_tags"),
     path("api/negatives/presets/", api_views.api_negative_presets, name="api_negative_presets"),
     path("api/hub/link/", api_views.api_hub_link, name="api_hub_link"),
+    path("api/hub/link/resolve/", api_views.api_hub_link_resolve, name="api_hub_link_resolve"),
     path("api/taxonomy/", api_views.api_taxonomy, name="api_taxonomy"),
     path("api/taxonomy/reset/", api_views.api_taxonomy_reset, name="api_taxonomy_reset"),
     path("api/taxonomy/history/", api_views.api_taxonomy_history, name="api_taxonomy_history"),

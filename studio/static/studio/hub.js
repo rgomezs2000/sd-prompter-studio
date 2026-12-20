@@ -864,6 +864,7 @@
   }
 
   var linkDetectTimer = null;
+  var currentLinkDetection = null;
 
   function localizedValue(value) {
     if (!value) return "";
@@ -872,11 +873,19 @@
     return value[lang] || value.es || value.en || "";
   }
 
+  function resolveButton() {
+    return byId("resolve-link-download");
+  }
+
   function renderLinkDetection(data) {
     var target = byId("download-url-source");
+    var button = resolveButton();
     if (!target) return;
+    currentLinkDetection = data || null;
+    if (button) button.classList.toggle("d-none", !(data && data.api_resolver));
     if (!data || !data.provider) {
       target.innerHTML = "";
+      if (button) button.classList.add("d-none");
       return;
     }
     var route = data.route || "authorized_link";
@@ -900,14 +909,46 @@
     if (!input || !target) return;
     var url = input.value.trim();
     if (!/^https?:\/\//i.test(url)) {
-      target.innerHTML = "";
+      renderLinkDetection(null);
       return;
     }
     try {
       var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.hubLink + "?url=" + encodeURIComponent(url));
       renderLinkDetection(data);
     } catch (error) {
-      target.innerHTML = "";
+      renderLinkDetection(null);
+    }
+  }
+
+  async function resolveLinkDownload() {
+    var input = byId("download-url-input");
+    var url = input ? input.value.trim() : "";
+    if (!url) return;
+    var button = byId("resolve-link-download");
+    setBusy(button, true);
+    message("");
+    try {
+      var data = await window.Studio.apiFetch("POST", window.STUDIO.urls.hubLinkResolve, {
+        url: url,
+        asset_type: byId("download-type").value,
+        name: byId("download-name").value,
+        license: byId("download-license").value
+      });
+      message(
+        ESC(T("hub.resolve_link_started", "Link resolved and download queued.")) + " · " +
+        ESC(data.job ? (data.job.display_name || data.job.filename || data.job.id) : ""),
+        "success"
+      );
+      if (input) input.value = "";
+      var sourceHint = byId("download-url-source");
+      if (sourceHint) sourceHint.innerHTML = "";
+      if (button) button.classList.add("d-none");
+      currentLinkDetection = null;
+      await loadQueue();
+    } catch (error) {
+      message(ESC(error.message), "danger");
+    } finally {
+      setBusy(button, false);
     }
   }
 
@@ -917,6 +958,8 @@
     if (upload) upload.addEventListener("click", uploadAsset);
     var download = byId("download-url");
     if (download) download.addEventListener("click", downloadUrl);
+    var resolveLink = byId("resolve-link-download");
+    if (resolveLink) resolveLink.addEventListener("click", resolveLinkDownload);
     var urlInput = byId("download-url-input");
     if (urlInput) {
       urlInput.addEventListener("input", function () {

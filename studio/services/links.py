@@ -10,9 +10,16 @@ No access controls, captchas, quotas or paywalls are bypassed.
 from __future__ import annotations
 
 import copy
+import re
 from urllib.parse import urlparse
 
-from .hub import resolve_share_url
+import requests
+
+from .hub import USER_AGENT, _pick_model_file, _requests_timeout, resolve_share_url
+from .settings_store import provider_credentials
+
+DISCORD_MESSAGE_RE = re.compile(r"^/channels/(\d+)/(\d+)/(\d+)")
+TWITTER_STATUS_RE = re.compile(r"^/[^/]+/status(?:es)?/(\d+)")
 
 LINK_PROVIDERS = [
     {
@@ -272,10 +279,105 @@ def detect_link(url: str) -> dict:
         "host": host,
         "credential_provider": rule.get("credential") or "",
         "suggest_search": bool(rule.get("suggest_search")),
+        "api_resolver": "",
         "guidance": copy.deepcopy(rule["guidance"]),
     }
+    path = parsed.path or ""
+    if rule["id"] == "discord" and DISCORD_MESSAGE_RE.match(path):
+        result["api_resolver"] = "discord"
+    if rule["id"] == "twitter" and TWITTER_STATUS_RE.match(path):
+        result["api_resolver"] = "twitter"
+    if result["api_resolver"]:
+        result["guidance"] = {
+            "es": "Enlace de mensaje/tweet reconocido: puedes resolverlo con la API oficial usando el token guardado del proveedor (Discord bot / X Bearer) desde el botón «Resolver con API y descargar».",
+            "en": "Recognized message/tweet link: it can be resolved through the official API with the saved provider token (Discord bot / X Bearer) using the 'Resolve with API and download' button.",
+        }
     if rule["route"] == "share_url":
         resolved = resolve_share_url(raw)
         if resolved and resolved != raw:
             result["resolved_url"] = resolved
     return result
+
+
+def resolve_link_via_api(url: str) -> dict:
+    """Resolve an authorized Discord message or X/Twitter status link with its API token."""
+    detection = detect_link(url)
+    resolver = detection.get("api_resolver") or ""
+    if not resolver:
+        raise ValueError(
+            "Este enlace no tiene resolución por API. Usa la URL directa autorizada o descarga el archivo y usa Archivo local."
+        )
+    parsed = urlparse(str(url).strip())
+    credentials = provider_credentials()
+    if resolver == "discord":
+        match = DISCORD_MESSAGE_RE.match(parsed.path or "")
+        if not match:
+            raise ValueError("Enlace de Discord no válido; usa https://discord.com/channels/<servidor>/<canal>/<mensaje>.")
+        token = str(credentials.get("discord_token") or "").strip()
+        if not token:
+            raise ValueError("Guarda el token de bot de Discord en Configuración → tokens para resolver mensajes.")
+        auth = token if token.lower().startswith("bot ") else f"Bot {token}"
+        response = requests.get(
+            f"https://discord.com/api/v10/channels/{match.group(2)}/messages/{match.group(3)}",
+            headers={"Authorization": auth, "User-Agent": USER_AGENT, "Accept": "application/json"},
+            timeout=_requests_timeout(),
+        )
+        if response.status_code in {401, 403}:
+            raise ValueError("Discord rechazó el token o el bot no tiene acceso a ese canal/mensaje.")
+        response.raise_for_status()
+        message = response.json() or {}
+        attachments = message.get("attachments") or []
+        names = [str(item.get("filename") or item.get("url") or "") for item in attachments]
+        chosen_name = _pick_model_file(names, "")
+        selected = None
+        for item in attachments:
+            if str(item.get("filename") or "") == chosen_name:
+                selected = item
+                break
+        if selected is None:
+            raise ValueError(
+                "El mensaje de Discord no tiene adjuntos de modelo reconocibles (safetensors, ckpt, pt, bin, gguf…)."
+            )
+        attachment_url = str(selected.get("url") or "").strip()
+        if not attachment_url:
+            raise ValueError("El adjunto de Discord no tiene URL descargable (puede haber caducado).")
+        return {
+            "provider": "discord",
+            "url": attachment_url,
+            "filename": str(selected.get("filename") or "asset"),
+            "display_name": f"Discord · {selected.get('filename') or 'adjunto'}",
+            "license": "",
+            "adult": False,
+        }
+    match = TWITTER_STATUS_RE.match(parsed.path or "")
+    if not match:
+        raise ValueError("Enlace de X/Twitter no válido; usa https://x.com/<usuario>/status/<id>.")
+    token = str(credentials.get("twitter_token") or "").strip()
+    if not token:
+        raise ValueError("Guarda el token Bearer de X/Twitter en Configuración → tokens para resolver tweets.")
+    response = requests.get(
+        f"https://api.x.com/2/tweets/{match.group(1)}",
+        params={"expansions": "attachments.media_keys", "media.fields": "url,preview_image_url,type"},
+        headers={"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT, "Accept": "application/json"},
+        timeout=_requests_timeout(),
+    )
+    if response.status_code in {401, 403}:
+        raise ValueError("X/Twitter rechazó el token o el acceso a ese tweet.")
+    response.raise_for_status()
+    payload = response.json() or {}
+    media = (payload.get("includes") or {}).get("media") or []
+    photos = [item for item in media if item.get("type") == "photo" and item.get("url")]
+    if not photos:
+        raise ValueError(
+            "El tweet no tiene fotos resolubles por la API v2 (los vídeos requieren otro flujo; usa una URL directa autorizada)."
+        )
+    media_url = str(photos[0].get("url") or "").strip()
+    filename = media_url.split("/")[-1].split("?")[0] or "image.jpg"
+    return {
+        "provider": "twitter",
+        "url": media_url,
+        "filename": filename,
+        "display_name": f"X/Twitter · {filename}",
+        "license": "",
+        "adult": False,
+    }

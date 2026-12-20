@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
 import re
 import uuid
+
+from PIL import Image, ImageDraw, ImageFont
 
 from .compiler import compile_project
 
@@ -294,13 +297,98 @@ def page_wireframe_svg(page: dict, page_index: int = 1) -> str:
     return "\n".join(parts) + "\n"
 
 
-def page_plan_files(plan: dict) -> dict[str, str]:
-    files: dict[str, str] = {}
+def _wrap_text(draw, text: str, font, max_width: float, max_lines: int = 2) -> list[str]:
+    words = str(text or "").split()
+    lines: list[str] = []
+    current = ""
+    for word in words:
+        trial = (current + " " + word).strip()
+        try:
+            fits = draw.textlength(trial, font=font) <= max_width
+        except Exception:  # noqa: BLE001 - font measuring is best effort
+            fits = True
+        if fits or not current:
+            current = trial
+        else:
+            lines.append(current)
+            current = word
+            if len(lines) >= max_lines:
+                break
+    if current and len(lines) < max_lines:
+        lines.append(current)
+    return lines
+
+
+def page_render_png(page: dict, page_index: int = 1, width: int = 900, height: int = 1250) -> bytes:
+    """Deterministic PNG preview of a page layout (boxes, dialogue and prompts; no AI image)."""
+    image = Image.new("RGB", (width, height), (255, 255, 255))
+    draw = ImageDraw.Draw(image)
+
+    def font(size: int):
+        try:
+            return ImageFont.load_default(size=size)
+        except TypeError:
+            return ImageFont.load_default()
+
+    title_font = font(20)
+    small = font(11)
+    label_font = font(12)
+    margin = 32
+    draw.text(
+        (margin, margin - 8),
+        f"Página {page_index}: {str(page.get('title') or '')[:60]}",
+        fill=(17, 24, 39),
+        font=title_font,
+    )
+    draw.text(
+        (margin, margin + 18),
+        f"Lectura: {page.get('reading_order') or 'ltr'} · layout: {page.get('layout') or ''}",
+        fill=(107, 114, 128),
+        font=small,
+    )
+    top = margin + 46
+    usable_w = width - margin * 2
+    usable_h = height - margin - top
+    for panel_index, panel in enumerate(page.get("panels") or [], start=1):
+        x = margin + float(panel.get("x") or 0) * usable_w
+        y = top + float(panel.get("y") or 0) * usable_h
+        pw = max(20.0, float(panel.get("width") or 0) * usable_w)
+        ph = max(20.0, float(panel.get("height") or 0) * usable_h)
+        draw.rectangle([x, y, x + pw, y + ph], fill=(248, 250, 252), outline=(17, 24, 39), width=3)
+        draw.ellipse([x + 6, y + 6, x + 30, y + 30], fill=(17, 24, 39))
+        draw.text((x + 18, y + 18), str(panel_index), fill=(255, 255, 255), font=label_font, anchor="mm")
+        inner = max(24.0, pw - 24)
+        text_y = y + 38
+        for label, color, max_lines in (
+            ("Diálogo: " + str(panel.get("dialogue")), (17, 24, 39), 2) if panel.get("dialogue") else ("", (0, 0, 0), 0),
+            ("Cartela: " + str(panel.get("caption")), (55, 65, 81), 1) if panel.get("caption") else ("", (0, 0, 0), 0),
+            (str(panel.get("prompt") or ""), (107, 114, 128), 2),
+        ):
+            if not label or max_lines <= 0:
+                continue
+            for line in _wrap_text(draw, label, small, inner, max_lines):
+                if text_y > y + ph - 22:
+                    break
+                draw.text((x + 12, text_y), line, fill=color, font=small)
+                text_y += 14
+        if panel.get("characters"):
+            names = ", ".join(str(item.get("name") or item.get("id") or "") for item in panel["characters"])
+            line = _wrap_text(draw, "Personajes: " + names, small, inner, 1)
+            if line:
+                draw.text((x + 12, y + ph - 18), line[0], fill=(107, 114, 128), font=small)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def page_plan_files(plan: dict) -> dict[str, str | bytes]:
+    files: dict[str, str | bytes] = {}
     if not plan.get("pages"):
         return files
     files["pages.json"] = json.dumps(plan, ensure_ascii=False, indent=2) + "\n"
     for page_index, page in enumerate(plan.get("pages", []), start=1):
         files[f"pages/page-{page_index:02d}-wireframe.svg"] = page_wireframe_svg(page, page_index)
+        files[f"pages/page-{page_index:02d}.png"] = page_render_png(page, page_index)
         for panel_index, panel in enumerate(page.get("panels", []), start=1):
             compiled = panel.get("compiled") or {}
             label = f"Página {page_index} · Panel {panel_index}"
