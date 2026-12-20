@@ -155,6 +155,7 @@
       fill("settings-vision-endpoint", prefs.vision_endpoint);
       fill("settings-vision-model", prefs.vision_model);
       fill("settings-swarmui-url", prefs.swarmui_url);
+      fill("settings-max-download-mb", prefs.max_download_mb);
       renderTokenFields(data.secret_presence || {});
       showGateStatus(data);
       loadExtremeConsent();
@@ -193,7 +194,8 @@
       show_content_flags: byId("settings-flags").checked,
       vision_endpoint: byId("settings-vision-endpoint").value,
       vision_model: byId("settings-vision-model").value,
-      swarmui_url: byId("settings-swarmui-url").value
+      swarmui_url: byId("settings-swarmui-url").value,
+      max_download_mb: Number(byId("settings-max-download-mb").value || 0)
     };
   }
 

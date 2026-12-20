@@ -167,11 +167,17 @@ def export_project_zip(project: dict, interfaces: tuple[str, ...] = ("a1111",)) 
         "diagnostics": prompt.get("diagnostics", []),
     }
     if page_plan and page_plan.get("pages"):
+        page_files = page_plan_files(page_plan)
         manifest["page_plan"] = {
             "file": "pages.json",
             "pages": page_plan.get("page_count", 0),
             "panels": page_plan.get("panel_count", 0),
-            "prompts": len(page_plan_files(page_plan)) - 1,
+            "prompts": sum(
+                1 for name in page_files if name.startswith("pages/page-") and name.endswith(".txt")
+            ),
+            "wireframes": sum(
+                1 for name in page_files if name.startswith("pages/page-") and name.endswith(".svg")
+            ),
         }
     if region_export:
         manifest["regional_prompting"] = {

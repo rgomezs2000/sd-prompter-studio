@@ -100,6 +100,19 @@ def _content_range(headers) -> tuple[int, int | None] | None:
     return start, total
 
 
+def _max_download_bytes() -> int:
+    try:
+        limit_mb = float(load_settings().get("max_download_mb", 0) or 0)
+    except (TypeError, ValueError):
+        limit_mb = 0.0
+    return int(max(0.0, min(1048576.0, limit_mb)) * 1024 * 1024)
+
+
+def _max_download_label(limit_bytes: int) -> str:
+    megabytes = limit_bytes / (1024 * 1024)
+    return f"{megabytes:g} MB"
+
+
 def _progress_value(done: int, total: int) -> float | None:
     if not total:
         return None
@@ -829,6 +842,12 @@ class DownloadManager:
                 filename = current_filename or _filename_from_response(response, response.url or url)
                 etag_new = response.headers.get("ETag") or etag
                 last_modified_new = response.headers.get("Last-Modified") or last_modified
+                limit_bytes = _max_download_bytes()
+                if limit_bytes and total and total > limit_bytes:
+                    return "error", (
+                        f"El archivo ({total} bytes) supera el límite de descarga configurado "
+                        f"({_max_download_label(limit_bytes)})."
+                    )
                 with self.cv:
                     job = self.jobs.get(job_id)
                     if not job:
@@ -855,6 +874,20 @@ class DownloadManager:
                             return "paused", None
                         if not chunk:
                             continue
+                        if limit_bytes and bytes_done + len(chunk) > limit_bytes:
+                            try:
+                                handle.close()
+                            except Exception:  # noqa: BLE001 - best effort cleanup
+                                pass
+                            try:
+                                part_path.unlink()
+                            except OSError:
+                                pass
+                            self._reset_download_progress(job_id)
+                            return "error", (
+                                "Descarga detenida: el archivo supera el límite configurado "
+                                f"({_max_download_label(limit_bytes)})."
+                            )
                         handle.write(chunk)
                         bytes_done += len(chunk)
                         attempt_bytes += len(chunk)

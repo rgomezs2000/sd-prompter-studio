@@ -25,6 +25,33 @@
     }).join("");
   }
 
+  function renderSemantic(semantic) {
+    var wrap = byId("diagnose-semantic-wrap");
+    var target = byId("diagnose-semantic");
+    if (!wrap || !target) return;
+    if (!semantic) {
+      wrap.classList.add("d-none");
+      target.innerHTML = "";
+      return;
+    }
+    wrap.classList.remove("d-none");
+    var html = "";
+    if (semantic.error) {
+      html += '<div class="alert alert-warning py-2 mb-2">' + ESC(semantic.error) + "</div>";
+    }
+    if (semantic.summary) {
+      html += '<p class="small mb-2">' + ESC(semantic.summary) + "</p>";
+    }
+    (semantic.findings || []).forEach(function (item) {
+      var severity = item.severity || "info";
+      html += '<div class="finding severity-' + ESC(severity) + '">' +
+        '<div class="finding-title"><span class="badge text-bg-secondary me-1">' + ESC(severity) + "</span>" + ESC(item.title || item.code || "") + "</div>" +
+        '<div class="finding-detail mt-1">' + ESC(item.detail || "") + "</div></div>";
+    });
+    if (!html) html = '<span class="text-body-secondary">' + ESC(T("diagnose.semantic_empty", "No semantic findings.")) + "</span>";
+    target.innerHTML = html;
+  }
+
   function renderReport(report) {
     byId("diagnose-empty").classList.add("d-none");
     byId("diagnose-result").classList.remove("d-none");
@@ -44,6 +71,7 @@
     if (report.file_size) badges.push('<span class="badge text-bg-secondary">' + ESC(window.Studio.formatBytes(report.file_size)) + "</span>");
     byId("diagnose-badges").innerHTML = badges.join("");
     renderFindings(report);
+    renderSemantic(report.semantic || null);
     byId("diagnose-technical-pre").textContent = JSON.stringify(technical, null, 2);
     var settings = Object.assign({}, technical.a1111_settings || {}, technical.hint_settings || {});
     byId("diagnose-settings-pre").textContent = Object.keys(settings).length ? JSON.stringify(settings, null, 2) : "—";
@@ -76,6 +104,8 @@
     var form = new FormData();
     form.append("image", fileInput.files[0]);
     form.append("recipe", byId("diagnose-recipe").value || "");
+    var semantic = byId("diagnose-semantic");
+    if (semantic && semantic.checked) form.append("semantic", "1");
     var button = byId("run-diagnosis");
     button.disabled = true;
     message("");

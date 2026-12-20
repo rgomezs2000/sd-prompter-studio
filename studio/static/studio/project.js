@@ -618,6 +618,8 @@
     ["height", "recipe-height", "number"],
     ["upscaler", "recipe-upscaler", "text"],
     ["adetailer", "recipe-adetailer", "text"],
+    ["init_image", "recipe-init-image", "text"],
+    ["denoise", "recipe-denoise", "number"],
     ["controlnet", "recipe-controlnet", "text"],
     ["prediction", "recipe-prediction", "text"],
     ["workflow_template", "recipe-workflow-template", "text"]

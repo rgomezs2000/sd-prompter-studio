@@ -237,12 +237,70 @@ def compile_page_plan(project: dict, preferences: dict | None = None) -> dict:
     }
 
 
+def page_wireframe_svg(page: dict, page_index: int = 1) -> str:
+    """Deterministic SVG wireframe of one comic page (layout render, not an image)."""
+    from html import escape as html_escape
+
+    width, height = 720, 1000
+    margin = 30
+    usable_w = width - margin * 2
+    usable_h = height - margin * 2 - 40
+    title = html_escape(str(page.get("title") or ""))
+    reading = html_escape(str(page.get("reading_order") or "ltr"))
+    layout = html_escape(str(page.get("layout") or ""))
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img">',
+        f'<rect width="{width}" height="{height}" fill="#ffffff"/>',
+        f'<text x="{margin}" y="{margin + 6}" font-family="sans-serif" font-size="18" font-weight="700" fill="#111827">'
+        f"Página {page_index}: {title}</text>",
+        f'<text x="{margin}" y="{margin + 24}" font-family="sans-serif" font-size="11" fill="#6b7280">'
+        f"Lectura: {reading} · layout: {layout}</text>",
+    ]
+    top = margin + 40
+    for panel_index, panel in enumerate(page.get("panels") or [], start=1):
+        x = margin + float(panel.get("x") or 0) * usable_w
+        y = top + float(panel.get("y") or 0) * usable_h
+        pw = max(10.0, float(panel.get("width") or 0) * usable_w)
+        ph = max(10.0, float(panel.get("height") or 0) * usable_h)
+        parts.append(
+            f'<rect x="{x:.1f}" y="{y:.1f}" width="{pw:.1f}" height="{ph:.1f}" '
+            'fill="#f8fafc" stroke="#111827" stroke-width="2"/>'
+        )
+        parts.append(f'<circle cx="{x + 14:.1f}" cy="{y + 16:.1f}" r="11" fill="#111827"/>')
+        parts.append(
+            f'<text x="{x + 14:.1f}" y="{y + 20:.1f}" text-anchor="middle" font-family="sans-serif" '
+            f'font-size="11" font-weight="700" fill="#ffffff">{panel_index}</text>'
+        )
+        label = ""
+        if panel.get("dialogue"):
+            label = "Diálogo: " + str(panel.get("dialogue"))
+        elif panel.get("caption"):
+            label = "Cartela: " + str(panel.get("caption"))
+        elif panel.get("prompt"):
+            label = str(panel.get("prompt"))
+        if label:
+            snippet = html_escape(label.replace("\n", " ")[:64])
+            parts.append(
+                f'<text x="{x + 30:.1f}" y="{y + 38:.1f}" font-family="sans-serif" font-size="10" '
+                f'fill="#111827">{snippet}</text>'
+            )
+        if panel.get("characters"):
+            names = ", ".join(str(item.get("name") or item.get("id") or "") for item in panel.get("characters") or [])
+            parts.append(
+                f'<text x="{x + 10:.1f}" y="{y + ph - 8:.1f}" font-family="sans-serif" font-size="9" '
+                f'fill="#6b7280">{html_escape(("Personajes: " + names)[:64])}</text>'
+            )
+    parts.append("</svg>")
+    return "\n".join(parts) + "\n"
+
+
 def page_plan_files(plan: dict) -> dict[str, str]:
     files: dict[str, str] = {}
     if not plan.get("pages"):
         return files
     files["pages.json"] = json.dumps(plan, ensure_ascii=False, indent=2) + "\n"
     for page_index, page in enumerate(plan.get("pages", []), start=1):
+        files[f"pages/page-{page_index:02d}-wireframe.svg"] = page_wireframe_svg(page, page_index)
         for panel_index, panel in enumerate(page.get("panels", []), start=1):
             compiled = panel.get("compiled") or {}
             label = f"Página {page_index} · Panel {panel_index}"

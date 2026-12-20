@@ -7,17 +7,23 @@ vision analyzers are optional workers and are not run inside the Django process.
 
 from __future__ import annotations
 
+import base64
+import json
 import math
+import re
 import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from statistics import mean
+from urllib.parse import urlparse
 
+import requests
 from django.conf import settings
 from PIL import Image, ImageChops, ImageFile, ImageFilter, ImageStat, UnidentifiedImageError
 
 from .parser import parse_infotext
+from .settings_store import load_secrets, load_settings
 from .storage import ensure_dirs, sanitize_filename, write_json
 
 # The operator explicitly asked to diagnose images; truncated files should be
@@ -293,7 +299,124 @@ def _analyse_image(image_path: Path) -> dict:
     }
 
 
-def diagnose_image_file(path: Path, *, image_id: str | None = None, language: str = "es", recipe_hint: str = "") -> dict:
+def analyze_semantics(image_bytes: bytes, image_format: str = "", *, language: str = "es") -> dict:
+    """Optional external VLM diagnosis focused on typical generation defects.
+
+    Only runs when the operator explicitly requests it.  It never infers
+    identity or age; the response is a list of findings that the operator can
+    read alongside the deterministic local report.
+    """
+    prefs = load_settings()
+    endpoint = str(prefs.get("vision_endpoint") or "").strip()
+    model = str(prefs.get("vision_model") or "").strip()
+    result: dict = {"configured": bool(endpoint and model), "findings": [], "summary": "", "error": ""}
+    if not endpoint or not model:
+        result["error"] = (
+            "El diagnóstico semántico externo no está configurado. Define endpoint y modelo en Configuración."
+        )
+        return result
+    parsed = urlparse(endpoint)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        result["error"] = "El endpoint de visión debe ser una URL HTTP(S) válida."
+        return result
+    api_key = str(load_secrets().get("vision_api_key") or "").strip()
+    mime = {
+        "PNG": "image/png",
+        "JPEG": "image/jpeg",
+        "WEBP": "image/webp",
+        "GIF": "image/gif",
+    }.get((image_format or "").upper(), "image/png")
+    instruction = (
+        "Analyze this AI-generated image for typical Stable Diffusion defects. "
+        "Focus on hands and fingers, faces, anatomy, text or watermarks, artifacts/corruption, "
+        "composition, lighting and background consistency. Return only a JSON object, without markdown, with shape "
+        '{"summary": "one short English sentence", "findings": [{"code": "short_code", '
+        '"severity": "info|warning|error", "title": "short title", "detail": "one concise explanation"}]}. '
+        "Do not identify people, do not infer age or identity, and do not invent hidden facts."
+    )
+    if language == "es":
+        instruction += " Los textos de summary/title/detail pueden estar en español."
+    body = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": "You are a careful visual quality analyst. Return valid JSON only."},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": instruction},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:{mime};base64,{base64.b64encode(image_bytes).decode('ascii')}"},
+                    },
+                ],
+            },
+        ],
+        "temperature": 0.2,
+        "max_tokens": 700,
+    }
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    try:
+        response = requests.post(endpoint, headers=headers, json=body, timeout=90)
+        response.raise_for_status()
+        payload = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        result["error"] = f"Error del analizador semántico externo: {exc}"
+        return result
+    try:
+        content = payload["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        result["error"] = "El analizador semántico externo no devolvió choices válidos."
+        return result
+    if isinstance(content, list):
+        content = "".join(str(part.get("text", "")) if isinstance(part, dict) else str(part) for part in content)
+    text = str(content or "").strip()
+    parsed_json = None
+    try:
+        parsed_json = json.loads(text)
+    except (ValueError, TypeError):
+        match = re.search(r"\{.*\}", text, re.S)
+        if match:
+            try:
+                parsed_json = json.loads(match.group(0))
+            except ValueError:
+                parsed_json = None
+    if not isinstance(parsed_json, dict):
+        result["error"] = "El analizador semántico externo no devolvió un JSON válido."
+        return result
+    result["summary"] = str(parsed_json.get("summary") or "")[:500]
+    findings: list[dict] = []
+    for item in parsed_json.get("findings") or []:
+        if not isinstance(item, dict):
+            continue
+        severity = str(item.get("severity") or "info").lower()
+        if severity not in {"info", "warning", "error"}:
+            severity = "info"
+        code = re.sub(r"[^a-z0-9_]+", "_", str(item.get("code") or "semantic_finding").lower()).strip("_") or "semantic_finding"
+        findings.append(
+            {
+                "severity": severity,
+                "code": code[:60],
+                "title": str(item.get("title") or code)[:200],
+                "detail": str(item.get("detail") or "")[:800],
+                "source": "external_vlm",
+            }
+        )
+        if len(findings) >= 12:
+            break
+    result["findings"] = findings
+    return result
+
+
+def diagnose_image_file(
+    path: Path,
+    *,
+    image_id: str | None = None,
+    language: str = "es",
+    recipe_hint: str = "",
+    semantic: bool = False,
+) -> dict:
     ensure_dirs()
     image_id = image_id or uuid.uuid4().hex[:12]
     report = _analyse_image(path)
@@ -318,6 +441,12 @@ def diagnose_image_file(path: Path, *, image_id: str | None = None, language: st
             "limits": "Diagnóstico técnico local y heurístico; no repara ni regenera la imagen.",
         }
     )
+    if semantic:
+        report["semantic"] = analyze_semantics(
+            path.read_bytes(),
+            str((report.get("technical") or {}).get("format") or ""),
+            language=language,
+        )
     write_json(settings.STUDIO_DIAGNOSTICS_DIR / f"{image_id}.json", report)
     return report
 
@@ -333,9 +462,9 @@ def save_uploaded_image(uploaded_file) -> tuple[str, Path]:
     return image_id, target
 
 
-def diagnose_upload(uploaded_file, *, language: str = "es", recipe_hint: str = "") -> dict:
+def diagnose_upload(uploaded_file, *, language: str = "es", recipe_hint: str = "", semantic: bool = False) -> dict:
     image_id, path = save_uploaded_image(uploaded_file)
-    report = diagnose_image_file(path, image_id=image_id, language=language, recipe_hint=recipe_hint)
+    report = diagnose_image_file(path, image_id=image_id, language=language, recipe_hint=recipe_hint, semantic=semantic)
     report["filename"] = sanitize_filename(uploaded_file.name or path.name)
     report["saved_path"] = path.name
     report["image_url"] = f"/api/diagnostics/{image_id}/image/"

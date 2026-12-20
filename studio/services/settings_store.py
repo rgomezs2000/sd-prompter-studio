@@ -256,6 +256,11 @@ def _normalise(values: dict) -> dict:
     merged["extreme_consent_version"] = str(merged.get("extreme_consent_version") or "").strip()[:40]
     swarmui_url = str(merged.get("swarmui_url") or "").strip()[:1000]
     merged["swarmui_url"] = swarmui_url if re.match(r"^https?://[^\s]+$", swarmui_url) else ""
+    try:
+        max_download_mb = float(merged.get("max_download_mb") or 0)
+    except (TypeError, ValueError):
+        max_download_mb = 0.0
+    merged["max_download_mb"] = round(max(0.0, min(1048576.0, max_download_mb)), 3)
     return merged
 
 

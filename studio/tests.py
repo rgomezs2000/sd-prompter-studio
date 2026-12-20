@@ -568,12 +568,15 @@ class PagePlannerTests(StudioTestBase):
         self.assertIn("pages.json", names)
         self.assertIn("pages/page-01-panel-01.txt", names)
         self.assertIn("pages/page-01-panel-02.txt", names)
+        self.assertIn("pages/page-01-wireframe.svg", names)
+        self.assertIn(b"<svg", archive.read("pages/page-01-wireframe.svg"))
         self.assertIn(b"blue hair", archive.read("pages/page-01-panel-01.txt"))
         self.assertIn(b"a castle", archive.read("pages/page-01-panel-02.txt"))
         manifest = json.loads(archive.read("manifest.json"))
         self.assertEqual(manifest["page_plan"]["pages"], 1)
         self.assertEqual(manifest["page_plan"]["panels"], 2)
         self.assertEqual(manifest["page_plan"]["prompts"], 2)
+        self.assertEqual(manifest["page_plan"]["wireframes"], 1)
         self.assertEqual(len(saved["pages"]), 1)
 
     def test_blocked_panel_blocks_export(self):
@@ -2123,6 +2126,27 @@ class ComfyTemplateAndFeaturesTests(StudioTestBase):
         self.assertContains(page, "workflow_template")
         self.assertContains(page, 'id="open-swarmui"')
 
+    def test_img2img_template_uses_init_image_and_denoise(self):
+        from .services.comfy import build_comfyui_workflow
+
+        project = self._project(template="img2img")
+        project["recipe"]["init_image"] = "init.png"
+        project["recipe"]["denoise"] = 0.55
+        compiled = compile_project(project)
+        recipe = resolve_recipe(project)
+        self.assertEqual(recipe.get("init_image"), "init.png")
+        self.assertEqual(recipe.get("denoise"), 0.55)
+        built = build_comfyui_workflow(project, compiled, recipe)
+        types = {node["type"] for node in built["workflow"]["nodes"]}
+        self.assertIn("LoadImage", types)
+        self.assertIn("VAEEncode", types)
+        self.assertNotIn("EmptyLatentImage", types)
+        self.assertEqual(built["api"]["32"]["inputs"]["image"], "init.png")
+        self.assertEqual(built["api"]["33"]["inputs"]["vae"], ["4", 2])
+        self.assertEqual(built["api"]["3"]["inputs"]["latent_image"], ["33", 0])
+        self.assertEqual(built["api"]["3"]["inputs"]["denoise"], 0.55)
+        self.assertIn("Plantilla img2img", "\n".join(built["notes"]))
+
     def test_regional_template_builds_native_area_nodes(self):
         from .services.comfy import build_comfyui_workflow
 
@@ -2669,6 +2693,89 @@ class SettingsTokenManagerTests(StudioTestBase):
             self.assertIn(marker, settings_js)
 
 
+class SemanticDiagnosisTests(StudioTestBase):
+    def test_semantic_requires_configuration(self):
+        from .services.diagnosis import analyze_semantics
+
+        result = analyze_semantics(b"img", "PNG")
+        self.assertFalse(result["configured"])
+        self.assertTrue(result["error"])
+        self.assertEqual(result["findings"], [])
+
+    def test_semantic_parses_findings_and_api_flag(self):
+        from .services.diagnosis import analyze_semantics
+
+        save_settings({"vision_endpoint": "http://127.0.0.1:9/v1/chat/completions", "vision_model": "vlm"})
+        save_provider_secrets({"vision_api_key": "key"})
+        response = Mock(status_code=200)
+        response.raise_for_status.return_value = None
+        response.json.return_value = {
+            "choices": [
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "summary": "Hands are malformed.",
+                                "findings": [
+                                    {"code": "bad hands", "severity": "error", "title": "Hands", "detail": "six fingers"},
+                                    {"code": "x", "severity": "bogus", "title": "T", "detail": "D"},
+                                ],
+                            }
+                        )
+                    }
+                }
+            ]
+        }
+        with patch("studio.services.diagnosis.requests.post", return_value=response) as fake_post:
+            result = analyze_semantics(b"img", "PNG", language="es")
+        self.assertEqual(result["error"], "")
+        self.assertEqual(result["summary"], "Hands are malformed.")
+        self.assertEqual(result["findings"][0]["code"], "bad_hands")
+        self.assertEqual(result["findings"][0]["severity"], "error")
+        self.assertEqual(result["findings"][1]["severity"], "info")
+        self.assertEqual(fake_post.call_args.kwargs["headers"].get("Authorization"), "Bearer key")
+        buffer = io.BytesIO()
+        Image.new("RGB", (8, 8), (10, 20, 30)).save(buffer, format="PNG")
+        uploaded = SimpleUploadedFile("x.png", buffer.getvalue(), content_type="image/png")
+        with patch("studio.services.diagnosis.requests.post", return_value=response):
+            api_response = self.client.post("/api/diagnose/", {"image": uploaded, "semantic": "1"})
+        self.assertEqual(api_response.status_code, 200, api_response.content)
+        self.assertIn("semantic", api_response.json()["diagnosis"])
+        page = self.client.get("/diagnose/")
+        self.assertContains(page, 'id="diagnose-semantic"')
+        diagnose_js = Path(settings.BASE_DIR, "studio", "static", "studio", "diagnose.js").read_text(encoding="utf-8")
+        self.assertIn("renderSemantic", diagnose_js)
+        self.assertIn('form.append("semantic"', diagnose_js)
+
+
+class DownloadSizeLimitTests(StudioTestBase):
+    def test_configured_limit_marks_oversized_job_as_error(self):
+        data = b"x" * 8192
+        store = _FakeDownloadStore(data)
+        manager = DownloadManager(str(settings.STUDIO_DATA_DIR))
+        self.addCleanup(manager.shutdown)
+        save_settings({"max_download_mb": 0.001})
+        with patch("studio.services.download_manager._validate_download_url", return_value=None), patch(
+            "studio.services.download_manager._open_download", side_effect=store.open
+        ):
+            job = manager.enqueue(
+                "https://example.test/big.safetensors", asset_type="checkpoint", display_name="Big"
+            )
+            finished = manager.wait_for_job(job["id"], timeout=10)
+        self.assertEqual(finished["status"], "error", finished)
+        self.assertIn("límite", finished.get("error") or "")
+
+    def test_settings_normalizes_download_limit(self):
+        data = self.put_json("/api/settings/", {"max_download_mb": -5}).json()
+        self.assertEqual(data["settings"]["max_download_mb"], 0)
+        data = self.put_json("/api/settings/", {"max_download_mb": "abc"}).json()
+        self.assertEqual(data["settings"]["max_download_mb"], 0)
+        data = self.put_json("/api/settings/", {"max_download_mb": 2048}).json()
+        self.assertEqual(data["settings"]["max_download_mb"], 2048)
+        page = self.client.get("/settings/")
+        self.assertContains(page, 'id="settings-max-download-mb"')
+
+
 class ReleaseToolingTests(StudioTestBase):
     def test_swarmui_url_setting_and_editor_button(self):
         saved = self.put_json("/api/settings/", {"swarmui_url": "http://127.0.0.1:7801/"})
@@ -2727,6 +2834,10 @@ class ReleaseToolingTests(StudioTestBase):
         self.assertIn("studio_smoke", deployment)
         self.assertIn("STUDIO_ALLOWED_HOSTS", deployment)
         self.assertIn("Docker", deployment)
+        workflow = (base / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("studio_smoke", workflow)
+        self.assertIn("docker build", workflow)
+        self.assertIn("windows-latest", workflow)
 
 
 class I18nCoverageTests(StudioTestBase):

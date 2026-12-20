@@ -139,6 +139,7 @@ STUDIO_DEFAULT_SETTINGS = {
     "extreme_consent": False,
     "extreme_consent_version": "",
     "swarmui_url": "",
+    "max_download_mb": 0,
     "show_adult_results": True,
     "blur_thumbnails": True,
     "warn_before_open": True,

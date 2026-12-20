@@ -54,8 +54,33 @@ bash scripts/docker_smoke.sh   # build + run + /api/health/ + / + studio_smoke d
 
 > **Estado de verificación:** el build del contenedor y su arranque no se han podido ejecutar en este
 > equipo de desarrollo (no hay Docker disponible). El `Dockerfile`, `docker-compose.yml` y el script
-> se han revisado y el smoke equivalente se ejecuta en local con `studio_smoke`. Verifica el build en
-> tu host/CI antes de publicar.
+> se han revisado y el smoke equivalente se ejecuta en local con `studio_smoke`. El workflow de
+> GitHub Actions (`.github/workflows/ci.yml`) ejecuta los tests en Ubuntu/Windows y el build+arranque
+> Docker con `studio_smoke`; queda pendiente su primera ejecución real en GitHub.
+
+## 2.1 CI en GitHub Actions
+
+`.github/workflows/ci.yml` se dispara en push a `main`, pull requests y manualmente:
+
+- **tests**: matriz `ubuntu-latest` + `windows-latest`; `pip install -r requirements.txt`, `manage.py check`,
+  `manage.py test studio`, `collectstatic`, `studio_doctor`, `studio_smoke` y `node --check` de los JS.
+- **docker**: `docker build`, arranque del contenedor, `/api/health/` y `/` por HTTP y
+  `docker exec … python manage.py studio_smoke`.
+
+## 2.2 Validación real de analizadores ONNX
+
+Los workers ONNX se validaron de verdad en el equipo de desarrollo con `numpy` + `onnxruntime` + `onnx`
+instalados en un **directorio temporal** (sin tocar el entorno global del proyecto) y modelos ONNX
+sintéticos generados con `onnx.helper`:
+
+- `manage.py studio_tagger --check` → disponible; `studio_tagger --image …` devolvió etiquetas reales del
+  modelo sintético.
+- `manage.py studio_guide --kind depth --check` → profundidad disponible con el modelo; `--kind depth`
+  generó un PNG gris del tamaño de la imagen.
+- La pose (MediaPipe) sigue pendiente de un equipo con el extra `mediapipe`; los modelos de producción
+  reales (tagger WD14/Depth Anything) también deben validarse en cada instalación.
+- Los extras NO se instalaron en el entorno principal: la app sigue reportando los analizadores como no
+  disponibles hasta que el operador los instale (`requirements-extra.txt`).
 
 ## 3. Linux sin Docker
 
@@ -128,7 +153,9 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
 - [ ] `STUDIO_DEBUG=0`, `STUDIO_SECRET_KEY` aleatoria, `STUDIO_ALLOWED_HOSTS` correcto, proxy con TLS y
       autenticación si es accesible desde Internet.
 - [ ] Cola: `STUDIO_QUEUE_MODE=worker` + `studio_queue_worker` (o `docker compose`).
-- [ ] `bash scripts/docker_smoke.sh` en un host/CI con Docker (pendiente de verificar aquí).
+- [ ] `bash scripts/docker_smoke.sh` en un host/CI con Docker o la ejecución verde del workflow de GitHub Actions.
+- [ ] Diagnóstico semántico: si se usa, endpoint/modelo/clave de visión configurados (la imagen solo se envía con la casilla marcada).
+- [ ] Límite de descarga (`max_download_mb`) acorde al disco si aplica.
 - [ ] Licencias y términos de proveedores revisados; tokens revocados si se compartieron.
 
 ## 8. Pendientes honestos

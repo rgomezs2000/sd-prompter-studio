@@ -22,7 +22,7 @@ import json
 import re
 
 LORA_TOKEN_RE = re.compile(r"<lora:[^>]+>", re.IGNORECASE)
-WORKFLOW_TEMPLATES = {"standard", "hires", "regional"}
+WORKFLOW_TEMPLATES = {"standard", "hires", "regional", "img2img"}
 HIRES_SCALE = 1.5
 HIRES_DENOISE = 0.45
 
@@ -60,6 +60,7 @@ def comfyui_feature_matrix(project: dict | None = None, recipe: dict | None = No
         {"feature": "sampler", "supported": True, "notes": "KSampler con steps/CFG/semilla/sampler de la receta."},
         {"feature": "controlnet", "supported": True, "optional": True, "notes": "Se genera si la receta declara un modelo; el nodo LoadImage queda vacío para que cargues tu imagen de control."},
         {"feature": "hires_upscale", "supported": True, "optional": True, "notes": "Plantilla hires: LatentUpscaleBy ×1.5 (bilinear) + segundo KSampler (denoise 0.45)."},
+        {"feature": "img2img", "supported": True, "optional": True, "notes": "Plantilla img2img: LoadImage (init_image) + VAEEncode + KSampler con denoise configurable."},
         {"feature": "adetailer", "supported": False, "requires": "ComfyUI-Impact-Pack u otro pack de detalle facial", "notes": "El campo adetailer queda en recipe.json; no se generan nodos de terceros."},
         {"feature": "regional_prompts", "supported": True, "optional": True, "notes": "Plantilla regional: una caja ConditioningSetArea por región combinada con ConditioningCombine (nodos nativos; aproximación por rectángulos)."},
         {"feature": "regional_masks", "supported": False, "requires": "nodos regionales personalizados (máscara)", "notes": "La máscara regional de A1111 se exporta en su archivo; ComfyUI no recibe máscaras en la plantilla actual."},
@@ -182,6 +183,11 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
         notes.append(
             f"Plantilla hires: LatentUpscaleBy ×{HIRES_SCALE} (bilinear) + segundo KSampler con denoise "
             f"{HIRES_DENOISE}; ajusta scale_by/denoise a tu modelo."
+        )
+    if template == "img2img":
+        notes.append(
+            "Plantilla img2img: LoadImage 32 (imagen inicial) → VAEEncode → KSampler con denoise de la receta "
+            "(por defecto 0.6); carga tu imagen en el nodo LoadImage."
         )
     if recipe.get("prediction"):
         notes.append(f"Variante de predicción de la receta: {recipe.get('prediction')} (revisa que el checkpoint coincida).")
@@ -361,8 +367,24 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
                 next_link += 1
                 positive_ref = [combine_id, 0]
 
-    # 5: empty latent, 3: sampler.
-    nodes.append(_node(5, "EmptyLatentImage", {"width": width, "height": height, "batch_size": batch}, title="Latente vacío"))
+    # 5: latent (txt2img) or 32/33: init image + VAEEncode (img2img); 3: sampler.
+    if template == "img2img":
+        init_image = str(recipe.get("init_image") or "")
+        nodes.append(_node(32, "LoadImage", {"image": init_image}, title="Imagen inicial (configúrala)"))
+        nodes.append(_node(33, "VAEEncode", {"pixels": [32, 0], "vae": [4, 2]}, title="VAE Encode"))
+        links.append(_link(next_link, 32, 0, 33, 0, "IMAGE"))
+        next_link += 1
+        links.append(_link(next_link, 4, 2, 33, 1, "VAE"))
+        next_link += 1
+        latent_ref: list = [33, 0]
+        try:
+            denoise = max(0.02, min(1.0, float(recipe.get("denoise") if recipe.get("denoise") not in (None, "") else 0.6)))
+        except (TypeError, ValueError):
+            denoise = 0.6
+    else:
+        nodes.append(_node(5, "EmptyLatentImage", {"width": width, "height": height, "batch_size": batch}, title="Latente vacío"))
+        latent_ref = [5, 0]
+        denoise = 1.0
     nodes.append(
         _node(
             3,
@@ -371,13 +393,13 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
                 "model": current_model,
                 "positive": positive_ref,
                 "negative": negative_ref,
-                "latent_image": [5, 0],
+                "latent_image": latent_ref,
                 "seed": seed,
                 "steps": steps,
                 "cfg": cfg,
                 "sampler_name": sampler_name,
                 "scheduler": scheduler_name,
-                "denoise": 1.0,
+                "denoise": denoise,
             },
             title="KSampler",
         )
@@ -388,7 +410,7 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
     next_link += 1
     links.append(_link(next_link, negative_ref[0], negative_ref[1], 3, 2, "CONDITIONING"))
     next_link += 1
-    links.append(_link(next_link, 5, 0, 3, 3, "LATENT"))
+    links.append(_link(next_link, latent_ref[0], latent_ref[1], 3, 3, "LATENT"))
     next_link += 1
 
     # Optional hires template: native LatentUpscaleBy + second KSampler.
