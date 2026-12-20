@@ -2729,6 +2729,60 @@ class HubLinkAssistantTests(StudioTestBase):
             with self.assertRaises(ValueError):
                 resolve_link_via_api(discord_link)
 
+    def test_gumroad_product_resolves_with_token(self):
+        from .services.links import detect_link, resolve_link_via_api
+
+        link = "https://creator.gumroad.com/l/hero-pack"
+        self.assertEqual(detect_link(link)["api_resolver"], "gumroad")
+        save_provider_secrets({"gumroad_token": "gum-token"})
+        listing = Mock(status_code=200)
+        listing.raise_for_status.return_value = None
+        listing.json.return_value = {
+            "success": True,
+            "products": [{"id": "pid1", "permalink": "hero-pack", "custom_permalink": ""}],
+        }
+        detail = Mock(status_code=200)
+        detail.raise_for_status.return_value = None
+        detail.json.return_value = {
+            "success": True,
+            "product": {
+                "files": [
+                    {"name": "readme.txt", "url": "https://example.test/readme.txt"},
+                    {"name": "hero.safetensors", "url": "https://gamcdn.com/hero.safetensors"},
+                ]
+            },
+        }
+        with patch("studio.services.links.requests.get", side_effect=[listing, detail]) as fake_get:
+            resolved = resolve_link_via_api(link)
+        self.assertEqual(resolved["provider"], "gumroad")
+        self.assertEqual(resolved["filename"], "hero.safetensors")
+        self.assertEqual(resolved["url"], "https://gamcdn.com/hero.safetensors")
+        first = fake_get.call_args_list[0]
+        self.assertTrue(first.args[0].endswith("/v2/products"))
+        self.assertEqual(first.kwargs["params"]["access_token"], "gum-token")
+        self.assertIn("Bearer gum-token", first.kwargs["headers"]["Authorization"])
+        self.assertTrue(fake_get.call_args_list[1].args[0].endswith("/v2/products/pid1"))
+
+    def test_gumroad_requires_token_and_handles_errors(self):
+        from .services.links import resolve_link_via_api
+
+        link = "https://gumroad.com/l/hero-pack"
+        with self.assertRaises(ValueError):
+            resolve_link_via_api(link)
+        save_provider_secrets({"gumroad_token": "gum-token"})
+        denied = Mock(status_code=401)
+        with patch("studio.services.links.requests.get", return_value=denied):
+            with self.assertRaises(ValueError) as context:
+                resolve_link_via_api(link)
+        self.assertIn("rechazó el token", str(context.exception))
+        empty = Mock(status_code=200)
+        empty.raise_for_status.return_value = None
+        empty.json.return_value = {"success": True, "products": []}
+        with patch("studio.services.links.requests.get", return_value=empty):
+            with self.assertRaises(ValueError) as context:
+                resolve_link_via_api(link)
+        self.assertIn("no encontró ese producto", str(context.exception))
+
     def test_discord_resolve_endpoint_enqueues(self):
         resolved = {
             "provider": "discord",

@@ -107,8 +107,8 @@ TOKEN_DEFINITIONS = [
         "label": {"es": "Token de Gumroad", "en": "Gumroad token"},
         "group": "hub",
         "usage": {
-            "es": "Guardado para la API de Gumroad cuando esté disponible; sin acceso a contenido de pago no autorizado.",
-            "en": "Stored for the Gumroad API when available; no access to unauthorized paid content.",
+            "es": "API oficial v2 de Gumroad: resuelve los archivos de productos de tu propia cuenta desde el botón «Resolver con API y descargar». No accede a compras ajenas.",
+            "en": "Official Gumroad v2 API: resolves files of products owned by your account from the 'Resolve with API and download' button. It does not access others' purchases.",
         },
     },
     {
@@ -137,8 +137,8 @@ TOKEN_DEFINITIONS = [
         "label": {"es": "Token de Discord", "en": "Discord token"},
         "group": "hub",
         "usage": {
-            "es": "Guardado para la API oficial cuando esté disponible; el Hub usa enlaces adjuntos autorizados.",
-            "en": "Stored for the official API when available; the Hub uses authorized attachment links.",
+            "es": "Token de bot para resolver enlaces de mensajes de Discord autorizados mediante la API oficial (el bot debe tener acceso al canal).",
+            "en": "Bot token to resolve authorized Discord message links through the official API (the bot must have access to the channel).",
         },
     },
     {
@@ -147,8 +147,8 @@ TOKEN_DEFINITIONS = [
         "label": {"es": "Token de Twitter / X", "en": "Twitter / X token"},
         "group": "hub",
         "usage": {
-            "es": "Guardado para la API oficial cuando esté disponible; el Hub usa enlaces autorizados.",
-            "en": "Stored for the official API when available; the Hub uses authorized links.",
+            "es": "Token Bearer de la API v2 de X/Twitter para resolver fotos de tweets autorizados desde el botón de resolución.",
+            "en": "X/Twitter API v2 Bearer token to resolve photos from authorized tweets through the resolve button.",
         },
     },
     {

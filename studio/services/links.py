@@ -20,6 +20,7 @@ from .settings_store import provider_credentials
 
 DISCORD_MESSAGE_RE = re.compile(r"^/channels/(\d+)/(\d+)/(\d+)")
 TWITTER_STATUS_RE = re.compile(r"^/[^/]+/status(?:es)?/(\d+)")
+GUMROAD_PRODUCT_RE = re.compile(r"^/(?:l/)?([A-Za-z0-9_-]+)/?$")
 
 LINK_PROVIDERS = [
     {
@@ -287,10 +288,17 @@ def detect_link(url: str) -> dict:
         result["api_resolver"] = "discord"
     if rule["id"] == "twitter" and TWITTER_STATUS_RE.match(path):
         result["api_resolver"] = "twitter"
-    if result["api_resolver"]:
+    if rule["id"] == "gumroad" and GUMROAD_PRODUCT_RE.match(path):
+        result["api_resolver"] = "gumroad"
+    if result["api_resolver"] in {"discord", "twitter"}:
         result["guidance"] = {
             "es": "Enlace de mensaje/tweet reconocido: puedes resolverlo con la API oficial usando el token guardado del proveedor (Discord bot / X Bearer) desde el botón «Resolver con API y descargar».",
             "en": "Recognized message/tweet link: it can be resolved through the official API with the saved provider token (Discord bot / X Bearer) using the 'Resolve with API and download' button.",
+        }
+    elif result["api_resolver"] == "gumroad":
+        result["guidance"] = {
+            "es": "Enlace de producto de Gumroad: puedes resolver sus archivos con la API oficial y el token de Gumroad desde «Resolver con API y descargar». La API solo lista productos de la cuenta dueña del token y no elude compras ni paywalls.",
+            "en": "Gumroad product link: its files can be resolved through the official API with the Gumroad token using 'Resolve with API and download'. The API only lists products owned by the token's account and does not bypass purchases or paywalls.",
         }
     if rule["route"] == "share_url":
         resolved = resolve_share_url(raw)
@@ -309,6 +317,90 @@ def resolve_link_via_api(url: str) -> dict:
         )
     parsed = urlparse(str(url).strip())
     credentials = provider_credentials()
+    if resolver == "gumroad":
+        match = GUMROAD_PRODUCT_RE.match(parsed.path or "")
+        if not match:
+            raise ValueError("Enlace de producto de Gumroad no válido; usa https://gumroad.com/l/<permalink>.")
+        token = str(credentials.get("gumroad_token") or "").strip()
+        if not token:
+            raise ValueError("Guarda el token de Gumroad en Configuración → tokens para resolver tus productos.")
+        slug = match.group(1).lower()
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json",
+        }
+
+        def _gumroad_get(endpoint: str) -> dict:
+            try:
+                response = requests.get(
+                    endpoint,
+                    params={"access_token": token},
+                    headers=headers,
+                    timeout=_requests_timeout(),
+                )
+            except requests.RequestException as exc:
+                raise ValueError(f"No se pudo consultar la API de Gumroad: {exc}") from exc
+            if response.status_code in {401, 403}:
+                raise ValueError("Gumroad rechazó el token; comprueba que sea válido y de tu cuenta.")
+            response.raise_for_status()
+            payload = response.json() or {}
+            if isinstance(payload, dict) and payload.get("success") is False:
+                raise ValueError(f"Gumroad: {payload.get('error') or 'la API rechazó la consulta'}")
+            return payload if isinstance(payload, dict) else {}
+
+        listing = _gumroad_get("https://api.gumroad.com/v2/products")
+        products = listing.get("products") or []
+        product = None
+        for item in products:
+            if not isinstance(item, dict):
+                continue
+            keys = {
+                str(item.get("permalink") or "").lower(),
+                str(item.get("custom_permalink") or "").lower(),
+                str(item.get("id") or "").lower(),
+            }
+            if slug in keys:
+                product = item
+                break
+        if not product or not product.get("id"):
+            raise ValueError(
+                "Gumroad no encontró ese producto entre los de la cuenta del token "
+                "(la API oficial solo lista productos propios)."
+            )
+        detail = _gumroad_get(f"https://api.gumroad.com/v2/products/{product['id']}")
+        product_detail = detail.get("product") if isinstance(detail.get("product"), dict) else {}
+        files = product_detail.get("files") or []
+        if not isinstance(files, list):
+            files = []
+        names = [
+            str(item.get("name") or item.get("url") or "")
+            for item in files
+            if isinstance(item, dict)
+        ]
+        chosen_name = _pick_model_file(names, "")
+        if not chosen_name:
+            raise ValueError(
+                "El producto de Gumroad no tiene archivos de modelo descargables "
+                "(safetensors, ckpt, pt, bin, gguf…)."
+            )
+        selected = None
+        for item in files:
+            if isinstance(item, dict) and str(item.get("name") or item.get("url") or "") == chosen_name:
+                selected = item
+                break
+        selected_url = str((selected or {}).get("url") or "").strip()
+        if not selected_url:
+            raise ValueError("El archivo de Gumroad no tiene URL de descarga (puede ser solo streaming o externo).")
+        filename = str((selected or {}).get("name") or "") or selected_url.split("/")[-1].split("?")[0] or "asset"
+        return {
+            "provider": "gumroad",
+            "url": selected_url,
+            "filename": filename,
+            "display_name": f"Gumroad · {filename}",
+            "license": "",
+            "adult": False,
+        }
     if resolver == "discord":
         match = DISCORD_MESSAGE_RE.match(parsed.path or "")
         if not match:

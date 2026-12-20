@@ -215,8 +215,8 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
 - Nodos de terceros de ComfyUI: existe el hook de extensiones del operador con ejemplo ADetailer/Impact
   Pack, pero no se ha verificado contra una instalación real de Impact Pack; la plantilla regional usa
   `ConditioningSetArea`/`ConditioningCombine` nativos.
-- Proveedores sin API pública de descarga (MEGA, TeraBox, SeaArt, PixAI, Tensor.Art, Patreon, Gumroad):
-  se mantienen como enlace autorizado/archivo local; Discord y X resuelven enlaces autorizados por API.
+- Proveedores sin API pública de descarga (MEGA, TeraBox, SeaArt, PixAI, Tensor.Art, Patreon):
+  se mantienen como enlace autorizado/archivo local; Discord y X resuelven enlaces autorizados por API y Gumroad productos propios con su API.
 - OAuth (Patreon/Gumroad/Drive/Dropbox), verificación automática de ToS, credenciales integradas/SSH en
   hg/svn (las URL con usuario/contraseña funcionan), y pruebas en Firefox/Safari/lectores de pantalla.
 - MediaPipe legacy real (`solutions.pose`), otros modelos/versiones WD14 y backends de pose.
