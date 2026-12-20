@@ -13,6 +13,7 @@
   </div>
   <div class="d-flex flex-wrap gap-2 align-items-end">
     <button class="btn btn-outline-secondary" id="tag-bank-open" type="button"><i class="bi bi-tags me-1"></i>{% tr "project.tag_bank" %}</button>
+    <button class="btn btn-outline-secondary" id="open-swarmui" type="button" title="{% tr "project.open_swarmui_hint" %}"><i class="bi bi-box-arrow-up-right me-1"></i>{% tr "project.open_swarmui" %}</button>
     <button class="btn btn-outline-secondary" id="save-project"><i class="bi bi-save me-1"></i>{% tr "project.save" %}</button>
     <button class="btn btn-accent" id="compile-project"><i class="bi bi-lightning-charge me-1"></i>{% tr "project.compile" %}</button>
     <div>
@@ -245,7 +246,7 @@
               <div><label class="form-label" for="recipe-adetailer">{% tr "project.adetailer" %}</label><input class="form-control form-control-sm recipe-field" id="recipe-adetailer" data-recipe-key="adetailer" data-recipe-type="text"></div>
               <div><label class="form-label" for="recipe-controlnet">{% tr "project.controlnet" %}</label><input class="form-control form-control-sm recipe-field" id="recipe-controlnet" data-recipe-key="controlnet" data-recipe-type="text"></div>
               <div><label class="form-label" for="recipe-prediction">{% tr "project.prediction" %}</label><input class="form-control form-control-sm recipe-field" id="recipe-prediction" data-recipe-key="prediction" data-recipe-type="text" placeholder="epsilon / v_pred"></div>
-              <div><label class="form-label" for="recipe-workflow-template">{% tr "project.comfy_template" %}</label><select class="form-select form-select-sm recipe-field" id="recipe-workflow-template" data-recipe-key="workflow_template" data-recipe-type="text"><option value="">{% tr "project.comfy_template_standard" %}</option><option value="hires">{% tr "project.comfy_template_hires" %}</option></select></div>
+              <div><label class="form-label" for="recipe-workflow-template">{% tr "project.comfy_template" %}</label><select class="form-select form-select-sm recipe-field" id="recipe-workflow-template" data-recipe-key="workflow_template" data-recipe-type="text"><option value="">{% tr "project.comfy_template_standard" %}</option><option value="hires">{% tr "project.comfy_template_hires" %}</option><option value="regional">{% tr "project.comfy_template_regional" %}</option></select></div>
             </div>
             <datalist id="asset-names"></datalist>
             <div class="small text-body-secondary d-none mt-1" id="recipe-defaults-hint"></div>

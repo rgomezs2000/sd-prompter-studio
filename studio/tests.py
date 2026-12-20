@@ -2104,7 +2104,8 @@ class ComfyTemplateAndFeaturesTests(StudioTestBase):
         self.assertNotIn("FaceDetailer", types)
         features = {item["feature"]: item for item in built["features"]}
         self.assertFalse(features["adetailer"]["supported"])
-        self.assertFalse(features["regional_prompts"]["supported"])
+        self.assertTrue(features["regional_prompts"]["supported"])
+        self.assertFalse(features["regional_masks"]["supported"])
         self.assertFalse(features["upscaler_models"]["supported"])
         self.assertFalse(features["pages"]["supported"])
         self.assertTrue(features["controlnet"]["supported"])
@@ -2120,6 +2121,57 @@ class ComfyTemplateAndFeaturesTests(StudioTestBase):
         page = self.client.get(f"/projects/{project['id']}/")
         self.assertContains(page, 'id="recipe-workflow-template"')
         self.assertContains(page, "workflow_template")
+        self.assertContains(page, 'id="open-swarmui"')
+
+    def test_regional_template_builds_native_area_nodes(self):
+        from .services.comfy import build_comfyui_workflow
+
+        project = self._project(template="regional")
+        project["characters"] = []
+        project["regions"] = [
+            {"id": "r1", "name": "Hero", "x": 0.0, "y": 0.0, "width": 0.5, "height": 1.0, "prompt": "1girl, smile", "weight": 1.0},
+            {"id": "r2", "name": "Background", "x": 0.5, "y": 0.0, "width": 0.5, "height": 1.0, "prompt": "forest background", "weight": 1.0},
+        ]
+        compiled = compile_project(project)
+        recipe = resolve_recipe(project)
+        built = build_comfyui_workflow(project, compiled, recipe)
+        types = [node["type"] for node in built["workflow"]["nodes"]]
+        self.assertEqual(built["template"], "regional")
+        self.assertEqual(types.count("ConditioningSetArea"), 2)
+        self.assertEqual(types.count("ConditioningCombine"), 2)
+        self.assertEqual(types.count("CLIPTextEncode"), 4)
+        api = built["api"]
+        self.assertEqual(api["40"]["inputs"]["text"], "1girl, smile")
+        self.assertEqual(api["43"]["inputs"]["text"], "forest background")
+        self.assertEqual(api["41"]["inputs"]["width"], 512)
+        self.assertEqual(api["44"]["inputs"]["x"], 512)
+        self.assertEqual(api["42"]["inputs"]["conditioning_2"], ["41", 0])
+        self.assertEqual(api["3"]["inputs"]["positive"], ["45", 0])
+        self.assertGreaterEqual(built["workflow"]["last_node_id"], 45)
+        notes = "\n".join(built["notes"])
+        self.assertIn("Plantilla regional", notes)
+
+    def test_regional_template_falls_back_without_regions_and_blocks_unsafe_region(self):
+        from .services.comfy import build_comfyui_workflow
+
+        project = self._project(template="regional")
+        project["regions"] = []
+        compiled = compile_project(project)
+        built = build_comfyui_workflow(project, compiled, resolve_recipe(project))
+        self.assertEqual(built["template"], "standard")
+        self.assertIn("sin regiones", "\n".join(built["notes"]))
+        unsafe = self._project(template="regional")
+        unsafe["content_mode"] = "nsfw"
+        unsafe["content_rating"] = "explicit"
+        unsafe["characters"] = [
+            {"id": "c1", "name": "Hero", "gender": "female", "age_class": "adult", "options": ["age_adult"]}
+        ]
+        unsafe["regions"] = [
+            {"id": "r1", "name": "Bad", "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0, "prompt": "loli, child", "weight": 1.0}
+        ]
+        compiled_unsafe = compile_project(unsafe)
+        with self.assertRaises(ValueError):
+            build_comfyui_workflow(unsafe, compiled_unsafe, resolve_recipe(unsafe))
 
 
 class ComfySwarmExportTests(StudioTestBase):
@@ -2615,6 +2667,89 @@ class SettingsTokenManagerTests(StudioTestBase):
         settings_js = Path(settings.BASE_DIR, "studio", "static", "studio", "settings.js").read_text(encoding="utf-8")
         for marker in ("token_defs", "data-token-clear", "data-token-toggle", "providerSecretClear", "settings.token_group_"):
             self.assertIn(marker, settings_js)
+
+
+class ReleaseToolingTests(StudioTestBase):
+    def test_swarmui_url_setting_and_editor_button(self):
+        saved = self.put_json("/api/settings/", {"swarmui_url": "http://127.0.0.1:7801/"})
+        self.assertEqual(saved.status_code, 200, saved.content)
+        self.assertEqual(saved.json()["settings"]["swarmui_url"], "http://127.0.0.1:7801/")
+        rejected = self.put_json("/api/settings/", {"swarmui_url": "javascript:alert(1)"})
+        self.assertEqual(rejected.status_code, 200)
+        self.assertEqual(rejected.json()["settings"]["swarmui_url"], "")
+        settings_page = self.client.get("/settings/")
+        self.assertContains(settings_page, 'id="settings-swarmui-url"')
+        project = self.create_project()
+        page = self.client.get(f"/projects/{project['id']}/")
+        self.assertContains(page, 'id="open-swarmui"')
+        project_js = Path(settings.BASE_DIR, "studio", "static", "studio", "project.js").read_text(encoding="utf-8")
+        self.assertIn("openSwarmUI", project_js)
+        self.assertIn("swarmui_url", project_js)
+
+    def test_studio_smoke_command_passes(self):
+        output = io.StringIO()
+        call_command("studio_smoke", "--json", stdout=output)
+        payload = json.loads(output.getvalue())
+        self.assertTrue(payload["ok"], payload)
+        names = {item["name"] for item in payload["checks"]}
+        for expected in ("health", "no_database", "no_login", "meta", "taxonomy", "guides_edges", "tagger_optional"):
+            self.assertIn(expected, names)
+        self.assertIn("page:/", names)
+        self.assertIn("page:/settings/", names)
+
+    def test_doctor_reports_analyzers(self):
+        output = io.StringIO()
+        call_command("studio_doctor", "--json", stdout=output)
+        data = json.loads(output.getvalue())
+        self.assertIn("analyzers", data)
+        self.assertIn("tagger", data["analyzers"])
+        kinds = [item["kind"] for item in data["analyzers"]["guides"]["guides"]]
+        self.assertEqual(kinds, ["edges", "depth", "pose"])
+
+    def test_deployment_scripts_and_compose_files_exist(self):
+        base = Path(settings.BASE_DIR)
+        for name in (
+            "scripts/smoke.ps1",
+            "scripts/smoke.sh",
+            "scripts/docker_smoke.sh",
+            "docker-compose.yml",
+            "docs/DEPLOYMENT.md",
+        ):
+            self.assertTrue((base / name).is_file(), name)
+        compose = (base / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("studio_queue_worker", compose)
+        self.assertIn("STUDIO_QUEUE_MODE", compose)
+        self.assertIn("/api/health/", compose)
+        docker_smoke = (base / "scripts" / "docker_smoke.sh").read_text(encoding="utf-8")
+        self.assertIn("docker build", docker_smoke)
+        self.assertIn("studio_smoke", docker_smoke)
+        deployment = (base / "docs" / "DEPLOYMENT.md").read_text(encoding="utf-8")
+        self.assertIn("studio_smoke", deployment)
+        self.assertIn("STUDIO_ALLOWED_HOSTS", deployment)
+        self.assertIn("Docker", deployment)
+
+
+class I18nCoverageTests(StudioTestBase):
+    def test_template_and_js_i18n_keys_exist_in_both_packs(self):
+        from .services.i18n import get_translations
+
+        base = Path(settings.BASE_DIR)
+        keys = set()
+        for path in (base / "studio" / "templates").rglob("*.html"):
+            keys |= set(re.findall(r'\{%\s*tr\s+"([^"]+)"', path.read_text(encoding="utf-8")))
+        for path in (base / "studio" / "static" / "studio").glob("*.js"):
+            keys |= set(re.findall(r'\bT\(\s*"([^"]+)"', path.read_text(encoding="utf-8")))
+        keys = {key for key in keys if not key.endswith(("_", "."))}
+        self.assertGreater(len(keys), 100)
+        for language in ("es", "en"):
+            translations = get_translations(language)
+            missing = sorted(key for key in keys if key not in translations)
+            self.assertFalse(missing, f"{language}: {missing}")
+
+    def test_mobile_css_has_small_screen_rules(self):
+        css = (Path(settings.BASE_DIR) / "studio" / "static" / "studio" / "studio.css").read_text(encoding="utf-8")
+        self.assertIn("@media (max-width: 576px)", css)
+        self.assertIn("studio-page-head", css)
 
 
 class AccessibilityShortcutTests(StudioTestBase):

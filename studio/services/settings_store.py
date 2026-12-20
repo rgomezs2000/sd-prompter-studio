@@ -254,6 +254,8 @@ def _normalise(values: dict) -> dict:
             else:
                 merged[key] = bool(value)
     merged["extreme_consent_version"] = str(merged.get("extreme_consent_version") or "").strip()[:40]
+    swarmui_url = str(merged.get("swarmui_url") or "").strip()[:1000]
+    merged["swarmui_url"] = swarmui_url if re.match(r"^https?://[^\s]+$", swarmui_url) else ""
     return merged
 
 

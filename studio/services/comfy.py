@@ -22,7 +22,7 @@ import json
 import re
 
 LORA_TOKEN_RE = re.compile(r"<lora:[^>]+>", re.IGNORECASE)
-WORKFLOW_TEMPLATES = {"standard", "hires"}
+WORKFLOW_TEMPLATES = {"standard", "hires", "regional"}
 HIRES_SCALE = 1.5
 HIRES_DENOISE = 0.45
 
@@ -61,10 +61,52 @@ def comfyui_feature_matrix(project: dict | None = None, recipe: dict | None = No
         {"feature": "controlnet", "supported": True, "optional": True, "notes": "Se genera si la receta declara un modelo; el nodo LoadImage queda vacío para que cargues tu imagen de control."},
         {"feature": "hires_upscale", "supported": True, "optional": True, "notes": "Plantilla hires: LatentUpscaleBy ×1.5 (bilinear) + segundo KSampler (denoise 0.45)."},
         {"feature": "adetailer", "supported": False, "requires": "ComfyUI-Impact-Pack u otro pack de detalle facial", "notes": "El campo adetailer queda en recipe.json; no se generan nodos de terceros."},
-        {"feature": "regional_prompts", "supported": False, "requires": "nodos regionales personalizados", "notes": "Las regiones se exportan por separado; el workflow no las conecta."},
+        {"feature": "regional_prompts", "supported": True, "optional": True, "notes": "Plantilla regional: una caja ConditioningSetArea por región combinada con ConditioningCombine (nodos nativos; aproximación por rectángulos)."},
+        {"feature": "regional_masks", "supported": False, "requires": "nodos regionales personalizados (máscara)", "notes": "La máscara regional de A1111 se exporta en su archivo; ComfyUI no recibe máscaras en la plantilla actual."},
         {"feature": "upscaler_models", "supported": False, "requires": "nodos de upscale (Ultimate SD Upscale, ESRGAN…)", "notes": "El campo upscaler queda en recipe.json; la plantilla hires usa LatentUpscaleBy nativo."},
         {"feature": "pages", "supported": False, "notes": "La ejecución/render de páginas no está integrada."},
     ]
+
+
+def _comfy_region_entries(project: dict, width: int, height: int) -> list[dict]:
+    """Normalize regions into pixel boxes for the native ComfyUI regional template."""
+    raw_regions = project.get("regions") or []
+    if not raw_regions:
+        return []
+    from .regions import normalize_regions
+    from .safety import validate_safety
+
+    characters = {
+        str(item.get("id") or ""): item
+        for item in (project.get("characters") or [])
+        if isinstance(item, dict)
+    }
+    entries: list[dict] = []
+    for index, region in enumerate(normalize_regions(raw_regions)):
+        region_prompt = str(region.get("prompt") or "").strip()
+        text = region_prompt or str(region.get("name") or "").strip() or f"región {index + 1}"
+        selected = [characters[cid] for cid in region.get("characters", []) if cid in characters]
+        synthetic = dict(project)
+        if selected:
+            synthetic["characters"] = selected
+        synthetic["raw_positive"] = " ".join(
+            part for part in (str(project.get("raw_positive") or ""), region_prompt) if part
+        )
+        if validate_safety(synthetic):
+            raise ValueError(f"La región '{region.get('name')}' está bloqueada por la regla dura de contenido.")
+        entries.append(
+            {
+                "id": str(region.get("id") or ""),
+                "name": str(region.get("name") or f"Región {index + 1}"),
+                "text": text,
+                "x": int(round(region["x"] * width)),
+                "y": int(round(region["y"] * height)),
+                "width": max(1, int(round(region["width"] * width))),
+                "height": max(1, int(round(region["height"] * height))),
+                "weight": float(region.get("weight") or 1.0),
+            }
+        )
+    return entries
 
 
 def _node(node_id: int, class_type: str, inputs: dict, *, title: str = "") -> dict:
@@ -133,6 +175,9 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
     if template not in WORKFLOW_TEMPLATES:
         notes.append(f"Plantilla de workflow desconocida '{template}'; se usa 'standard'.")
         template = "standard"
+    if template == "regional" and not project.get("regions"):
+        notes.append("Plantilla regional sin regiones: se usa el workflow estándar.")
+        template = "standard"
     if template == "hires":
         notes.append(
             f"Plantilla hires: LatentUpscaleBy ×{HIRES_SCALE} (bilinear) + segundo KSampler con denoise "
@@ -159,7 +204,17 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
                 "para el upscale latente nativo o añade tu nodo."
             )
     if project.get("regions"):
-        notes.append("Prompting regional: las regiones se exportan en su archivo regional; el workflow no genera nodos regionales personalizados.")
+        if template == "regional":
+            notes.append(
+                "Plantilla regional: una caja ConditioningSetArea por región combinada con ConditioningCombine "
+                "(nodos nativos de ComfyUI). Aproximación por rectángulos: las regiones pueden solaparse y el "
+                "negativo por región no se aplica (solo el negativo global)."
+            )
+        else:
+            notes.append(
+                "Prompting regional: el proyecto tiene regiones; usa la plantilla regional de ComfyUI "
+                "(ConditioningSetArea) o el archivo regional exportado; este workflow no las conecta."
+            )
     if project.get("pages"):
         notes.append("Páginas: no se ejecutan ni se convierten en nodos en esta versión.")
 
@@ -249,6 +304,62 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
             "ControlNet: el nodo LoadImage 20 está vacío; cárgale tu imagen de control (Canny/OpenPose/profundidad…). "
             "Ajusta strength/start/end en el nodo ControlNetApplyAdvanced."
         )
+
+    # Optional regional template: native ConditioningSetArea + ConditioningCombine
+    # rectangles (one per region) merged into the positive conditioning.
+    if template == "regional":
+        regions = _comfy_region_entries(project, width, height)
+        if not regions:
+            notes.append("Plantilla regional sin regiones: se usa el workflow estándar.")
+            template = "standard"
+        else:
+            for index, region in enumerate(regions):
+                encode_id = 40 + index * 3
+                area_id = 41 + index * 3
+                combine_id = 42 + index * 3
+                region_text = region["text"]
+                if abs(region["weight"] - 1.0) > 0.001:
+                    region_text = f"({region_text}:{region['weight']:g})"
+                nodes.append(
+                    _node(
+                        encode_id,
+                        "CLIPTextEncode",
+                        {"text": region_text, "clip": current_clip},
+                        title=f"Región {index + 1}: prompt",
+                    )
+                )
+                links.append(_link(next_link, current_clip[0], current_clip[1], encode_id, 0, "CLIP"))
+                next_link += 1
+                nodes.append(
+                    _node(
+                        area_id,
+                        "ConditioningSetArea",
+                        {
+                            "conditioning": [encode_id, 0],
+                            "width": region["width"],
+                            "height": region["height"],
+                            "x": region["x"],
+                            "y": region["y"],
+                            "strength": 1.0,
+                        },
+                        title=f"Región {index + 1}: {region['name']}",
+                    )
+                )
+                links.append(_link(next_link, encode_id, 0, area_id, 0, "CONDITIONING"))
+                next_link += 1
+                nodes.append(
+                    _node(
+                        combine_id,
+                        "ConditioningCombine",
+                        {"conditioning_1": positive_ref, "conditioning_2": [area_id, 0]},
+                        title=f"Regiones: combinar {index + 1}",
+                    )
+                )
+                links.append(_link(next_link, positive_ref[0], positive_ref[1], combine_id, 0, "CONDITIONING"))
+                next_link += 1
+                links.append(_link(next_link, area_id, 0, combine_id, 1, "CONDITIONING"))
+                next_link += 1
+                positive_ref = [combine_id, 0]
 
     # 5: empty latent, 3: sampler.
     nodes.append(_node(5, "EmptyLatentImage", {"width": width, "height": height, "batch_size": batch}, title="Latente vacío"))

@@ -12,8 +12,10 @@ import django
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
+from studio.services.guides import guide_availability
 from studio.services.hardware import hardware_report, low_memory_active
 from studio.services.hardware_matrix import matrix_report
+from studio.services.tagger import tagger_availability
 from studio.services.reference_analysis import analysis_configured
 from studio.services.repositories import repository_tool_status
 from studio.services.settings_store import load_settings
@@ -74,6 +76,7 @@ class Command(BaseCommand):
             "repository_clients": repository_tool_status(),
             "hardware": hardware_report(),
             "hardware_matrix": matrix_report(),
+            "analyzers": {"tagger": tagger_availability(), "guides": guide_availability()},
         }
 
     def handle(self, *args, **options):
@@ -110,4 +113,22 @@ class Command(BaseCommand):
                 for item in matrix["devices"]
             )
             lines.append(f"Matriz de hardware ({matrix.get('matrix_version', '')}): {states}")
+        analyzers = report.get("analyzers") or {}
+        tagger_info = analyzers.get("tagger") or {}
+        lines.append(
+            "Tagger local: " + ("disponible" if tagger_info.get("available") else "no disponible")
+            + (" · " + str(tagger_info.get("worker")) if tagger_info.get("worker") else "")
+        )
+        guide_info = {
+            item.get("kind"): item
+            for item in ((analyzers.get("guides") or {}).get("guides") or [])
+            if isinstance(item, dict)
+        }
+        if guide_info:
+            lines.append(
+                "Guías: " + ", ".join(
+                    f"{kind}=" + ("disponible" if info.get("available") else "no")
+                    for kind, info in guide_info.items()
+                )
+            )
         self.stdout.write("\n".join(lines))

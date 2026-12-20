@@ -1,0 +1,36 @@
+services:
+  web:
+    build: .
+    environment:
+      STUDIO_DEBUG: "0"
+      STUDIO_ALLOWED_HOSTS: "127.0.0.1,localhost"
+      STUDIO_QUEUE_MODE: "worker"
+    ports:
+      - "8000:8000"
+    volumes:
+      - studio-data:/app/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/', timeout=5)"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  queue:
+    build: .
+    command: python manage.py studio_queue_worker
+    environment:
+      STUDIO_DEBUG: "0"
+      STUDIO_ALLOWED_HOSTS: "127.0.0.1,localhost"
+      STUDIO_QUEUE_MODE: "worker"
+    volumes:
+      - studio-data:/app/data
+    depends_on:
+      - web
+
+volumes:
+  studio-data:

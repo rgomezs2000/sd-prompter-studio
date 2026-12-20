@@ -138,6 +138,7 @@ STUDIO_DEFAULT_SETTINGS = {
     "nsfw_gate": "session",
     "extreme_consent": False,
     "extreme_consent_version": "",
+    "swarmui_url": "",
     "show_adult_results": True,
     "blur_thumbnails": True,
     "warn_before_open": True,

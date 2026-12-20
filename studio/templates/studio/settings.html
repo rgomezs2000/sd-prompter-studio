@@ -147,6 +147,11 @@
         </div>
         <p class="small text-body-secondary mt-2 mb-0">{% tr "settings.data_dir" %}: <code>{{ studio_data_dir }}</code></p>
         <p class="small text-body-secondary mt-1 mb-0">{% tr "settings.hub_paths_hint" %}</p>
+        <div class="mt-3">
+          <label class="form-label" for="settings-swarmui-url">{% tr "settings.swarmui_url" %}</label>
+          <input class="form-control" id="settings-swarmui-url" type="url" placeholder="http://127.0.0.1:7801/" autocomplete="off">
+          <p class="small text-body-secondary mt-1 mb-0">{% tr "settings.swarmui_url_hint" %}</p>
+        </div>
       </div>
     </div>
 

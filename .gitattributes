@@ -1,0 +1,2 @@
+# Shell scripts must keep LF so they run in Linux/cloud hosts.
+*.sh text eol=lf

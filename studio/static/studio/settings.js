@@ -154,6 +154,7 @@
       fill("settings-flags", prefs.show_content_flags);
       fill("settings-vision-endpoint", prefs.vision_endpoint);
       fill("settings-vision-model", prefs.vision_model);
+      fill("settings-swarmui-url", prefs.swarmui_url);
       renderTokenFields(data.secret_presence || {});
       showGateStatus(data);
       loadExtremeConsent();
@@ -191,7 +192,8 @@
       confirm_adult_download: byId("settings-confirm-adult").checked,
       show_content_flags: byId("settings-flags").checked,
       vision_endpoint: byId("settings-vision-endpoint").value,
-      vision_model: byId("settings-vision-model").value
+      vision_model: byId("settings-vision-model").value,
+      swarmui_url: byId("settings-swarmui-url").value
     };
   }
 

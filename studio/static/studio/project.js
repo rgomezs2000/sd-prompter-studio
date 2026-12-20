@@ -2126,6 +2126,32 @@
     }
   }
 
+  async function openSwarmUI() {
+    var settings;
+    try {
+      settings = await window.Studio.apiFetch("GET", window.STUDIO.urls.settings);
+    } catch (error) {
+      window.Studio.toast("warning", T("project.swarmui_no_url", "Set the SwarmUI URL in Settings first."));
+      return;
+    }
+    var url = String((settings.settings || {}).swarmui_url || "").trim();
+    if (!url) {
+      window.Studio.toast("warning", T("project.swarmui_no_url", "Set the SwarmUI URL in Settings first."));
+      return;
+    }
+    var area = document.getElementById("compiled-positive");
+    var positive = area ? String(area.value || "") : "";
+    if (positive && navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(positive);
+        window.Studio.toast("info", T("project.swarmui_copied", "Positive prompt copied; paste it in SwarmUI (no stable import API)."));
+      } catch (error) {
+        // Clipboard access is optional; the link still opens.
+      }
+    }
+    window.open(url, "_blank", "noopener");
+  }
+
   function bindActionButtons() {
     var save = document.getElementById("save-project");
     if (save) save.addEventListener("click", function () { saveProject(); });
@@ -2133,6 +2159,8 @@
     if (compile) compile.addEventListener("click", function () { compileProject(false); });
     var exportButton = document.getElementById("export-project");
     if (exportButton) exportButton.addEventListener("click", exportProject);
+    var swarmButton = document.getElementById("open-swarmui");
+    if (swarmButton) swarmButton.addEventListener("click", openSwarmUI);
     var addCharacter = document.getElementById("add-character");
     if (addCharacter) addCharacter.addEventListener("click", function () {
       if (!Array.isArray(state.project.characters)) state.project.characters = [];

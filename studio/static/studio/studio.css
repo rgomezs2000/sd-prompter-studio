@@ -826,3 +826,44 @@ html[data-studio-theme="contrast"] .text-body-secondary {
 kbd {
   font-size: 0.8em;
 }
+
+/* Small-screen refinements (mobile). */
+@media (max-width: 576px) {
+  .studio-main {
+    padding-left: 0.75rem !important;
+    padding-right: 0.75rem !important;
+  }
+  .studio-page-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.75rem;
+  }
+  .studio-page-head > .d-flex {
+    align-items: stretch !important;
+    flex-direction: column;
+  }
+  .studio-page-head .form-select,
+  .studio-page-head .btn {
+    width: 100%;
+  }
+  .studio-card .card-header {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .modal-dialog {
+    margin: 0.5rem;
+  }
+  .prompt-toolbar {
+    flex-wrap: wrap;
+  }
+  .navbar .form-select,
+  .navbar .btn {
+    width: 100%;
+  }
+  .studio-footer .container-fluid {
+    flex-direction: column;
+  }
+  .table-responsive {
+    font-size: 0.875rem;
+  }
+}
