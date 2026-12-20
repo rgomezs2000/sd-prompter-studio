@@ -5,7 +5,7 @@
 <div class="studio-page-head">
   <div class="flex-grow-1">
     <div class="d-flex align-items-center flex-wrap gap-2">
-      <a class="btn btn-sm btn-outline-secondary" href="{% url 'studio:dashboard' %}"><i class="bi bi-arrow-left"></i></a>
+      <a class="btn btn-sm btn-outline-secondary" href="{% url 'studio:dashboard' %}" title="{% tr "common.back" %}" aria-label="{% tr "common.back" %}"><i class="bi bi-arrow-left"></i></a>
       <h1 class="h3 mb-0">{% tr "project.title" %}</h1>
       <span class="badge text-bg-secondary" id="project-save-state" role="status" aria-live="polite">{% tr "common.saved" %}</span>
     </div>
@@ -187,7 +187,7 @@
                   <button class="btn btn-sm btn-outline-secondary" type="button" data-paste-target="#raw-positive" title="{% tr "common.paste" %}"><i class="bi bi-clipboard-plus me-1"></i>{% tr "common.paste" %}</button>
                   <button class="btn btn-sm btn-outline-secondary" type="button" data-select-target="#raw-positive" title="{% tr "common.select_all" %}"><i class="bi bi-select-all"></i></button>
                 </div>
-                <textarea class="form-control prompt-box" id="raw-positive" placeholder="artist:..., custom tags, (tag:1.2)"></textarea>
+                <textarea class="form-control prompt-box" id="raw-positive" aria-label="{% tr "project.raw_positive" %}" placeholder="artist:..., custom tags, (tag:1.2)"></textarea>
                 <div class="studio-section-title mt-3">{% tr "project.negative" %}</div>
                 <div class="prompt-toolbar">
                   <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#negative" title="{% tr "common.copy" %}"><i class="bi bi-clipboard me-1"></i>{% tr "common.copy" %}</button>
@@ -195,7 +195,7 @@
                   <button class="btn btn-sm btn-outline-secondary" type="button" data-paste-target="#negative" title="{% tr "common.paste" %}"><i class="bi bi-clipboard-plus me-1"></i>{% tr "common.paste" %}</button>
                   <button class="btn btn-sm btn-outline-secondary" type="button" data-select-target="#negative" title="{% tr "common.select_all" %}"><i class="bi bi-select-all"></i></button>
                 </div>
-                <textarea class="form-control prompt-box" id="negative" placeholder="lowres, bad anatomy, ..."></textarea>
+                <textarea class="form-control prompt-box" id="negative" aria-label="{% tr "project.negative" %}" placeholder="lowres, bad anatomy, ..."></textarea>
                 <div class="studio-section-title mt-3">{% tr "project.raw_negative" %}</div>
                 <div class="prompt-toolbar">
                   <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#raw-negative" title="{% tr "common.copy" %}"><i class="bi bi-clipboard me-1"></i>{% tr "common.copy" %}</button>
@@ -203,7 +203,7 @@
                   <button class="btn btn-sm btn-outline-secondary" type="button" data-paste-target="#raw-negative" title="{% tr "common.paste" %}"><i class="bi bi-clipboard-plus me-1"></i>{% tr "common.paste" %}</button>
                   <button class="btn btn-sm btn-outline-secondary" type="button" data-select-target="#raw-negative" title="{% tr "common.select_all" %}"><i class="bi bi-select-all"></i></button>
                 </div>
-                <textarea class="form-control prompt-box" id="raw-negative"></textarea>
+                <textarea class="form-control prompt-box" id="raw-negative" aria-label="{% tr "project.raw_negative" %}"></textarea>
                 <details class="mt-3" id="negative-assistant">
                   <summary class="small fw-semibold">{% tr "project.negative_assistant" %}</summary>
                   <p class="small text-body-secondary mt-2 mb-2">{% tr "project.negative_assistant_hint" %}</p>
@@ -422,17 +422,17 @@
         <div class="studio-section-title">{% tr "project.prompt" %}</div>
         <div class="prompt-toolbar">
           <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#compiled-positive" title="{% tr "common.copy" %}"><i class="bi bi-clipboard me-1"></i>{% tr "common.copy" %}</button>
-          <button class="btn btn-sm btn-outline-secondary" type="button" data-select-target="#compiled-positive"><i class="bi bi-select-all"></i></button>
+          <button class="btn btn-sm btn-outline-secondary" type="button" data-select-target="#compiled-positive" title="{% tr "common.select_all" %}" aria-label="{% tr "common.select_all" %}"><i class="bi bi-select-all"></i></button>
           <button class="btn btn-sm btn-outline-secondary" type="button" data-download-target="#compiled-positive" data-download-name="positive.txt"><i class="bi bi-download"></i> TXT</button>
         </div>
-        <textarea class="form-control prompt-box" id="compiled-positive" readonly></textarea>
+        <textarea class="form-control prompt-box" id="compiled-positive" aria-label="{% tr "project.prompt" %}" readonly></textarea>
         <div class="studio-section-title mt-3">{% tr "project.negative" %}</div>
         <div class="prompt-toolbar">
           <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#compiled-negative" title="{% tr "common.copy" %}"><i class="bi bi-clipboard me-1"></i>{% tr "common.copy" %}</button>
-          <button class="btn btn-sm btn-outline-secondary" type="button" data-select-target="#compiled-negative"><i class="bi bi-select-all"></i></button>
+          <button class="btn btn-sm btn-outline-secondary" type="button" data-select-target="#compiled-negative" title="{% tr "common.select_all" %}" aria-label="{% tr "common.select_all" %}"><i class="bi bi-select-all"></i></button>
           <button class="btn btn-sm btn-outline-secondary" type="button" data-download-target="#compiled-negative" data-download-name="negative.txt"><i class="bi bi-download"></i> TXT</button>
         </div>
-        <textarea class="form-control prompt-box" id="compiled-negative" readonly></textarea>
+        <textarea class="form-control prompt-box" id="compiled-negative" aria-label="{% tr "project.negative" %}" readonly></textarea>
         <div class="d-flex gap-2 mt-3">
           <button class="btn btn-sm btn-outline-secondary" id="download-prompt-json"><i class="bi bi-filetype-json me-1"></i>JSON</button>
         </div>

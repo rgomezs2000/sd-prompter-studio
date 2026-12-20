@@ -213,6 +213,15 @@ html[data-studio-theme="contrast"] .text-body-secondary {
   color: #fff !important;
 }
 
+/* Bootstrap dark/light secondary text is below WCAG AA on the footer. */
+html[data-bs-theme="dark"] .text-secondary {
+  color: #b6c2cf !important;
+}
+
+html[data-bs-theme="light"] .text-secondary {
+  color: #4f5963 !important;
+}
+
 .studio-nav {
   background: color-mix(in srgb, var(--bs-body-bg) 82%, transparent);
   backdrop-filter: blur(18px);

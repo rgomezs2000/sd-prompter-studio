@@ -102,6 +102,24 @@ Resultados verificados con una fotografía real y los workers:
 - `studio_anatomy --image` sobre una muestra generada con manos defectuosas → `malformed hand` 0.9998 (umbral 0.75) y `waxy skin` 0.6021 (umbral 0.55); sobre otras dos muestras de la misma serie no superó ningún umbral, coherente con los falsos negativos que advierte la model card. La salida ONNX se comparó con el modelo PyTorch original: diferencia absoluta máxima de logits `1.7e-5`.
 - La foto de manos (no generada) no activó etiquetas documentadas (`malformed eyes` 0.8252 < 0.9, `bad anatomy` 0.6006 < 0.9); el modelo no está validado en fotografías. `studio_doctor` informa los cinco analizadores (tagger, guías, manos y anatomía).
 - También se validaron modelos ONNX sintéticos (tagger/profundidad/pose).
+- **WD14 alternativos**: `wd-v1-4-vit-tagger-v2` (373 MB, 9083 etiquetas, entrada NHWC) y
+  `wd-swinv2-tagger-v3` (467 MB, 10861 etiquetas, NHWC) con el mismo worker; sobre la foto de prueba
+  devolvieron `solo` 0.9717, `1girl` 0.9463, `brown_hair` 0.8903 y `1girl` 0.971, `solo` 0.9589,
+  `realistic` 0.8799 (~9 s por imagen en CPU).
+- **Profundidad alternativa**: Depth Anything V2 base cuantizado (102 MB, salida 1024×576 en ~23 s) y
+  Depth Anything small fp32 (99 MB, ~10 s), ambos mediante `STUDIO_DEPTH_MODEL`.
+- **Pose alternativa**: `pose_landmarker_full.task` (9,4 MB) con MediaPipe Tasks y mapa 1024×576 (~13 s);
+  `studio_guide --check` refleja el `.task` configurado. También se validó **MediaPipe legacy real**
+  0.10.21 en un entorno aislado (`solutions.pose` presente, `mediapipe_legacy=true`): el worker generó
+  el mapa de pose 1024×576 sin errores.
+- **Proveedores ONNX Runtime**: los workers usan `resolve_onnx_providers` según `Configuración → dispositivo`
+  (auto/cpu/cuda/rocm/xpu/mps/tpu) con caída a CPU; `studio_doctor` muestra los proveedores disponibles y
+  resueltos. En este equipo el `onnxruntime` CPU ofrece Azure/CPU; además se probó
+  `onnxruntime-directml` 1.24.4 (proveedores `DmlExecutionProvider`/`CPUExecutionProvider`) en la GPU Intel
+  UHD: el tagger (~43,5 s) y la profundidad (~95,3 s) se ejecutaron con DirectML, pero fueron más lentos
+  que CPU (~9 s y ~2,9 s respectivamente) en esa iGPU. La ruta GPU DirectML es funcional, no una promesa de
+  aceleración. **CUDA/ROCm/OpenVINO/CoreML y TPU no se han validado** (no hay hardware compatible/TPU en
+  este host); `tpu` cae a CPU.
 
 Cada instalación debe revalidar con sus modelos/versiones; los extras y modelos no forman parte del repo.
 `requirements-extra.txt` documenta las dependencias opcionales. La pose por MediaPipe **Tasks** exige
@@ -146,21 +164,52 @@ Validación real en este equipo con la cola:
 python -m pip install selenium
 python manage.py runserver 127.0.0.1:8000
 python scripts/browser_smoke.py --base-url http://127.0.0.1:8000 --project-id <id> --diagnose-image <muestra.jpg>
+python scripts/browser_smoke.py --base-url http://127.0.0.1:8000 --project-id <id> --viewports all
+python scripts/browser_smoke.py --base-url http://127.0.0.1:8000 --project-id <id> --browser firefox --viewports all
 ```
 
-Usa Selenium con Microsoft Edge (o `--browser chrome`) headless y emula 390×844 por CDP. Verifica 8
-páginas, ausencia de desbordes horizontales, enlace "Saltar al contenido", `<main>`, errores severos de
-consola, botón de navegación móvil, foco del modal del banco de tags (apertura y retorno al botón al
-cerrar), el lector de prompts pegados (detecta BREAK/LoRA/embedding/taxonomía y aplica positivo y
-negativo al proyecto), los selects nuevos de Receta (plantillas ComfyUI y backend regional Forge Couple)
-y, con `--diagnose-image`, el flujo real de Diagnóstico con las casillas locales de manos y anatomía
-(true/counts/tags y ambas secciones visibles). En este equipo pasó con 0 fallos en dos imágenes
-(`woman_hands.jpg`: 2 manos y confianza 0.95; una muestra AI defectuosa: 0 manos y `malformed hand` 1.00 +
-`waxy skin` 0.60), `console_severe=[]`, `restored_to_trigger=true` y el bloque `prompt_reader` con el
-positivo/negativo limpio aplicado; capturas y `results.json` en `data/browser-smoke/` (ignorado). La
-prueba real detectó y permitió corregir que los checkboxes y contenedores de resultado de Diagnóstico
-compartían `id`, por lo que el JS escribía los informes dentro de los checkboxes. No requiere Selenium
-para la app ni la suite base.
+Usa Selenium con Microsoft Edge/Chrome (CDP), Firefox o Safari (`safaridriver`, solo macOS) y permite
+`--viewports small,mobile,tablet,desktop,wide|all` (320×568, 390×844, 768×1024, 1280×800, 1440×900).
+Verifica 8 páginas, ausencia de desbordes horizontales, enlace "Saltar al contenido", `<main>`, errores
+severos de consola (donde el navegador los expone), botón de navegación colapsado, foco del modal del banco
+de tags, lector de prompts pegados, selects de Receta y, con `--diagnose-image`, el flujo real de
+Diagnóstico con manos y anatomía. En este equipo pasaron con 0 fallos **Edge y Firefox** en los 5 viewports
+(40 páginas de layout cada uno); las interacciones (modal, lector de prompts, Receta y Diagnóstico real con
+dos imágenes: `woman_hands.jpg` 2 manos/confianza 0.95 y una muestra AI defectuosa con `malformed hand` 1.00 +
+`waxy skin` 0.60) se ejercieron en el viewport principal. Firefox en Windows
+no permite ventanas interiores a 500 px, por lo que los viewports `small`/`mobile` quedan limitados a 500 px
+y se registra el ancho real; el smoke Playwright de `scripts/accessibility/` cubre 320/390 px exactos en
+Firefox y WebKit. Safari real requiere macOS (no se pudo ejecutar aquí). La prueba Selenium detectó y
+permitió corregir que los checkboxes y contenedores de resultado de Diagnóstico compartían `id`. No requiere
+Selenium para la app ni la suite base.
+
+## 2.5 Accesibilidad y lector de pantalla (opcional, hecho aquí)
+
+Herramientas Node 24+ en `scripts/accessibility/` (Playwright, axe-core y Guidepup; ver su README):
+
+```powershell
+cd scripts\accessibility
+npm install
+npx playwright install chromium firefox webkit
+node a11y-smoke.mjs --base-url http://127.0.0.1:8000 --project-id <id>
+npm run screen-reader
+```
+
+- `node a11y-smoke.mjs` comprueba 8 páginas x viewports x motores (Chromium, Firefox, WebKit —motor de
+  Safari—), con desbordes, landmarks, botón colapsado, errores de consola y axe-core WCAG 2 A/AA. En este
+  equipo quedó **0 violaciones, 0 errores de consola y 0 fallos de layout** en Chromium (40 páginas) y en
+  Firefox+WebKit (80 páginas) con los 5 viewports; la auditoría axe previa (mobile/desktop, 16 scans)
+  también quedó limpia tras corregir contraste del footer, etiquetas de campos/botones icono-only,
+  DataTables (filas/búsqueda/ARIA) y la tabla desplazable de hardware. La ruta WebKit prueba el motor de
+  Safari, no Safari.app.
+- **NVDA real** (Guidepup 0.41.0 + NVDA 0.2.1-2026.3.2 + Playwright Chromium 1.66.1 en Windows, sesión
+  desbloqueada): se verificó que anuncia el enlace «Saltar al contenido», que activarlo mueve el foco a
+  `#main-content`, y que anuncia el `<h1>`, botones, campos y el enlace de volver con su nombre accesible.
+  El test enfoca la ventana con `AppActivate` cuando el escritorio tiene muchas ventanas. VoiceOver/Orca
+  quedan como arnés documentado para macOS/Linux y **Safari real + VoiceOver no se han ejecutado aquí**.
+- Límites: axe no sustituye una revisión manual; las pruebas de lector requieren sesión de escritorio
+  interactiva (con pantalla bloqueada NVDA solo anuncia «Escritorio») y Safari/VoiceOver reales requieren
+  macOS.
 
 ## 3. Linux sin Docker
 
@@ -248,9 +297,9 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
   licencia DINOv3 del repositorio de origen antes de redistribuir pesos.
 - Comprueba la disponibilidad: `python manage.py studio_guide --check`, `studio_hands --check`,
   `studio_anatomy --check` y `studio_doctor --json`.
-- **Validado aquí con extras y modelos reales** (WD14 moat, Depth Anything V2 small, MediaPipe 1.5 Tasks,
-  HandLandmarker y el ONNX DINOv3 de anomalías) y con modelos sintéticos; revalida con los modelos/versiones
-  de tu host.
+- **Validado aquí con extras y modelos reales** (WD14 moat, WD14 ViT v1.4 y SwinV2 v3, Depth Anything
+  V2 small/base, MediaPipe 1.5 Tasks PoseLandmarker lite/full, HandLandmarker, el ONNX DINOv3 de anomalías y
+  MediaPipe legacy 0.10.21) y con modelos sintéticos; revalida con los modelos/versiones de tu host.
 
 ## 7. Checklist de publicación
 
@@ -269,15 +318,19 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
       `STUDIO_ARIA2C_BIN`/`STUDIO_WGET_BIN`/`STUDIO_GDOWN_BIN` (validado aquí con aria2c 1.37.0, wget 1.25.0 y gdown 7.0.0).
 - [ ] Licencias y términos de proveedores revisados; tokens revocados si se compartieron.
 - [ ] Analizadores: `studio_tagger --check`, `studio_guide --check`, `studio_hands --check` y
-      `studio_anatomy --check` disponibles con los modelos/versiones reales del host (validado aquí con WD14 moat,
-      Depth Anything V2 small, MediaPipe 1.5 Tasks, HandLandmarker y el ONNX DINOv3 de anomalías).
-- [ ] `python scripts/browser_smoke.py --base-url … --project-id …` en verde (validado aquí en Edge móvil 390×844).
+      `studio_anatomy --check` disponibles con los modelos/versiones reales del host (validado aquí con WD14
+      moat/ViT v1.4/SwinV2 v3, Depth Anything V2 small/base, MediaPipe 1.5 Tasks lite/full, MediaPipe legacy
+      0.10.21, HandLandmarker y el ONNX DINOv3 de anomalías); revisa `studio_doctor --json → onnxruntime`
+      para el dispositivo/proveedor.
+- [ ] `python scripts/browser_smoke.py --base-url … --project-id … --viewports all` en verde en Edge y
+      Firefox; Safari real solo en macOS. Opcional: `scripts/accessibility/` (`a11y-smoke.mjs` y
+      `npm run screen-reader` en una sesión de escritorio desbloqueada).
 
 ## 8. Pendientes honestos
 
 - Despliegue real en un Linux/cloud concreto (este equipo no tiene Docker ni WSL; el build, arranque y
-  smoke del contenedor sí se validaron en el CI de GitHub, run `50677596230`, verde en Ubuntu, Windows y
-  Docker).
+  smoke del contenedor sí se validaron en el CI de GitHub, junto con Ubuntu y Windows; ver la pestaña
+  Actions).
 - Envío automático a SwarmUI: implementado contra la API oficial (`GetNewSession` + `ListT2IParams` +
   `AddNewPreset`) y cubierto con pruebas simuladas; falta probarlo contra una instancia SwarmUI real.
 - Nodos de terceros de ComfyUI: existe el hook de extensiones del operador con ejemplo ADetailer/Impact
@@ -287,8 +340,13 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
   se mantienen como enlace autorizado/archivo local; Discord y X resuelven enlaces autorizados por API y Gumroad productos propios con su API. La cola admite aria2c/wget/gdown para URLs públicas directas y Drive público,
   pero no convierte en descargables sin autorización los enlaces con login, cifrado o paywall.
 - OAuth (Patreon/Gumroad/Drive/Dropbox), verificación automática de ToS, credenciales integradas/SSH en
-  hg/svn (las URL con usuario/contraseña funcionan), y pruebas en Firefox/Safari/lectores de pantalla.
-- MediaPipe legacy real (`solutions.pose`), otros modelos/versiones WD14 y backends de pose.
+  hg/svn (las URL con usuario/contraseña funcionan). **Safari real y VoiceOver no se han ejecutado**
+  (requieren macOS); WebKit+axe y NVDA real sí quedaron validados. Orca (Linux) y las pruebas manuales
+  exhaustivas con lector de pantalla siguen pendientes.
+- **Aceleración**: GPU DirectML real se probó con `onnxruntime-directml` en la iGPU Intel UHD (tagger y
+  profundidad funcionales, más lentos que CPU); CUDA/ROCm/OpenVINO/CoreML y **TPU real** no se han validado
+  porque este host no tiene ese hardware. La matriz de hardware sigue tratando TPU como destino remoto.
 - Anatomía: el tagger DINOv3 (ONNX) está validado con una muestra defectuosa y comparado con PyTorch, pero
-  no se han validado GPU/TPU, el pase de recorte de rostro de la model card ni un conjunto amplio de imágenes;
-  sus etiquetas son indicios y pueden aparecer falsos positivos/negativos. Manos/anatomía no infieren identidad ni edad.
+  no se ha ejecutado en GPU/TPU ni se ha validado el pase de recorte de rostro de la model card o un conjunto
+  amplio de imágenes; sus etiquetas son indicios y pueden aparecer falsos positivos/negativos. Manos/anatomía
+  no infieren identidad ni edad.

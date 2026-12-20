@@ -75,7 +75,7 @@
             <td>{{ project.character_count }}</td>
             <td data-order="{{ project.updated_at }}">{{ project.updated_at }}</td>
             <td class="text-end text-nowrap">
-              <a class="btn btn-sm btn-outline-secondary" href="{% url 'studio:project' project.id %}"><i class="bi bi-pencil-square"></i></a>
+              <a class="btn btn-sm btn-outline-secondary" href="{% url 'studio:project' project.id %}" title="{% tr "common.edit" %}" aria-label="{% tr "common.edit" %}"><i class="bi bi-pencil-square"></i></a>
               <button class="btn btn-sm btn-outline-danger" data-delete-project="{{ project.id }}" data-project-title="{{ project.title }}" title="{% tr "common.delete" %}"><i class="bi bi-trash"></i></button>
             </td>
           </tr>

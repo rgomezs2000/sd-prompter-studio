@@ -18,6 +18,11 @@ from studio.services.hardware_matrix import matrix_report
 from studio.services.anatomy import anatomy_availability
 from studio.services.download_tools import download_tools_status
 from studio.services.hands import hands_availability
+from studio.services.ort_providers import (
+    normalize_device,
+    onnxruntime_available_providers,
+    resolve_onnx_providers,
+)
 from studio.services.tagger import tagger_availability
 from studio.services.reference_analysis import analysis_configured
 from studio.services.repositories import repository_tool_status
@@ -80,6 +85,11 @@ class Command(BaseCommand):
             "hardware": hardware_report(),
             "hardware_matrix": matrix_report(),
             "download_tools": download_tools_status(),
+            "onnxruntime": {
+                "requested_device": normalize_device(prefs.get("device")),
+                "available_providers": onnxruntime_available_providers(),
+                "resolved_providers": resolve_onnx_providers(prefs.get("device")),
+            },
             "analyzers": {
                 "tagger": tagger_availability(),
                 "guides": guide_availability(),
@@ -114,6 +124,13 @@ class Command(BaseCommand):
         if ram.get("total_gb") is not None:
             lines.append(
                 f"RAM: {ram.get('total_gb')} GB total · {ram.get('available_gb')} GB disponibles · {ram.get('percent')}% en uso"
+            )
+        onnx_info = report.get("onnxruntime") or {}
+        if onnx_info:
+            lines.append(
+                "ONNX Runtime (dispositivo=" + str(onnx_info.get("requested_device", "auto")) + "): "
+                + (", ".join(onnx_info.get("available_providers") or []) or "no instalado")
+                + " → " + ", ".join(onnx_info.get("resolved_providers") or [])
             )
         tools = report.get("download_tools") or {}
         if tools:

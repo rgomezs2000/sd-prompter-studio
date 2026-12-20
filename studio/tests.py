@@ -3251,6 +3251,37 @@ class LocalAnalyzerTests(StudioTestBase):
         english = anatomy.anatomy_findings(self._anatomy_observation(), "en")
         self.assertEqual(english[0]["title"], "Bad anatomy")
 
+    def test_onnx_provider_selection_and_worker_usage(self):
+        from .services.ort_providers import normalize_device, resolve_onnx_providers
+
+        cpu = "CPUExecutionProvider"
+        cuda = "CUDAExecutionProvider"
+        self.assertEqual(normalize_device("bogus"), "auto")
+        self.assertEqual(resolve_onnx_providers("cpu", [cuda, cpu]), [cpu])
+        self.assertEqual(resolve_onnx_providers("cuda", [cuda, cpu]), [cuda, cpu])
+        self.assertEqual(resolve_onnx_providers("cuda", [cpu]), [cpu])
+        self.assertEqual(resolve_onnx_providers("cuda", []), [cpu])
+        self.assertEqual(resolve_onnx_providers("auto", [cuda, cpu]), [cuda, cpu])
+        self.assertEqual(resolve_onnx_providers("auto", [cpu]), [cpu])
+        self.assertEqual(
+            resolve_onnx_providers("rocm", ["ROCMExecutionProvider", cpu]),
+            ["ROCMExecutionProvider", cpu],
+        )
+        self.assertEqual(
+            resolve_onnx_providers("xpu", ["OpenVINOExecutionProvider", cpu]),
+            ["OpenVINOExecutionProvider", cpu],
+        )
+        self.assertEqual(
+            resolve_onnx_providers("mps", ["CoreMLExecutionProvider", cpu]),
+            ["CoreMLExecutionProvider", cpu],
+        )
+        # No local ONNX Runtime TPU provider is integrated: it must fall back to CPU.
+        self.assertEqual(resolve_onnx_providers("tpu", [cuda, cpu]), [cpu])
+        for name in ("tagger.py", "guides_runtime.py", "anatomy_runtime.py"):
+            source = Path(settings.BASE_DIR, "studio", "services", name).read_text(encoding="utf-8")
+            self.assertIn("resolve_onnx_providers", source)
+            self.assertNotIn('providers=["CPUExecutionProvider"]', source)
+
     def test_anatomy_metadata_helpers(self):
         from .services.anatomy_runtime import load_labels, load_thresholds, summarize_anatomy_scores
 
@@ -3813,6 +3844,43 @@ class AccessibilityShortcutTests(StudioTestBase):
             self.assertIn("a11y.skip_to_content", translations)
             self.assertIn("a11y.shortcut_tag_bank", translations)
             self.assertIn("nav.main", translations)
+
+    def test_accessible_names_labels_and_datatables(self):
+        project = self.create_project(title="A11y project")
+        home = self.client.get("/")
+        self.assertContains(home, 'aria-label="SD Prompter Studio"')
+        self.assertContains(home, 'title="Editar"')
+        self.assertContains(home, 'aria-label="Editar"')
+        editor = self.client.get(f"/projects/{project['id']}/")
+        for marker in (
+            'aria-label="Volver"',
+            'id="raw-positive" aria-label="Texto positivo extra"',
+            'id="negative" aria-label="Prompt negativo"',
+            'id="raw-negative" aria-label="Texto negativo extra"',
+            'id="compiled-positive" aria-label="Prompt compilado"',
+            'id="compiled-negative" aria-label="Prompt negativo"',
+            'data-select-target="#compiled-positive" title="Seleccionar todo" aria-label="Seleccionar todo"',
+        ):
+            self.assertContains(editor, marker)
+        hub = self.client.get("/hub/")
+        self.assertContains(
+            hub,
+            'id="refresh-assets" type="button" title="Actualizar catálogo" aria-label="Actualizar catálogo"',
+        )
+        self.assertContains(
+            hub,
+            'id="refresh-queue" type="button" title="Actualizar cola de descargas" aria-label="Actualizar cola de descargas"',
+        )
+        import_page = self.client.get("/import/")
+        self.assertContains(import_page, 'id="import-png-file" aria-label="Leer metadatos PNG"')
+        css = Path(settings.BASE_DIR, "studio", "static", "studio", "studio.css").read_text(encoding="utf-8")
+        self.assertIn('html[data-bs-theme="dark"] .text-secondary', css)
+        studio_js = Path(settings.BASE_DIR, "studio", "static", "studio", "studio.js").read_text(encoding="utf-8")
+        for marker in ("labelDataTables", 'select[id^="dt-length-"]', "common.dt_orderable", "common.dt_first"):
+            self.assertIn(marker, studio_js)
+        hub_js = Path(settings.BASE_DIR, "studio", "static", "studio", "hub.js").read_text(encoding="utf-8")
+        for marker in ("labelDataTables()", "common.dt_orderable", "common.dt_first"):
+            self.assertIn(marker, hub_js)
 
 
 class EditorStyleNegativeTests(StudioTestBase):

@@ -15,6 +15,7 @@ from .anatomy import (
     anatomy_meta_path,
     anatomy_model_path,
 )
+from .ort_providers import resolve_onnx_providers
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
@@ -101,7 +102,7 @@ def run_anatomy(image_bytes: bytes) -> dict:
     pixels = (pixels - mean) / std
     tensor = np.transpose(pixels, (2, 0, 1))[None, ...].astype(np.float32)
     try:
-        session = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+        session = ort.InferenceSession(str(model_path), providers=resolve_onnx_providers())
         input_name = session.get_inputs()[0].name
         outputs = session.run(None, {input_name: tensor})
     except Exception as exc:  # noqa: BLE001
@@ -115,5 +116,6 @@ def run_anatomy(image_bytes: bytes) -> dict:
         "kind": "anatomy",
         "image_size": DEFAULT_IMAGE_SIZE,
         "model": str(model_path),
+        "providers": list(getattr(session, "get_providers", lambda: [])()),
         **summary,
     }

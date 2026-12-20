@@ -35,7 +35,7 @@
   <a class="visually-hidden-focusable studio-skip-link" href="#main-content">{% tr "a11y.skip_to_content" %}</a>
   <nav class="navbar navbar-expand-lg studio-nav border-bottom sticky-top" aria-label="{% tr "nav.main" %}">
     <div class="container-fluid">
-      <a class="navbar-brand fw-semibold d-flex align-items-center gap-2" href="{% url 'studio:dashboard' %}">
+      <a class="navbar-brand fw-semibold d-flex align-items-center gap-2" href="{% url 'studio:dashboard' %}" aria-label="{% tr "app.name" %}">
         <span class="brand-mark"><i class="bi bi-stars"></i></span>
         <span class="d-none d-sm-inline">{% tr "app.name" %}</span>
         <span class="badge text-bg-secondary fw-normal d-none d-xl-inline">v0.1</span>

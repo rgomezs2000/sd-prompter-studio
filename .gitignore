@@ -4,6 +4,13 @@
 /.env
 .env.local
 
+# Optional Node accessibility tooling
+/scripts/accessibility/node_modules/
+/scripts/accessibility/test-results/
+/scripts/accessibility/playwright-report/
+/scripts/accessibility/axe-results.json
+/scripts/accessibility/package-lock.json
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

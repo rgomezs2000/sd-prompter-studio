@@ -257,11 +257,25 @@
     });
   }
 
+  function labelDataTables() {
+    document.querySelectorAll('select[id^="dt-length-"], .dt-length select, .dataTables_length select').forEach(function (select) {
+      if (!select.getAttribute("aria-label")) {
+        select.setAttribute("aria-label", t("common.dt_length", "Rows per page"));
+      }
+    });
+    document.querySelectorAll('input[id^="dt-search-"], .dt-search input, .dataTables_filter input').forEach(function (input) {
+      if (!input.getAttribute("aria-label")) {
+        input.setAttribute("aria-label", t("common.search", "Search"));
+      }
+    });
+  }
+
   function initDataTable(table, options) {
     if (!window.jQuery || !window.jQuery.fn || !window.jQuery.fn.DataTable) return null;
     var $table = window.jQuery(table);
+    var api;
     if (!window.jQuery.fn.DataTable.isDataTable(table)) {
-      return $table.DataTable(Object.assign({
+      api = $table.DataTable(Object.assign({
         responsive: false,
         pageLength: 10,
         lengthMenu: [5, 10, 25, 50, 100],
@@ -275,11 +289,30 @@
           infoEmpty: t("common.dt_info_empty", "Showing 0 to 0 of 0 entries"),
           infoFiltered: t("common.dt_info_filtered", "(filtered from _MAX_ total entries)"),
           loadingRecords: t("common.dt_loading", "Loading…"),
-          paginate: { first: "«", last: "»", next: "›", previous: "‹" }
+          paginate: { first: "«", last: "»", next: "›", previous: "‹" },
+          aria: {
+            orderable: t("common.dt_orderable", "Activate to sort column"),
+            orderableReverse: t("common.dt_orderable_reverse", "Activate to reverse sorting"),
+            orderableRemove: t("common.dt_orderable_remove", "Activate to remove sorting"),
+            paginate: {
+              first: t("common.dt_first", "First page"),
+              previous: t("common.dt_previous", "Previous page"),
+              next: t("common.dt_next", "Next page"),
+              last: t("common.dt_last", "Last page"),
+              number: t("common.dt_page", "Page ")
+            }
+          }
         }
       }, options || {}));
+    } else {
+      api = $table.DataTable();
     }
-    return $table.DataTable();
+    labelDataTables();
+    return api;
+  }
+
+  if (window.jQuery) {
+    window.jQuery(document).on("draw.dt", labelDataTables);
   }
 
   function formatBytes(value) {
@@ -427,6 +460,7 @@
     downloadText: downloadText,
     bindPromptTools: bindPromptTools,
     initDataTable: initDataTable,
+    labelDataTables: labelDataTables,
     formatBytes: formatBytes,
     formatDate: formatDate,
     getCookie: getCookie,

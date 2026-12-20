@@ -131,7 +131,7 @@
         html += '<div class="small text-body-secondary">' + ESC(T("diagnose.anatomy_none", "No anomaly tag exceeded its threshold.")) + "</div>";
       }
       if ((anatomy.scores || []).length) {
-        html += '<details class="small mt-2"><summary>' + ESC(T("diagnose.anatomy_scores", "Documented tag scores")) + "</summary><div class=\"table-responsive\"><table class=\"table table-sm small mt-2 mb-0\"><thead><tr><th>" + ESC(T("diagnose.anatomy_tag", "Tag")) + "</th><th>" + ESC(T("diagnose.anatomy_score", "Score")) + "</th><th>" + ESC(T("diagnose.anatomy_threshold", "Threshold")) + "</th></tr></thead><tbody>";
+        html += '<details class="small mt-2"><summary>' + ESC(T("diagnose.anatomy_scores", "Documented tag scores")) + '</summary><div class="table-responsive" tabindex="0" role="region" aria-label="' + ESC(T("diagnose.anatomy_scores", "Documented tag scores")) + '"><table class="table table-sm small mt-2 mb-0"><thead><tr><th>' + ESC(T("diagnose.anatomy_tag", "Tag")) + "</th><th>" + ESC(T("diagnose.anatomy_score", "Score")) + "</th><th>" + ESC(T("diagnose.anatomy_threshold", "Threshold")) + "</th></tr></thead><tbody>";
         anatomy.scores.forEach(function (item) {
           html += "<tr><td>" + ESC(item.tag || "") + "</td><td>" + ESC(Number(item.score || 0).toFixed(2)) + "</td><td>" + ESC(Number(item.threshold || 0).toFixed(2)) + "</td></tr>";
         });

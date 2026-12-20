@@ -1,0 +1,21 @@
+{
+  "name": "sd-prompter-studio-accessibility",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Optional Playwright/axe/Guidepup accessibility checks for SD Prompter Studio",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "a11y": "node a11y-smoke.mjs",
+    "screen-reader": "playwright test --config screen-reader.config.mjs"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@guidepup/guidepup": "^0.41.0",
+    "@guidepup/playwright": "^0.22.0",
+    "@playwright/test": "^1.66.1",
+    "playwright": "^1.66.1"
+  }
+}

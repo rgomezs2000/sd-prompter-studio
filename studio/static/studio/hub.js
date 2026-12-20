@@ -129,9 +129,22 @@
         infoEmpty: T("common.dt_info_empty", "Showing 0 to 0 of 0 entries"),
         infoFiltered: T("common.dt_info_filtered", "(filtered from _MAX_ total entries)"),
         loadingRecords: T("common.dt_loading", "Loading…"),
-        paginate: { first: "«", last: "»", next: "›", previous: "‹" }
+        paginate: { first: "«", last: "»", next: "›", previous: "‹" },
+        aria: {
+          orderable: T("common.dt_orderable", "Activate to sort column"),
+          orderableReverse: T("common.dt_orderable_reverse", "Activate to reverse sorting"),
+          orderableRemove: T("common.dt_orderable_remove", "Activate to remove sorting"),
+          paginate: {
+            first: T("common.dt_first", "First page"),
+            previous: T("common.dt_previous", "Previous page"),
+            next: T("common.dt_next", "Next page"),
+            last: T("common.dt_last", "Last page"),
+            number: T("common.dt_page", "Page ")
+          }
+        }
       }
     });
+    if (window.Studio && window.Studio.labelDataTables) window.Studio.labelDataTables();
   }
 
   function loadAssets() {

@@ -140,7 +140,7 @@
     <div class="studio-card">
       <div class="card-header d-flex justify-content-between align-items-center">
         <span><i class="bi bi-collection me-1"></i>{% tr "hub.local_catalog" %} <span class="badge text-bg-secondary ms-1" id="asset-count">0</span></span>
-        <button class="btn btn-sm btn-outline-secondary" id="refresh-assets" type="button"><i class="bi bi-arrow-clockwise"></i></button>
+        <button class="btn btn-sm btn-outline-secondary" id="refresh-assets" type="button" title="{% tr "hub.refresh_assets" %}" aria-label="{% tr "hub.refresh_assets" %}"><i class="bi bi-arrow-clockwise"></i></button>
       </div>
       <div class="card-body">
         <div class="table-responsive">
@@ -155,7 +155,7 @@
     <div class="studio-card mt-3">
       <div class="card-header d-flex justify-content-between align-items-center">
         <span><i class="bi bi-download me-1"></i>{% tr "hub.download_queue" %} <span class="badge text-bg-secondary ms-1" id="queue-count">0</span></span>
-        <button class="btn btn-sm btn-outline-secondary" id="refresh-queue" type="button"><i class="bi bi-arrow-clockwise"></i></button>
+        <button class="btn btn-sm btn-outline-secondary" id="refresh-queue" type="button" title="{% tr "hub.refresh_queue" %}" aria-label="{% tr "hub.refresh_queue" %}"><i class="bi bi-arrow-clockwise"></i></button>
       </div>
       <div class="card-body">
         <div id="download-queue-empty" class="text-body-secondary">{% tr "hub.no_downloads" %}</div>

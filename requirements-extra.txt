@@ -20,6 +20,10 @@
 # --- Analizadores opcionales de imagen (necesitan 8 GB+ recomendados) ------
 # Tagger local (WD14) en worker separado (`manage.py studio_tagger`):
 # onnxruntime  # CPU; usa onnxruntime-gpu si instalas torch CUDA (ver arriba)
+# onnxruntime-gpu  # variante CUDA para los workers ONNX; Configuración →
+#                  # dispositivo=cuda. No validada en este equipo (solo CPU).
+# onnxruntime-directml  # GPU DirectML en Windows (auto/xpu); probado en iGPU
+#                       # Intel UHD 1.24.4 (funcional pero más lento que CPU).
 # numpy        # se instala con onnxruntime; se lista para claridad
 #   Modelo ONNX: define STUDIO_TAGGER_MODEL o coloca data/config/tagger_model.onnx
 #     (p. ej. SmilingWolf/wd-v1-4-moat-tagger-v2: model.onnx + selected_tags.csv;
@@ -62,8 +66,11 @@
 # No se eluden captchas, paywalls, cuotas ni accesos privados.
 
 # --- Pruebas reales de navegador móvil (opcional) --------------------------
-# selenium     # scripts/browser_smoke.py con Edge/Chrome headless; no es
+# selenium     # scripts/browser_smoke.py con Edge/Chrome/Firefox/Safari y
+#              # --viewports small,mobile,tablet,desktop,wide|all; no es
 #              # necesario para la app ni para la suite base
+# Accesibilidad (opcional, Node 24+): ver scripts/accessibility/README.md
+# (Playwright + axe-core + Guidepup para NVDA/VoiceOver/Orca).
 
 # --- Herramientas auxiliares ----------------------------------------------
 # pyngrok      # túnel alternativo vía ngrok (requiere tu authtoken)

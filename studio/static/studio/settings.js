@@ -852,7 +852,9 @@
     if (!target) return;
     try {
       var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.hardwareMatrix);
-      var html = '<div class="table-responsive"><table class="table table-sm align-middle mb-2"><thead><tr><th>' +
+      var html = '<div class="table-responsive" tabindex="0" role="region" aria-label="' +
+        ESC(T("settings.hardware_matrix", "Release hardware matrix")) +
+        '"><table class="table table-sm align-middle mb-2"><thead><tr><th>' +
         ESC(T("settings.matrix_device", "Device")) + "</th><th>OS</th><th>" + ESC(T("settings.matrix_runtime", "Runtime")) +
         "</th><th>" + ESC(T("settings.matrix_status", "Status")) + "</th></tr></thead><tbody>";
       (data.devices || []).forEach(function (device) {

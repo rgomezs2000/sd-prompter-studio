@@ -7,13 +7,17 @@ Requires Selenium and a Chromium-based browser (Microsoft Edge by default):
     python manage.py runserver 127.0.0.1:8000
     python scripts/browser_smoke.py --base-url http://127.0.0.1:8000 --project-id <id>
 
-It emulates a 390x844 mobile viewport through CDP and checks every main page
-for horizontal overflow, the skip link/main landmark, severe console errors and
-(optionally) the modal focus flow and the pasted-prompt reader on the project
-page (analyze, detection chips, clean prompts and apply-to-project), the new recipe selectors and,
-with --diagnose-image, the real local Diagnosis flow (hands and anatomy workers). Screenshots
-and a JSON report are written to ``data/browser-smoke/``. This is not part of
-the base test suite because it needs Selenium/Edge and a running server.
+It runs on Edge/Chrome (CDP emulation, console logs), Firefox (real window
+resizing) and Safari via safaridriver on macOS; ``--viewports all`` covers small
+(320x568), mobile (390x844), tablet (768x1024), desktop (1280x800) and wide
+(1440x900). Firefox on Windows cannot resize below its minimum window width, so
+the measured inner width is reported and mobile checks should use Chromium for
+an exact 320/390px viewport. It checks every main page for horizontal overflow,
+the skip link/main landmark, severe console errors on Chromium and (optionally)
+the modal focus flow, the pasted-prompt reader, recipe selectors and the real
+local Diagnosis flow (hands and anatomy workers) with --diagnose-image.
+Screenshots and a JSON report are written to ``data/browser-smoke/``. This is not
+part of the base test suite because it needs Selenium and a running server.
 """
 
 from __future__ import annotations
@@ -34,7 +38,60 @@ PAGES = (
     ("reference", "/reference/"),
     ("settings", "/settings/"),
 )
-VIEWPORT = {"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": True}
+VIEWPORT_PRESETS = {
+    "small": {"name": "small", "width": 320, "height": 568, "deviceScaleFactor": 2, "mobile": True},
+    "mobile": {"name": "mobile", "width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": True},
+    "tablet": {"name": "tablet", "width": 768, "height": 1024, "deviceScaleFactor": 2, "mobile": True},
+    "desktop": {"name": "desktop", "width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False},
+    "wide": {"name": "wide", "width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False},
+}
+VIEWPORT = VIEWPORT_PRESETS["mobile"]
+
+
+def parse_viewports(value: str) -> list[dict]:
+    raw = str(value or "").strip()
+    if not raw:
+        return [VIEWPORT]
+    names = [part.strip().lower() for part in raw.split(",") if part.strip()]
+    if "all" in names:
+        names = list(VIEWPORT_PRESETS)
+    viewports: list[dict] = []
+    for name in names:
+        if name not in VIEWPORT_PRESETS:
+            raise ValueError(f"Viewport desconocido: {name}. Usa {', '.join(VIEWPORT_PRESETS)} o all.")
+        viewports.append(VIEWPORT_PRESETS[name])
+    if not viewports:
+        raise ValueError("Indica al menos un viewport.")
+    return viewports
+
+
+def apply_viewport(driver, browser: str, viewport: dict) -> dict:
+    """Apply a viewport and return the measured inner size.
+
+    Chromium (Edge/Chrome) supports exact CDP emulation. Firefox and Safari use
+    a real window resize, so Firefox on Windows clamps small windows to its
+    minimum width; the measured size is reported so narrow-viewport evidence is
+    not overstated.
+    """
+    if browser in {"edge", "chrome"}:
+        payload = {key: viewport[key] for key in ("width", "height", "deviceScaleFactor", "mobile")}
+        driver.execute_cdp_cmd("Emulation.setDeviceMetricsOverride", payload)
+        driver.execute_cdp_cmd("Emulation.setTouchEmulationEnabled", {"enabled": bool(viewport.get("mobile"))})
+    else:
+        driver.set_window_size(viewport["width"], viewport["height"])
+    time.sleep(0.2)
+    actual = driver.execute_script("return {width: window.innerWidth, height: window.innerHeight};")
+    return {"width": int(actual["width"]), "height": int(actual["height"])}
+
+
+def browser_logs(driver) -> list[dict]:
+    getter = getattr(driver, "get_log", None)
+    if getter is None:
+        return []
+    try:
+        return getter("browser")
+    except Exception:  # noqa: BLE001 - Firefox/Safari do not expose Chromium logs
+        return []
 
 
 def wait_server(base_url: str, timeout: float = 30.0) -> bool:
@@ -50,6 +107,18 @@ def wait_server(base_url: str, timeout: float = 30.0) -> bool:
 
 
 def build_driver(browser: str):
+    if browser == "firefox":
+        from selenium.webdriver import Firefox as Driver
+        from selenium.webdriver.firefox.options import Options
+
+        options = Options()
+        options.add_argument("-headless")
+        options.set_preference("dom.webnotifications.enabled", False)
+        return Driver(options=options)
+    if browser == "safari":
+        from selenium.webdriver import Safari as Driver
+
+        return Driver()
     if browser == "chrome":
         from selenium.webdriver import Chrome as Driver
         from selenium.webdriver.chrome.options import Options
@@ -68,11 +137,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Smoke real de navegador móvil para SD Prompter Studio.")
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     parser.add_argument("--project-id", default="", help="Proyecto para probar su página y el foco de modales.")
-    parser.add_argument("--browser", choices=("edge", "chrome"), default="edge")
+    parser.add_argument("--browser", choices=("edge", "chrome", "firefox", "safari"), default="edge")
+    parser.add_argument("--viewports", default="", help="Viewports: small,mobile,tablet,desktop,wide o all (por defecto mobile).")
     parser.add_argument("--out", default=str(Path("data") / "browser-smoke"))
     parser.add_argument("--diagnose-image", default="", help="Imagen para probar el flujo real de Diagnóstico (manos/anatomía locales).")
     parser.add_argument("--no-screenshots", action="store_true")
     args = parser.parse_args()
+    try:
+        viewports = parse_viewports(args.viewports)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     base_url = args.base_url.rstrip("/")
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -88,50 +163,86 @@ def main() -> int:
         print(f"El servidor no responde en {base_url}", file=sys.stderr)
         return 2
     driver = build_driver(args.browser)
-    results: dict = {"viewport": [VIEWPORT["width"], VIEWPORT["height"]], "pages": [], "modal_focus": {}, "console_severe": []}
+    console_logs_available = args.browser in {"edge", "chrome"}
+    results: dict = {
+        "browser": args.browser,
+        "viewport": [viewports[0]["width"], viewports[0]["height"]],
+        "viewports": [],
+        "pages": [],
+        "modal_focus": {},
+        "console_severe": [],
+        "console_log_available": console_logs_available,
+    }
     failures: list[str] = []
     try:
-        driver.execute_cdp_cmd("Emulation.setDeviceMetricsOverride", VIEWPORT)
-        driver.execute_cdp_cmd("Emulation.setTouchEmulationEnabled", {"enabled": True})
         driver.set_page_load_timeout(40)
         pages = list(PAGES)
         if args.project_id:
             pages.insert(1, ("project", f"/projects/{args.project_id}/"))
-        for name, path in pages:
-            driver.get(base_url + path)
-            WebDriverWait(driver, 20).until(lambda current: current.execute_script("return document.readyState") == "complete")
-            time.sleep(0.3)
-            metrics = driver.execute_script(
-                "return {inner: window.innerWidth, scroll: document.documentElement.scrollWidth,"
-                " skip: !!document.querySelector('a.studio-skip-link'), main: !!document.querySelector('main')};"
-            )
-            entry = {
-                "name": name,
-                "title": driver.title,
-                "overflow": metrics["scroll"] - metrics["inner"],
-                "skip_link": metrics["skip"],
-                "main_landmark": metrics["main"],
+        for viewport in viewports:
+            measured = apply_viewport(driver, args.browser, viewport)
+            viewport_result = {
+                "name": viewport["name"],
+                "requested": [viewport["width"], viewport["height"]],
+                "actual": [measured["width"], measured["height"]],
+                "clamped": abs(measured["width"] - viewport["width"]) > 2,
+                "mobile": bool(viewport.get("mobile")),
             }
-            results["pages"].append(entry)
-            if entry["overflow"] > 2:
-                failures.append(f"{name}: desborde horizontal de {entry['overflow']} px en 390 px")
-            if not entry["skip_link"]:
-                failures.append(f"{name}: falta el enlace 'Saltar al contenido'")
-            if not entry["main_landmark"]:
-                failures.append(f"{name}: falta el landmark <main>")
-            if not args.no_screenshots and name in {"home", "project", "settings"}:
-                driver.save_screenshot(str(out_dir / f"{name}-mobile.png"))
-            for log in driver.get_log("browser"):
-                if log.get("level") == "SEVERE":
-                    message = log.get("message", "")[:300]
-                    results["console_severe"].append({"page": name, "message": message})
-                    failures.append(f"{name}: error de consola: {message}")
+            results["viewports"].append(viewport_result)
+            recorded_actual = False
+            for name, path in pages:
+                driver.get(base_url + path)
+                WebDriverWait(driver, 20).until(lambda current: current.execute_script("return document.readyState") == "complete")
+                time.sleep(0.3)
+                metrics = driver.execute_script(
+                    "var t=document.querySelector('.navbar-toggler');"
+                    " return {inner: window.innerWidth, height: window.innerHeight, scroll: document.documentElement.scrollWidth,"
+                    " skip: !!document.querySelector('a.studio-skip-link'), main: !!document.querySelector('main'),"
+                    " toggler: t ? !!(t.offsetWidth||t.offsetHeight) : false};"
+                )
+                entry = {
+                    "name": name,
+                    "viewport": viewport["name"],
+                    "title": driver.title,
+                    "inner_width": metrics["inner"],
+                    "requested_width": viewport["width"],
+                    "overflow": metrics["scroll"] - metrics["inner"],
+                    "skip_link": metrics["skip"],
+                    "main_landmark": metrics["main"],
+                    "navbar_toggler_visible": metrics["toggler"],
+                }
+                results["pages"].append(entry)
+                if not recorded_actual:
+                    # Chromium reports the layout viewport of about:blank before
+                    # the meta viewport of the real page is applied; use the
+                    # first real page measurement for the summary.
+                    viewport_result["actual"] = [metrics["inner"], metrics["height"]]
+                    viewport_result["clamped"] = abs(metrics["inner"] - viewport["width"]) > 2
+                    recorded_actual = True
+                where = f"{name} @ {viewport['name']} ({metrics['inner']}px)"
+                if entry["overflow"] > 2:
+                    failures.append(f"{where}: desborde horizontal de {entry['overflow']} px")
+                if not entry["skip_link"]:
+                    failures.append(f"{where}: falta el enlace 'Saltar al contenido'")
+                if not entry["main_landmark"]:
+                    failures.append(f"{where}: falta el landmark <main>")
+                if metrics["inner"] < 992 and not metrics["toggler"]:
+                    failures.append(f"{where}: no aparece el botón colapsado de navegación")
+                if not args.no_screenshots and name in {"home", "project", "settings"}:
+                    driver.save_screenshot(str(out_dir / f"{name}-{viewport['name']}-{args.browser}.png"))
+                if console_logs_available:
+                    for log in browser_logs(driver):
+                        if log.get("level") == "SEVERE":
+                            message = log.get("message", "")[:300]
+                            results["console_severe"].append({"page": name, "viewport": viewport["name"], "message": message})
+                            failures.append(f"{where}: error de consola: {message}")
+        primary_measured = apply_viewport(driver, args.browser, viewports[0])
         toggler_visible = driver.execute_script(
             "var t=document.querySelector('.navbar-toggler'); return t ? !!(t.offsetWidth||t.offsetHeight) : false;"
         )
         results["navbar_toggler_visible"] = bool(toggler_visible)
-        if not toggler_visible:
-            failures.append("La barra de navegación no muestra el botón colapsado en móvil")
+        if primary_measured["width"] < 992 and not toggler_visible:
+            failures.append("La barra de navegación no muestra el botón colapsado en el viewport principal")
         if args.project_id:
             driver.get(base_url + f"/projects/{args.project_id}/")
             button = WebDriverWait(driver, 20).until(EC.element_to_be_clickable((By.ID, "tag-bank-open")))
@@ -217,11 +328,12 @@ def main() -> int:
                 failures.append("Faltan backends Forge Couple en Receta")
             if not (recipe_ui["has_mask"] and recipe_ui["has_grow"] and recipe_ui["has_factor"]):
                 failures.append("Faltan campos de receta para máscara/inpaint/upscale")
-            for log in driver.get_log("browser"):
-                if log.get("level") == "SEVERE":
-                    message = log.get("message", "")[:300]
-                    results["console_severe"].append({"page": "project-prompt-reader", "message": message})
-                    failures.append(f"project-prompt-reader: error de consola: {message}")
+            if console_logs_available:
+                for log in browser_logs(driver):
+                    if log.get("level") == "SEVERE":
+                        message = log.get("message", "")[:300]
+                        results["console_severe"].append({"page": "project-prompt-reader", "message": message})
+                        failures.append(f"project-prompt-reader: error de consola: {message}")
         if args.diagnose_image:
             image_path = Path(args.diagnose_image).expanduser()
             if not image_path.is_file():
@@ -257,12 +369,13 @@ def main() -> int:
                 if "d-none" in (driver.find_element(By.ID, "diagnose-anatomy-wrap").get_attribute("class") or ""):
                     failures.append("La sección de anatomía no se hizo visible")
                 if not args.no_screenshots:
-                    driver.save_screenshot(str(out_dir / "diagnose-local-mobile.png"))
-                for log in driver.get_log("browser"):
-                    if log.get("level") == "SEVERE":
-                        message = log.get("message", "")[:300]
-                        results["console_severe"].append({"page": "diagnose-local", "message": message})
-                        failures.append(f"diagnose-local: error de consola: {message}")
+                    driver.save_screenshot(str(out_dir / f"diagnose-local-{viewports[0]['name']}-{args.browser}.png"))
+                if console_logs_available:
+                    for log in browser_logs(driver):
+                        if log.get("level") == "SEVERE":
+                            message = log.get("message", "")[:300]
+                            results["console_severe"].append({"page": "diagnose-local", "message": message})
+                            failures.append(f"diagnose-local: error de consola: {message}")
     except Exception as error:  # noqa: BLE001 - report and fail
         results["error"] = f"{type(error).__name__}: {error}"
         failures.append(results["error"])

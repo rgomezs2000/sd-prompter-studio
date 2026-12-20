@@ -22,6 +22,7 @@ from studio.services.hardware import hardware_report
 from studio.services.anatomy import anatomy_availability
 from studio.services.download_tools import download_tools_status
 from studio.services.hands import hands_availability
+from studio.services.ort_providers import onnxruntime_available_providers, resolve_onnx_providers
 from studio.services.tagger import tagger_availability
 from studio.services.taxonomy import get_taxonomy, validate_taxonomy
 
@@ -96,6 +97,12 @@ class Command(BaseCommand):
         )
         add("hands_optional", True, f"available={hands_availability()['available']}", required=False)
         add("anatomy_optional", True, f"available={anatomy_availability()['available']}", required=False)
+        add(
+            "onnxruntime_optional",
+            True,
+            f"available={onnxruntime_available_providers()} resolved={resolve_onnx_providers()}",
+            required=False,
+        )
         tools = download_tools_status()
         add(
             "download_tools_optional",

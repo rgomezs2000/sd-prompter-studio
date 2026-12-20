@@ -30,6 +30,8 @@ from pathlib import Path
 from django.conf import settings
 from PIL import Image
 
+from .ort_providers import resolve_onnx_providers
+
 DEFAULT_SIZE = 448
 DEFAULT_THRESHOLD = 0.35
 DEFAULT_LIMIT = 50
@@ -237,7 +239,7 @@ def run_onnx_inference(
     except ImportError as exc:
         raise ValueError("El tagger local requiere onnxruntime y numpy (ver requirements-extra.txt).") from exc
     try:
-        session = ort.InferenceSession(str(_model_path()), providers=["CPUExecutionProvider"])
+        session = ort.InferenceSession(str(_model_path()), providers=resolve_onnx_providers())
         input_meta = session.get_inputs()[0]
         input_name = str(getattr(input_meta, "name", "") or "input")
         raw_shape = getattr(input_meta, "shape", None)
@@ -291,6 +293,7 @@ def run_onnx_inference(
         "labels": len(labels),
         "model": str(_model_path()),
         "input_layout": layout,
+        "providers": list(getattr(session, "get_providers", lambda: [])()),
     }
 
 
