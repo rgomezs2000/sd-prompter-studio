@@ -371,6 +371,25 @@ class CheckpointRecipeDefaultsTests(StudioTestBase):
         self.assertEqual(unknown["recommended_profile"], "")
         self.assertEqual(unknown["recipe_defaults"], {})
 
+    def test_other_sdxl_subprofiles_receive_recipe_defaults(self):
+        pony = self._upload_checkpoint("Pony Diffusion V6 XL.safetensors", content=b"pony-model")
+        self.assertEqual(pony["recommended_profile"], "sdxl_pony")
+        self.assertEqual(pony["recipe_defaults"]["steps"], 30)
+        self.assertEqual(pony["recipe_defaults"]["sampler"], "euler_a")
+        self.assertEqual(pony["recipe_defaults"]["cfg"], 7.0)
+        self.assertNotIn("prediction", pony["recipe_defaults"])
+        illustrious = self._upload_checkpoint("Illustrious XL v2.0.safetensors", content=b"illustrious-model")
+        self.assertEqual(illustrious["recommended_profile"], "sdxl_illustrious")
+        self.assertEqual(illustrious["recipe_defaults"]["steps"], 28)
+        animations = self._upload_checkpoint("Animagine XL 4.0.safetensors", content=b"animagine-model")
+        self.assertEqual(animations["recommended_profile"], "sdxl_animagine")
+        self.assertEqual(animations["recipe_defaults"]["sampler"], "euler_a")
+        project = self.create_project(profile="sdxl_pony")
+        project["recipe"]["checkpoint"] = "Pony Diffusion V6 XL.safetensors"
+        recipe = resolve_recipe(project)
+        self.assertEqual(recipe["steps"], 30)
+        self.assertEqual(recipe["defaults_applied"]["steps"], "checkpoint:Pony Diffusion V6 XL.safetensors")
+
     def test_recipe_defaults_applied_with_provenance_and_explicit_wins(self):
         self._upload_checkpoint("noobaiXLVpred1.0.safetensors")
         project = self.create_project(profile="sdxl_noobai")

@@ -171,12 +171,18 @@ def recipe_defaults_for_checkpoint(name: str, branch: str = "") -> dict:
 
     Orientation only: the compiler applies them as defaults when the project
     recipe leaves the field empty, with provenance recorded; explicit author
-    values always win.  NoobAI v-pred and epsilon use different CFG ranges.
+    values always win.  NoobAI v-pred and epsilon use different CFG ranges;
+    the other SDXL anime subprofiles use the common Euler a / Karras recipe.
     """
     if branch == "vpred":
         return {"sampler": "euler_a", "scheduler": "karras", "steps": 28, "cfg": 4.0, "prediction": "v_pred"}
     if branch == "epsilon":
         return {"sampler": "euler_a", "scheduler": "karras", "steps": 28, "cfg": 7.0, "prediction": "epsilon"}
+    profile = recommended_profile_for_checkpoint(name)
+    if profile == "sdxl_pony":
+        return {"sampler": "euler_a", "scheduler": "karras", "steps": 30, "cfg": 7.0}
+    if profile in {"sdxl_illustrious", "sdxl_animagine"}:
+        return {"sampler": "euler_a", "scheduler": "karras", "steps": 28, "cfg": 7.0}
     return {}
 
 
