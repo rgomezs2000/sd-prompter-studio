@@ -71,6 +71,44 @@ def _option_weight(project: dict, option_id: str, scope: str, character_id: str 
     return _weight(project, f"char:{character_id}:{option_id}", [f"character:{character_id}:{option_id}", option_id])
 
 
+# Body sliders (pose/body map panel): four axes mapped to existing taxonomy
+# options.  The slider percentage calibrates the weight of the mapped tag; an
+# explicit option selection always wins and is never duplicated.
+BODY_SHAPE_AXES = {
+    "fit": "build_athletic",
+    "curvy": "build_curvy",
+    "thin": "build_slim",
+    "soft": "anat_soft",
+}
+BODY_SHAPE_MIN = 0.2
+
+
+def _body_shape_pairs(project: dict, character: dict, profile: dict, diagnostics: list[dict], name: str) -> list[tuple[dict, float]]:
+    shape = character.get("body_shape")
+    if not isinstance(shape, dict):
+        return []
+    selected = {str(option_id) for option_id in (character.get("options") or [])}
+    character_id = str(character.get("id") or character.get("name") or "character")
+    pairs: list[tuple[dict, float]] = []
+    for axis, option_id in BODY_SHAPE_AXES.items():
+        try:
+            value = float(shape.get(axis) or 0.0)
+        except (TypeError, ValueError):
+            continue
+        value = max(0.0, min(1.0, value))
+        if value < BODY_SHAPE_MIN:
+            continue
+        if option_id in selected:
+            continue
+        option = OPTION_MAP.get(option_id)
+        if not option:
+            continue
+        weight = round(1.0 + (value - BODY_SHAPE_MIN) * 0.5, 2)
+        effective = _clamp_weight(profile, weight, diagnostics, f"{name} / body_shape:{axis}")
+        pairs.append((option, effective))
+    return pairs
+
+
 def _format_weighted(token: str, weight: float) -> str:
     if abs(weight - 1.0) < 0.001:
         return token
@@ -210,6 +248,12 @@ def _compile_tags(project: dict, profile: dict, diagnostics: list[dict]) -> tupl
                         char_blocks.append({"tag": _format_weighted(tag, effective)})
                     else:
                         char_blocks.append({"tag": tag})
+        for option, effective in _body_shape_pairs(project, character, profile, diagnostics, name):
+            for tag in option.get("tags") or []:
+                if supported_weights:
+                    char_blocks.append({"tag": _format_weighted(tag, effective)})
+                else:
+                    char_blocks.append({"tag": tag})
         raw = _raw_tokens(str(character.get("raw_tags") or ""))
         if identity or char_blocks or raw:
             blocks.append(
@@ -318,6 +362,10 @@ def _compile_nl(project: dict, profile: dict, diagnostics: list[dict]) -> tuple[
                 phrase = option.get("nl") or option.get("tags", [""])[0]
                 if phrase:
                     phrases.append(str(phrase))
+        for option, _effective in _body_shape_pairs(project, character, profile, diagnostics, name):
+            phrase = option.get("nl") or (option.get("tags") or [""])[0]
+            if phrase:
+                phrases.append(str(phrase))
         raw = str(character.get("raw_tags") or "").strip()
         if raw:
             phrases.extend(_raw_tokens(raw))

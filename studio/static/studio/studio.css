@@ -134,6 +134,50 @@ img.studio-zoomable {
   cursor: crosshair;
 }
 
+/* Body sliders (pose/body map panel). */
+.body-shape-svg {
+  display: block;
+  width: 100%;
+  max-width: 240px;
+  margin: 0 auto;
+  overflow: visible;
+}
+
+.body-shape-ring {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.12);
+  stroke-width: 1;
+}
+
+.body-shape-axis {
+  stroke: rgba(255, 255, 255, 0.25);
+  stroke-width: 1;
+}
+
+.body-shape-dot {
+  fill: rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+}
+
+.body-shape-dot.active {
+  fill: var(--studio-accent, #6ea8fe);
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+
+.body-shape-poly {
+  fill: rgba(110, 168, 254, 0.18);
+  stroke: var(--studio-accent, #6ea8fe);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.body-shape-label {
+  fill: var(--bs-secondary-color, #9fb0c9);
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .studio-body[data-density="compact"] {
   --studio-gap: 0.55rem;
 }

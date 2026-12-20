@@ -747,6 +747,7 @@
       select.value = characters[0].id;
     }
     renderZoneOptions();
+    renderBodyShape();
   }
 
   function selectedSilhouetteCharacter() {
@@ -778,6 +779,126 @@
     });
     if (!html) html = '<span class="text-body-secondary">' + ESC(T("project.no_selected_options", "No options for this zone.")) + "</span>";
     container.innerHTML = html;
+  }
+
+  // ---------------------------------------------------------------------
+  // Body shape sliders (Fit / Curvy / Thin / Soft) -> taxonomy build options
+  // ---------------------------------------------------------------------
+
+  var BODY_SHAPE_AXES = ["fit", "curvy", "thin", "soft"];
+  var BODY_SHAPE_LABELS = { fit: "Fit", curvy: "Curvy", thin: "Thin", soft: "Soft" };
+  var BODY_SHAPE_DIRECTIONS = { fit: [0, -1], thin: [1, 0], soft: [0, 1], curvy: [-1, 0] };
+
+  function bodyShapeOf(character) {
+    if (!character) return null;
+    if (!character.body_shape || typeof character.body_shape !== "object") character.body_shape = {};
+    BODY_SHAPE_AXES.forEach(function (axis) {
+      var value = Number(character.body_shape[axis]);
+      character.body_shape[axis] = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+    });
+    return character.body_shape;
+  }
+
+  function bodyShapeSvg(shape) {
+    var size = 220;
+    var center = 110;
+    var radius = 82;
+    var html = '<svg class="body-shape-svg" viewBox="0 0 ' + size + " " + size + '" role="img" aria-label="' + ESC(T("project.body_shape", "Body shape")) + '">';
+    [0.2, 0.4, 0.6, 0.8, 1].forEach(function (ring) {
+      html += '<circle cx="' + center + '" cy="' + center + '" r="' + (radius * ring) + '" class="body-shape-ring"></circle>';
+    });
+    var points = [];
+    BODY_SHAPE_AXES.forEach(function (axis) {
+      var dir = BODY_SHAPE_DIRECTIONS[axis];
+      var value = shape[axis] || 0;
+      html += '<line x1="' + center + '" y1="' + center + '" x2="' + (center + dir[0] * radius) + '" y2="' + (center + dir[1] * radius) + '" class="body-shape-axis"></line>';
+      [0.2, 0.4, 0.6, 0.8, 1].forEach(function (ring) {
+        var active = value > 0 && Math.abs(value - ring) < 0.051;
+        var cx = center + dir[0] * radius * ring;
+        var cy = center + dir[1] * radius * ring;
+        html += '<circle cx="' + cx + '" cy="' + cy + '" r="' + (active ? 6 : 3.5) + '" class="body-shape-dot' + (active ? " active" : "") + '" data-body-dot="' + axis + ":" + ring + '"></circle>';
+      });
+      if (value > 0) points.push([center + dir[0] * radius * value, center + dir[1] * radius * value]);
+      html += '<text x="' + (center + dir[0] * (radius + 22)) + '" y="' + (center + dir[1] * (radius + 22) + 4) + '" text-anchor="middle" class="body-shape-label">' + ESC(T("project.body_" + axis, BODY_SHAPE_LABELS[axis])) + "</text>";
+    });
+    if (points.length >= 2) {
+      html += '<polygon points="' + points.map(function (point) { return point.join(","); }).join(" ") + '" class="body-shape-poly"></polygon>';
+    }
+    html += "</svg>";
+    return html;
+  }
+
+  function renderBodyShape() {
+    var container = document.getElementById("body-shape-chart");
+    if (!container) return;
+    var character = selectedSilhouetteCharacter();
+    if (!character) {
+      container.innerHTML = '<span class="text-body-secondary small">' + ESC(T("project.no_characters", "No characters yet.")) + "</span>";
+      BODY_SHAPE_AXES.forEach(function (axis) {
+        var input = document.getElementById("body-" + axis);
+        if (input) {
+          input.value = "0";
+          input.disabled = true;
+        }
+      });
+      return;
+    }
+    var shape = bodyShapeOf(character);
+    BODY_SHAPE_AXES.forEach(function (axis) {
+      var input = document.getElementById("body-" + axis);
+      if (input) {
+        input.disabled = false;
+        input.value = String(Math.round(shape[axis] * 100));
+      }
+    });
+    var active = BODY_SHAPE_AXES.filter(function (axis) { return shape[axis] > 0; });
+    var readout = active.length
+      ? active.map(function (axis) { return T("project.body_" + axis, BODY_SHAPE_LABELS[axis]) + " " + Math.round(shape[axis] * 100) + "%"; }).join(" · ")
+      : T("project.body_shape_none", "No body shape emphasis (off)");
+    container.innerHTML = bodyShapeSvg(shape) + '<div class="small text-body-secondary text-center mt-1">' + ESC(readout) + "</div>";
+  }
+
+  function setBodyShapeAxis(axis, value) {
+    var character = selectedSilhouetteCharacter();
+    if (!character) return;
+    var shape = bodyShapeOf(character);
+    shape[axis] = Math.max(0, Math.min(1, Number(value) || 0));
+    markDirty();
+    renderBodyShape();
+  }
+
+  function initBodyShape() {
+    var presets = document.getElementById("body-shape-presets");
+    if (presets) presets.addEventListener("click", function (event) {
+      var button = event.target.closest ? event.target.closest("[data-body-preset]") : null;
+      if (!button) return;
+      var character = selectedSilhouetteCharacter();
+      if (!character) return;
+      var value = Number(button.getAttribute("data-body-preset") || 0);
+      var shape = bodyShapeOf(character);
+      BODY_SHAPE_AXES.forEach(function (axis) { shape[axis] = Math.max(0, Math.min(1, value)); });
+      markDirty();
+      renderBodyShape();
+    });
+    var chart = document.getElementById("body-shape-chart");
+    if (chart) chart.addEventListener("click", function (event) {
+      var dot = event.target.closest ? event.target.closest("[data-body-dot]") : null;
+      if (!dot) return;
+      var parts = String(dot.getAttribute("data-body-dot") || "").split(":");
+      var axis = parts[0];
+      var ring = Number(parts[1] || 0);
+      if (BODY_SHAPE_AXES.indexOf(axis) === -1) return;
+      var character = selectedSilhouetteCharacter();
+      if (!character) return;
+      var current = bodyShapeOf(character)[axis] || 0;
+      setBodyShapeAxis(axis, Math.abs(current - ring) < 0.051 ? 0 : ring);
+    });
+    document.querySelectorAll("[data-body-axis]").forEach(function (input) {
+      input.addEventListener("input", function () {
+        setBodyShapeAxis(input.getAttribute("data-body-axis"), Number(input.value) / 100);
+      });
+    });
+    renderBodyShape();
   }
 
   function layerShapeSvg(layer) {
@@ -974,6 +1095,7 @@
     normalizeLayers();
     var select = document.getElementById("silhouette-character");
     if (select) select.addEventListener("change", renderZoneOptions);
+    if (select) select.addEventListener("change", renderBodyShape);
     svg.querySelectorAll(".silhouette-zone").forEach(function (zone) {
       zone.addEventListener("click", function (event) {
         event.stopPropagation();
@@ -1012,6 +1134,7 @@
     initializeLayerHistory();
     renderLayers();
     renderZoneOptions();
+    initBodyShape();
     initSilhouetteRegions();
   }
 

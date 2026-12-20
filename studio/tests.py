@@ -2108,6 +2108,71 @@ class ComfySwarmExportTests(StudioTestBase):
         self.assertEqual(bad.json()["code"], "invalid_interfaces")
 
 
+class BodyShapeTests(StudioTestBase):
+    def test_body_shape_emits_weighted_tags_and_respects_explicit_option(self):
+        project = new_project("Body shape")
+        project["profile"] = "sdxl_illustrious"
+        project["characters"] = [
+            {
+                "id": "c1",
+                "name": "Hero",
+                "gender": "female",
+                "age_class": "adult",
+                "options": [],
+                "body_shape": {"fit": 0.6, "curvy": 0.4, "thin": 0.1, "soft": 0.0},
+            }
+        ]
+        compiled = compile_project(project)
+        self.assertFalse(compiled["blocked"], compiled["diagnostics"])
+        positive = compiled["positive"]
+        self.assertIn("(athletic:1.2)", positive)
+        self.assertIn("(curvy:1.1)", positive)
+        self.assertNotIn("slender", positive)
+        self.assertNotIn("soft features", positive)
+        project2 = new_project("Body shape explicit")
+        project2["profile"] = "sdxl_illustrious"
+        project2["characters"] = [
+            {
+                "id": "c1",
+                "name": "Hero",
+                "gender": "female",
+                "age_class": "adult",
+                "options": ["build_curvy"],
+                "body_shape": {"curvy": 0.8, "fit": 0.4},
+            }
+        ]
+        compiled2 = compile_project(project2)
+        self.assertEqual(compiled2["positive"].count("curvy"), 1)
+        self.assertIn("(athletic:1.1)", compiled2["positive"])
+
+    def test_body_shape_nl_profile_uses_phrases(self):
+        project = new_project("Body shape nl")
+        project["profile"] = "flux"
+        project["characters"] = [
+            {
+                "id": "c1",
+                "name": "Hero",
+                "gender": "female",
+                "age_class": "adult",
+                "options": [],
+                "body_shape": {"fit": 0.4, "soft": 0.4},
+            }
+        ]
+        compiled = compile_project(project)
+        self.assertFalse(compiled["blocked"], compiled["diagnostics"])
+        self.assertIn("an athletic build", compiled["positive"])
+        self.assertIn("soft features", compiled["positive"])
+
+    def test_project_editor_renders_body_shape_panel(self):
+        project = self.create_project()
+        response = self.client.get(f"/projects/{project['id']}/")
+        self.assertEqual(response.status_code, 200, response.content)
+        content = response.content.decode("utf-8")
+        self.assertIn('id="body-shape-panel"', content)
+        self.assertIn('id="body-shape-chart"', content)
+        self.assertIn('id="body-fit"', content)
+
+
 class TaxonomyTests(StudioTestBase):
     def _taxonomy_from_api(self) -> dict:
         response = self.client.get("/api/taxonomy/")

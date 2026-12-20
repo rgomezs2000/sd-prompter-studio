@@ -275,6 +275,24 @@
               <div class="col-12 col-lg-5">
                 <div class="studio-section-title">{% tr "project.options" %} · <span id="zone-label">—</span></div>
                 <div id="zone-options" class="text-body-secondary small">{% tr "project.no_characters" %}</div>
+                <div class="studio-section-title mt-3">{% tr "project.body_shape" %}</div>
+                <div id="body-shape-panel">
+                  <div class="d-flex flex-wrap gap-1 mb-2" id="body-shape-presets">
+                    <button class="btn btn-sm btn-outline-secondary" type="button" data-body-preset="0">{% tr "project.body_preset_off" %}</button>
+                    <button class="btn btn-sm btn-outline-secondary" type="button" data-body-preset="0.2">20%</button>
+                    <button class="btn btn-sm btn-outline-secondary" type="button" data-body-preset="0.4">40%</button>
+                    <button class="btn btn-sm btn-outline-secondary" type="button" data-body-preset="0.6">60%</button>
+                    <button class="btn btn-sm btn-outline-secondary" type="button" data-body-preset="0.8">80%</button>
+                  </div>
+                  <div id="body-shape-chart"></div>
+                  <div class="row g-2 mt-1">
+                    <div class="col-6"><label class="form-label small" for="body-fit">{% tr "project.body_fit" %}</label><input class="form-range" type="range" id="body-fit" min="0" max="100" step="5" data-body-axis="fit"></div>
+                    <div class="col-6"><label class="form-label small" for="body-curvy">{% tr "project.body_curvy" %}</label><input class="form-range" type="range" id="body-curvy" min="0" max="100" step="5" data-body-axis="curvy"></div>
+                    <div class="col-6"><label class="form-label small" for="body-thin">{% tr "project.body_thin" %}</label><input class="form-range" type="range" id="body-thin" min="0" max="100" step="5" data-body-axis="thin"></div>
+                    <div class="col-6"><label class="form-label small" for="body-soft">{% tr "project.body_soft" %}</label><input class="form-range" type="range" id="body-soft" min="0" max="100" step="5" data-body-axis="soft"></div>
+                  </div>
+                  <p class="small text-body-secondary mt-1 mb-0">{% tr "project.body_shape_hint" %}</p>
+                </div>
                 <div class="studio-section-title mt-3">{% tr "project.layers" %}</div>
                 <div id="layer-list" class="mb-2"></div>
                 <div id="layer-editor" class="d-none">
