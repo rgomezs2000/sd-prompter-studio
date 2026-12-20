@@ -42,6 +42,7 @@ from .services.exporter import ExportBlockedError, export_project_zip
 from .services.guides import build_guide, guide_availability
 from .services.hardware import hardware_report, low_memory_active
 from .services.hardware_matrix import matrix_report
+from .services.booru import booru_status, search_danbooru_tags
 from .services.hub import download_url, provider_list, register_local_path, resolve_provider_download, search_provider
 from .services.i18n import available_languages
 from .services.importers import extract_image_metadata, import_analysis
@@ -268,6 +269,34 @@ def api_hardware_matrix(request):
     return JsonResponse({"ok": True, **matrix_report()})
 
 
+@require_GET
+@json_api(("GET",))
+def api_booru_status(request):
+    return JsonResponse({"ok": True, **booru_status()})
+
+
+@require_GET
+@json_api(("GET",))
+def api_booru_tags(request):
+    query = request.GET.get("q") or ""
+    category = request.GET.get("category") or "general"
+    try:
+        limit = int(request.GET.get("limit") or 20)
+    except (TypeError, ValueError):
+        limit = 20
+    tags = search_danbooru_tags(query, category=category, limit=limit)
+    return JsonResponse(
+        {
+            "ok": True,
+            "provider": "danbooru",
+            "query": query,
+            "category": category,
+            "categories": booru_status().get("category_labels", {}),
+            "tags": tags,
+        }
+    )
+
+
 @require_http_methods(["GET", "PUT"])
 @json_api(("GET", "PUT"))
 def api_taxonomy(request):
@@ -453,6 +482,8 @@ def api_provider_secrets(request):
             "discord_token",
             "twitter_token",
             "vision_api_key",
+            "danbooru_user",
+            "danbooru_api_key",
         )
     }
     patch = {key: value for key, value in data.items() if key in allowed}

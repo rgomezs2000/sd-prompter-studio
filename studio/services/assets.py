@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import struct
 import uuid
 from datetime import datetime, timezone
@@ -158,11 +159,19 @@ def recommended_profile_for_checkpoint(name: str, metadata_hint: str = "") -> st
     if any(marker in text for marker in NOOBAI_MARKERS):
         return "sdxl_noobai"
     if "illustrious" in text:
+        if re.search(r"(?<![a-z0-9])v?2(?:\.0)?(?![a-z0-9])", text):
+            return "sdxl_illustrious_v2"
         return "sdxl_illustrious"
     if "pony" in text:
         return "sdxl_pony"
     if "animagine" in text:
         return "sdxl_animagine"
+    if "anima" in text:
+        if "aesthetic" in text:
+            return "anima_aesthetic"
+        if "turbo" in text:
+            return "anima_turbo"
+        return "anima"
     return ""
 
 
@@ -181,8 +190,12 @@ def recipe_defaults_for_checkpoint(name: str, branch: str = "") -> dict:
     profile = recommended_profile_for_checkpoint(name)
     if profile == "sdxl_pony":
         return {"sampler": "euler_a", "scheduler": "karras", "steps": 30, "cfg": 7.0}
-    if profile in {"sdxl_illustrious", "sdxl_animagine"}:
+    if profile in {"sdxl_illustrious", "sdxl_illustrious_v2", "sdxl_animagine"}:
         return {"sampler": "euler_a", "scheduler": "karras", "steps": 28, "cfg": 7.0}
+    if profile == "anima_turbo":
+        return {"sampler": "er_sde", "scheduler": "normal", "steps": 12, "cfg": 2.5}
+    if profile in {"anima", "anima_aesthetic"}:
+        return {"sampler": "er_sde", "scheduler": "normal", "steps": 30, "cfg": 4.5}
     return {}
 
 

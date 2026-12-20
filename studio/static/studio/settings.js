@@ -15,7 +15,9 @@
     { key: "dropbox_token", label: "Dropbox token", provider: "dropbox" },
     { key: "discord_token", label: "Discord token", provider: "discord" },
     { key: "twitter_token", label: "Twitter / X token", provider: "twitter" },
-    { key: "vision_api_key", label: "Vision / OpenAI-compatible API key", provider: "vision" }
+    { key: "vision_api_key", label: "Vision / OpenAI-compatible API key", provider: "vision" },
+    { key: "danbooru_user", label: "Danbooru login (booru tag bank)", provider: "danbooru_user" },
+    { key: "danbooru_api_key", label: "Danbooru API key (booru tag bank)", provider: "danbooru_api_key" }
   ];
 
   function byId(id) { return document.getElementById(id); }

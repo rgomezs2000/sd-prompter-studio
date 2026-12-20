@@ -378,9 +378,19 @@ class CheckpointRecipeDefaultsTests(StudioTestBase):
         self.assertEqual(pony["recipe_defaults"]["sampler"], "euler_a")
         self.assertEqual(pony["recipe_defaults"]["cfg"], 7.0)
         self.assertNotIn("prediction", pony["recipe_defaults"])
-        illustrious = self._upload_checkpoint("Illustrious XL v2.0.safetensors", content=b"illustrious-model")
+        illustrious_v2 = self._upload_checkpoint("Illustrious XL v2.0.safetensors", content=b"illustrious-v2-model")
+        self.assertEqual(illustrious_v2["recommended_profile"], "sdxl_illustrious_v2")
+        self.assertEqual(illustrious_v2["recipe_defaults"]["steps"], 28)
+        illustrious = self._upload_checkpoint("Illustrious XL 0.1.safetensors", content=b"illustrious-model")
         self.assertEqual(illustrious["recommended_profile"], "sdxl_illustrious")
         self.assertEqual(illustrious["recipe_defaults"]["steps"], 28)
+        anima_turbo = self._upload_checkpoint("Anima Turbo.safetensors", content=b"anima-turbo-model")
+        self.assertEqual(anima_turbo["recommended_profile"], "anima_turbo")
+        self.assertEqual(anima_turbo["recipe_defaults"]["steps"], 12)
+        anima_aesthetic = self._upload_checkpoint("Anima Aesthetic.safetensors", content=b"anima-aesthetic-model")
+        self.assertEqual(anima_aesthetic["recommended_profile"], "anima_aesthetic")
+        anima_base = self._upload_checkpoint("Anima.safetensors", content=b"anima-base-model")
+        self.assertEqual(anima_base["recommended_profile"], "anima")
         animations = self._upload_checkpoint("Animagine XL 4.0.safetensors", content=b"animagine-model")
         self.assertEqual(animations["recommended_profile"], "sdxl_animagine")
         self.assertEqual(animations["recipe_defaults"]["sampler"], "euler_a")
@@ -2267,6 +2277,90 @@ class HardwareMatrixTests(StudioTestBase):
         self.assertTrue(any(item["id"] == "core" for item in data["analyzers"]))
         page = self.client.get("/settings/")
         self.assertContains(page, "hardware-matrix")
+
+
+class ProfileVariantTests(StudioTestBase):
+    def test_illustrious_and_anima_variants(self):
+        from .services.profiles import PROFILE_MAP, profile_defaults
+
+        self.assertEqual(PROFILE_MAP["sdxl_illustrious"]["label"], "Illustrious XL 0.1")
+        self.assertEqual(PROFILE_MAP["sdxl_illustrious_v2"]["label"], "Illustrious XL 2.0")
+        for variant in ("anima", "anima_aesthetic", "anima_turbo"):
+            self.assertIn(variant, PROFILE_MAP)
+        self.assertIn("Aesthetic", PROFILE_MAP["anima_aesthetic"]["label"])
+        self.assertIn("Turbo", PROFILE_MAP["anima_turbo"]["label"])
+        self.assertLess(profile_defaults("anima_turbo")["steps"], profile_defaults("anima")["steps"])
+        self.assertLess(profile_defaults("anima_turbo")["cfg"], profile_defaults("anima")["cfg"])
+        ids = {profile["id"] for profile in self.client.get("/api/meta/").json()["profiles"]}
+        for variant in ("sdxl_illustrious", "sdxl_illustrious_v2", "anima", "anima_aesthetic", "anima_turbo"):
+            self.assertIn(variant, ids)
+
+
+class BooruTagBankTests(StudioTestBase):
+    def setUp(self):
+        super().setUp()
+        from .services import booru
+
+        booru.clear_booru_cache()
+
+    def test_danbooru_search_normalizes_tags_sends_credentials_and_caches(self):
+        from .services import booru
+
+        save_provider_secrets({"danbooru_user": "alice", "danbooru_api_key": "secret"})
+        response = Mock(status_code=200)
+        response.json.return_value = [
+            {"name": "long_hair", "post_count": 123, "category": 0},
+            {"name": "smile", "post_count": 50, "category": 0},
+        ]
+        with patch("studio.services.booru.requests.get", return_value=response) as fake_get:
+            tags = booru.search_danbooru_tags("hair", category="general", limit=10)
+        self.assertEqual([tag["name"] for tag in tags], ["long_hair", "smile"])
+        self.assertEqual(tags[0]["prompt"], "long hair")
+        self.assertEqual(tags[0]["count"], 123)
+        params = fake_get.call_args.kwargs["params"]
+        self.assertEqual(params["search[name_matches]"], "*hair*")
+        self.assertEqual(params["search[category]"], 0)
+        self.assertEqual(params["login"], "alice")
+        self.assertEqual(params["api_key"], "secret")
+        with patch("studio.services.booru.requests.get") as cached_get:
+            booru.search_danbooru_tags("hair", category="general", limit=10)
+        cached_get.assert_not_called()
+
+    def test_danbooru_errors_and_dialect_detection(self):
+        from .services import booru
+
+        with self.assertRaises(ValueError):
+            booru.search_danbooru_tags("h")
+        denied = Mock(status_code=403)
+        with patch("studio.services.booru.requests.get", return_value=denied):
+            with self.assertRaises(ValueError):
+                booru.search_danbooru_tags("smile")
+        limited = Mock(status_code=429)
+        with patch("studio.services.booru.requests.get", return_value=limited):
+            with self.assertRaises(ValueError):
+                booru.search_danbooru_tags("smile", category="weird")
+        self.assertTrue(booru.profile_uses_booru_tags({"dialect": "tags"}))
+        self.assertTrue(booru.profile_uses_booru_tags({"dialect": "hybrid"}))
+        self.assertFalse(booru.profile_uses_booru_tags({"dialect": "nl"}))
+
+    def test_booru_api_endpoint_editor_modal_and_tokens(self):
+        with patch(
+            "studio.api_views.search_danbooru_tags",
+            return_value=[{"name": "smile", "prompt": "smile", "count": 10, "category": 0}],
+        ):
+            response = self.client.get("/api/booru/tags/?q=smile&category=general")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["tags"][0]["prompt"], "smile")
+        bad = self.client.get("/api/booru/tags/?q=s")
+        self.assertEqual(bad.status_code, 400)
+        project = self.create_project()
+        page = self.client.get(f"/projects/{project['id']}/")
+        self.assertContains(page, "tag-bank-modal")
+        self.assertContains(page, "tag-bank-open")
+        settings = self.post_json("/api/settings/secrets/", {"danbooru_user": "u", "danbooru_api_key": "k"})
+        self.assertEqual(settings.status_code, 200)
+        self.assertTrue(settings.json()["secret_presence"]["danbooru_user"])
+        self.assertTrue(settings.json()["secret_presence"]["danbooru_api_key"])
 
 
 class TaxonomyExpansionTests(StudioTestBase):

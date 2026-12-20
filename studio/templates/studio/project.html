@@ -12,6 +12,7 @@
     <p class="mt-2 mb-0">{% tr "project.compile_hint" %}</p>
   </div>
   <div class="d-flex flex-wrap gap-2 align-items-end">
+    <button class="btn btn-outline-secondary" id="tag-bank-open" type="button"><i class="bi bi-tags me-1"></i>{% tr "project.tag_bank" %}</button>
     <button class="btn btn-outline-secondary" id="save-project"><i class="bi bi-save me-1"></i>{% tr "project.save" %}</button>
     <button class="btn btn-accent" id="compile-project"><i class="bi bi-lightning-charge me-1"></i>{% tr "project.compile" %}</button>
     <div>
@@ -397,6 +398,50 @@
 {{ profiles|json_script:"profiles-data" }}
 {{ interfaces|json_script:"interfaces-data" }}
 {{ page_layouts|json_script:"page-layouts-data" }}
+
+<div class="modal fade" id="tag-bank-modal" tabindex="-1" aria-labelledby="tag-bank-title" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="tag-bank-title"><i class="bi bi-tags me-1"></i>{% tr "project.tag_bank" %}</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{% tr "common.close" %}"></button>
+      </div>
+      <div class="modal-body">
+        <p class="small text-body-secondary mb-2">{% tr "project.tag_bank_hint" %}</p>
+        <div class="alert alert-warning py-2 small d-none" id="tag-bank-profile-warning"></div>
+        <div class="alert alert-secondary py-2 small d-none" id="tag-bank-status"></div>
+        <div class="row g-2 align-items-end mb-3">
+          <div class="col-12 col-md-6">
+            <label class="form-label small text-body-secondary" for="tag-bank-query">{% tr "project.tag_bank_search" %}</label>
+            <input class="form-control" id="tag-bank-query" type="search" autocomplete="off" placeholder="{% tr "project.tag_bank_placeholder" %}">
+          </div>
+          <div class="col-6 col-md-3">
+            <label class="form-label small text-body-secondary" for="tag-bank-category">{% tr "project.tag_bank_category" %}</label>
+            <select class="form-select" id="tag-bank-category">
+              <option value="general">{% tr "project.tag_cat_general" %}</option>
+              <option value="character">{% tr "project.tag_cat_character" %}</option>
+              <option value="copyright">{% tr "project.tag_cat_copyright" %}</option>
+              <option value="artist">{% tr "project.tag_cat_artist" %}</option>
+              <option value="meta">{% tr "project.tag_cat_meta" %}</option>
+            </select>
+          </div>
+          <div class="col-6 col-md-3 d-grid">
+            <button class="btn btn-accent" id="tag-bank-search" type="button"><i class="bi bi-search me-1"></i>{% tr "project.tag_bank_search" %}</button>
+          </div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small text-body-secondary" for="tag-bank-character">{% tr "project.tag_bank_target" %}</label>
+          <select class="form-select form-select-sm" id="tag-bank-character"></select>
+        </div>
+        <div id="tag-bank-results" class="small"></div>
+      </div>
+      <div class="modal-footer">
+        <span class="small text-body-secondary me-auto">{% tr "project.tag_bank_footer" %}</span>
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{% tr "common.close" %}</button>
+      </div>
+    </div>
+  </div>
+</div>
 {% endblock %}
 {% block page_scripts %}
 <script src="{% static 'studio/project.js' %}"></script>

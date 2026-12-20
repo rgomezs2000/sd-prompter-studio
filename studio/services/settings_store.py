@@ -33,6 +33,8 @@ SECRET_KEYS = {
     "discord": "discord_token",
     "twitter": "twitter_token",
     "vision": "vision_api_key",
+    "danbooru_user": "danbooru_user",
+    "danbooru_api_key": "danbooru_api_key",
 }
 
 

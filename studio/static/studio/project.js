@@ -2195,6 +2195,164 @@
   }
 
   // ---------------------------------------------------------------------
+  // Booru tag bank
+  // ---------------------------------------------------------------------
+
+  function tagBankProfile() {
+    var id = state.project.profile;
+    var profiles = state.profiles || [];
+    for (var i = 0; i < profiles.length; i++) {
+      if (profiles[i].id === id) return profiles[i];
+    }
+    return null;
+  }
+
+  function tagBankCompatible() {
+    var profile = tagBankProfile();
+    return Boolean(profile && (profile.dialect === "tags" || profile.dialect === "hybrid"));
+  }
+
+  function refreshTagBankCharacters() {
+    var select = document.getElementById("tag-bank-character");
+    if (!select) return;
+    var characters = state.project.characters || [];
+    var html = "";
+    if (!characters.length) {
+      html = '<option value="">' + ESC(T("project.no_characters", "No characters yet.")) + "</option>";
+    } else {
+      characters.forEach(function (character, index) {
+        html += '<option value="' + index + '">' + ESC(character.name || (T("project.character_name", "Character") + " " + (index + 1))) + "</option>";
+      });
+    }
+    select.innerHTML = html;
+  }
+
+  async function showTagBankStatus() {
+    var box = document.getElementById("tag-bank-status");
+    if (!box) return;
+    try {
+      var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.booruStatus);
+      box.classList.remove("d-none");
+      box.className = "alert py-2 small " + (data.configured ? "alert-success" : "alert-secondary");
+      box.textContent = data.configured
+        ? T("project.tag_bank_configured", "Danbooru credentials configured.")
+        : T("project.tag_bank_not_configured", "Danbooru credentials are not saved.");
+    } catch (error) {
+      box.classList.add("d-none");
+    }
+  }
+
+  function appendTagToRawPositive(tagText) {
+    var area = document.getElementById("raw-positive");
+    var current = String(area ? area.value : (state.project.raw_positive || "")).trim();
+    var next = current ? current.replace(/,\s*$/, "") + ", " + tagText : tagText;
+    state.project.raw_positive = next;
+    if (area) area.value = next;
+    markDirty();
+  }
+
+  function appendTagToCharacter(tagText) {
+    var characters = state.project.characters || [];
+    if (!characters.length) {
+      window.Studio.toast("warning", T("project.tag_bank_no_character", "Create a character first."));
+      return false;
+    }
+    var select = document.getElementById("tag-bank-character");
+    var index = select && select.value !== "" ? Number(select.value) : 0;
+    var character = characters[index] || characters[0];
+    var current = String(character.raw_tags || "").trim();
+    var next = current ? current.replace(/,\s*$/, "") + ", " + tagText : tagText;
+    character.raw_tags = next;
+    var input = document.getElementById("character-raw-" + character.id);
+    if (input) input.value = next;
+    markDirty();
+    return true;
+  }
+
+  function renderTagBankResults(tags) {
+    var container = document.getElementById("tag-bank-results");
+    if (!container) return;
+    if (!tags.length) {
+      container.innerHTML = '<span class="text-body-secondary">' + ESC(T("project.tag_bank_empty", "No tags found for that search.")) + "</span>";
+      return;
+    }
+    var html = '<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>Tag</th><th class="text-end">' + ESC(T("project.tag_bank_posts", "Posts")) + "</th><th></th></tr></thead><tbody>";
+    tags.forEach(function (tag) {
+      html += "<tr><td><code>" + ESC(tag.name) + "</code>" + '<div class="text-body-secondary">' + ESC(tag.prompt) + '</div></td><td class="text-end">' + ESC(tag.count) +
+        '</td><td class="text-end"><div class="d-flex gap-1 justify-content-end">' +
+        '<button class="btn btn-sm btn-outline-secondary" type="button" data-tag-add="prompt" data-tag-value="' + ESC(tag.prompt) + '">' + ESC(T("project.tag_bank_add_prompt", "+ Prompt")) + "</button>" +
+        '<button class="btn btn-sm btn-outline-secondary" type="button" data-tag-add="character" data-tag-value="' + ESC(tag.prompt) + '">' + ESC(T("project.tag_bank_add_character", "+ Character")) + "</button>" +
+        "</div></td></tr>";
+    });
+    html += "</tbody></table></div>";
+    container.innerHTML = html;
+    container.querySelectorAll("[data-tag-add]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        var value = button.getAttribute("data-tag-value") || "";
+        if (!value) return;
+        if (button.getAttribute("data-tag-add") === "character") {
+          if (appendTagToCharacter(value)) window.Studio.toast("success", T("project.tag_bank_added_character", "Tag added."));
+        } else {
+          appendTagToRawPositive(value);
+          window.Studio.toast("success", T("project.tag_bank_added_prompt", "Tag added."));
+        }
+      });
+    });
+  }
+
+  async function searchTagBank() {
+    var input = document.getElementById("tag-bank-query");
+    var container = document.getElementById("tag-bank-results");
+    var category = document.getElementById("tag-bank-category");
+    if (!input || !container) return;
+    var query = String(input.value || "").trim();
+    if (query.length < 2) {
+      container.innerHTML = '<span class="text-body-secondary">' + ESC(T("project.tag_bank_min_query", "Type at least 2 characters to search.")) + "</span>";
+      return;
+    }
+    container.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>' + ESC(T("common.loading", "Loading…"));
+    try {
+      var url = window.STUDIO.urls.booruTags + "?q=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(category ? category.value : "general") + "&limit=25";
+      var data = await window.Studio.apiFetch("GET", url);
+      renderTagBankResults(data.tags || []);
+    } catch (error) {
+      container.innerHTML = '<div class="alert alert-danger py-2 mb-0">' + ESC(error.message) + "</div>";
+    }
+  }
+
+  function openTagBank() {
+    var warning = document.getElementById("tag-bank-profile-warning");
+    if (warning) {
+      warning.classList.toggle("d-none", tagBankCompatible());
+      warning.textContent = T("project.tag_bank_nl_warning", "Booru tags are for tag-based profiles.");
+    }
+    refreshTagBankCharacters();
+    showTagBankStatus();
+    var modalNode = document.getElementById("tag-bank-modal");
+    if (modalNode && window.bootstrap && window.bootstrap.Modal) {
+      window.bootstrap.Modal.getOrCreateInstance(modalNode).show();
+    }
+    setTimeout(function () {
+      var input = document.getElementById("tag-bank-query");
+      if (input) input.focus();
+    }, 200);
+  }
+
+  function initTagBank() {
+    var openButton = document.getElementById("tag-bank-open");
+    if (openButton) openButton.addEventListener("click", openTagBank);
+    var searchButton = document.getElementById("tag-bank-search");
+    if (searchButton) searchButton.addEventListener("click", searchTagBank);
+    var input = document.getElementById("tag-bank-query");
+    if (input) input.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        searchTagBank();
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------
   // Init
   // ---------------------------------------------------------------------
 
@@ -2233,6 +2391,7 @@
     var checkpointField = document.getElementById("recipe-checkpoint");
     if (checkpointField) checkpointField.addEventListener("change", applyCheckpointDefaults);
     bindActionButtons();
+    initTagBank();
     initSilhouette();
     document.addEventListener("input", onDocumentInput);
     document.addEventListener("change", onDocumentChange);
