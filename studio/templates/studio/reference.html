@@ -53,6 +53,10 @@
           <button class="btn btn-sm btn-outline-secondary" type="button" id="guide-pose" disabled><i class="bi bi-person-bounding-box me-1"></i>{% tr "reference.guide_pose" %}</button>
         </div>
         <p class="small text-body-secondary mt-2 mb-0" id="reference-guide-availability"></p>
+        <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+          <button class="btn btn-sm btn-outline-secondary" type="button" id="tagger-local" disabled><i class="bi bi-tags me-1"></i>{% tr "reference.tagger_local" %}</button>
+          <span class="small text-body-secondary" id="reference-tagger-status"></span>
+        </div>
         <p class="small text-body-secondary mt-2 mb-0" id="reference-vision-status">
           {% if vision_configured %}{% tr "reference.vision_ready" %}{% else %}{% tr "reference.vision_not_configured" %}{% endif %}
         </p>

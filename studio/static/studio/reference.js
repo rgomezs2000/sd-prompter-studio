@@ -545,6 +545,55 @@
     }
   }
 
+  async function loadTaggerAvailability() {
+    try {
+      var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.referenceTaggerAvailability);
+      var button = byId("tagger-local");
+      var status = byId("reference-tagger-status");
+      if (button) {
+        button.disabled = !data.available;
+        if (!data.available) button.title = data.reason || "";
+      }
+      if (status) {
+        status.textContent = data.available ? "" : (data.reason || T("reference.tagger_availability", "Optional: requires onnxruntime and a tagger model (see requirements-extra.txt)."));
+      }
+    } catch (error) {
+      // Availability stays in its default (disabled) state.
+    }
+  }
+
+  async function runTagger() {
+    var input = byId("reference-file");
+    if (!input || !input.files || !input.files.length) {
+      notifyError(T("reference.image_required", "Choose an image first."));
+      return;
+    }
+    var button = byId("tagger-local");
+    setBusy(button, true);
+    try {
+      var form = new FormData();
+      form.append("image", input.files[0]);
+      var data = await window.Studio.apiFetch("POST", window.STUDIO.urls.referenceTagger, form);
+      var tags = data.tags || [];
+      var area = byId("reference-tags");
+      if (area && tags.length) {
+        var existing = (area.value || "").split(/[,\n]/).map(function (part) { return part.trim(); }).filter(Boolean);
+        tags.forEach(function (tag) {
+          var clean = String(tag).trim();
+          if (clean && existing.indexOf(clean) === -1) {
+            existing.push(clean);
+          }
+        });
+        area.value = existing.join(", ");
+      }
+      window.Studio.toast("success", T("reference.tagger_tags_added", "Tags added from the local tagger."));
+    } catch (error) {
+      notifyError(T("reference.tagger_error", "Could not run the local tagger."), error.message);
+    } finally {
+      setBusy(button, false);
+    }
+  }
+
   function setup() {
     var fileInput = byId("reference-file");
     if (fileInput) fileInput.addEventListener("change", onFileChange);
@@ -552,6 +601,9 @@
     if (local) local.addEventListener("click", function () { analyze(false); });
     var external = byId("analyze-external");
     if (external) external.addEventListener("click", function () { analyze(true); });
+    var tagger = byId("tagger-local");
+    if (tagger) tagger.addEventListener("click", runTagger);
+    loadTaggerAvailability();
     var edges = byId("guide-edges");
     if (edges) edges.addEventListener("click", function () { runGuide("edges"); });
     var depth = byId("guide-depth");

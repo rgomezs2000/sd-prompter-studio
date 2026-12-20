@@ -2410,6 +2410,7 @@ class ReferenceAnalysisTests(StudioTestBase):
         self.assertContains(page, "reference-preview-stage")
         self.assertContains(page, "guide-edges")
         self.assertContains(page, "reference-guide-overlay")
+        self.assertContains(page, "tagger-local")
         uploaded = SimpleUploadedFile("reference.png", self._gradient_image(), content_type="image/png")
         response = self.client.post("/api/reference/analyze/", {"image": uploaded, "use_external": "0"})
         self.assertEqual(response.status_code, 200, response.content)
@@ -2453,6 +2454,18 @@ class ReferenceAnalysisTests(StudioTestBase):
         self.assertFalse(by_kind["depth"]["available"])
         self.assertFalse(by_kind["pose"]["available"])
         self.assertIn("requirements-extra.txt", by_kind["depth"]["reason"])
+
+    def test_local_tagger_reports_availability_and_rejects_without_extras(self):
+        availability = self.client.get("/api/reference/tagger/availability/")
+        self.assertEqual(availability.status_code, 200, availability.content)
+        payload = availability.json()
+        self.assertTrue(payload["ok"])
+        self.assertFalse(payload["available"])
+        self.assertIn("requirements-extra.txt", payload["reason"])
+        uploaded = SimpleUploadedFile("reference.png", self._gradient_image(), content_type="image/png")
+        response = self.client.post("/api/reference/tagger/", {"image": uploaded})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["code"], "tagger_unavailable")
 
     def test_guides_api_edges_and_unavailable_kinds(self):
         uploaded = SimpleUploadedFile("reference.png", self._shapes_image(), content_type="image/png")

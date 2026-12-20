@@ -49,6 +49,7 @@ from .services.parser import estimate_tokens
 from .services.profile_overrides import apply_profile_overrides, normalize_profile_overrides
 from .services.profiles import PROFILE_MAP, interface_list, profile_list
 from .services.reference_analysis import MAX_IMAGE_BYTES, analysis_configured, analyze_image_bytes, parse_crop
+from .services.tagger import analyze_tags, tagger_availability
 from .services.regions import normalize_regions
 from .services.repositories import fetch_repository, repository_tool_status
 from .services.safety import (
@@ -795,6 +796,27 @@ def api_reference_guides(request):
 @json_api(("GET",))
 def api_reference_guides_availability(request):
     return JsonResponse({"ok": True, **guide_availability()})
+
+
+@require_GET
+@json_api(("GET",))
+def api_reference_tagger_availability(request):
+    return JsonResponse({"ok": True, **tagger_availability()})
+
+
+@require_POST
+@json_api(("POST",))
+def api_reference_tagger(request):
+    uploaded = request.FILES.get("image")
+    if not uploaded:
+        raise ValueError("Sube una imagen de referencia para el tagger local.")
+    if uploaded.size and uploaded.size > MAX_IMAGE_BYTES:
+        raise ValueError("La imagen supera el límite de 64 MB para el tagger.")
+    try:
+        result = analyze_tags(uploaded.read())
+    except ValueError as exc:
+        return api_error(str(exc), 400, code="tagger_unavailable")
+    return JsonResponse({"ok": True, **result})
 
 
 @require_POST

@@ -50,6 +50,8 @@ urlpatterns = [
     path("api/reference/analyze/", api_views.api_reference_analyze, name="api_reference_analyze"),
     path("api/reference/guides/", api_views.api_reference_guides, name="api_reference_guides"),
     path("api/reference/guides/availability/", api_views.api_reference_guides_availability, name="api_reference_guides_availability"),
+    path("api/reference/tagger/", api_views.api_reference_tagger, name="api_reference_tagger"),
+    path("api/reference/tagger/availability/", api_views.api_reference_tagger_availability, name="api_reference_tagger_availability"),
     path("api/reference/apply/", api_views.api_reference_apply, name="api_reference_apply"),
     # Hub / assets
     path("api/hub/providers/", api_views.api_hub_providers, name="api_hub_providers"),
