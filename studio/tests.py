@@ -2373,6 +2373,40 @@ class TaxonomyExpansionTests(StudioTestBase):
         self.assertFalse(options["preg_visible"].get("adult"))
         self.assertFalse(options["preg_visible"].get("extreme"))
 
+    def test_identity_species_relationships_and_extreme_kinks(self):
+        from .services.taxonomy import get_taxonomy, validate_taxonomy
+
+        taxonomy = get_taxonomy()
+        validate_taxonomy(taxonomy)
+        options = {}
+        categories = {}
+        for scope in taxonomy["scope"].values():
+            for category in scope:
+                categories[category["id"]] = category
+                for option in category["options"]:
+                    options[option["id"]] = option
+        for category_id in ("identity", "species", "extreme_kinks", "relationships"):
+            self.assertIn(category_id, categories)
+        for option_id in (
+            "id_lesbian", "id_gay", "id_femboy", "id_trans_woman", "id_futan_trans", "id_pansexual",
+            "species_anthro", "species_xeno", "species_robot", "species_mecha",
+            "rel_incest", "rel_group_sex", "rel_group_sfw", "rel_family_mother_son", "rel_human_anthro", "rel_interracial",
+            "ext_bdsm", "ext_coprophilia", "ext_diapers", "ext_inflation", "ext_obesity", "ext_urophilia",
+            "ext_exaggeration", "ext_stained_panties", "ext_prolapse", "ext_menstruation",
+        ):
+            self.assertIn(option_id, options)
+        self.assertTrue(options["rel_incest"].get("adult"))
+        self.assertTrue(options["rel_group_sex"].get("adult"))
+        self.assertFalse(options["rel_group_sfw"].get("adult"))
+        self.assertFalse(options["rel_family_mother_son"].get("adult"))
+        self.assertTrue(options["ext_bdsm"].get("adult") and options["ext_bdsm"].get("extreme"))
+        for option_id in (
+            "ext_coprophilia", "ext_diapers", "ext_inflation", "ext_obesity", "ext_urophilia",
+            "ext_exaggeration", "ext_stained_panties", "ext_prolapse", "ext_menstruation",
+        ):
+            self.assertTrue(options[option_id].get("adult"), option_id)
+            self.assertTrue(options[option_id].get("extreme"), option_id)
+
     def test_extreme_option_warns_and_pregnancy_compiles_sfw(self):
         project = new_project("Extreme option")
         project["profile"] = "sdxl_illustrious"
