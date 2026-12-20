@@ -16,6 +16,7 @@ from studio.services.guides import guide_availability
 from studio.services.hardware import hardware_report, low_memory_active
 from studio.services.hardware_matrix import matrix_report
 from studio.services.anatomy import anatomy_availability
+from studio.services.download_tools import download_tools_status
 from studio.services.hands import hands_availability
 from studio.services.tagger import tagger_availability
 from studio.services.reference_analysis import analysis_configured
@@ -78,6 +79,7 @@ class Command(BaseCommand):
             "repository_clients": repository_tool_status(),
             "hardware": hardware_report(),
             "hardware_matrix": matrix_report(),
+            "download_tools": download_tools_status(),
             "analyzers": {
                 "tagger": tagger_availability(),
                 "guides": guide_availability(),
@@ -112,6 +114,15 @@ class Command(BaseCommand):
         if ram.get("total_gb") is not None:
             lines.append(
                 f"RAM: {ram.get('total_gb')} GB total · {ram.get('available_gb')} GB disponibles · {ram.get('percent')}% en uso"
+            )
+        tools = report.get("download_tools") or {}
+        if tools:
+            lines.append(
+                "Motores de descarga (motor=" + str(tools.get("engine", "auto")) + "): "
+                + ", ".join(
+                    f"{name}=" + ("disponible" if (tools.get(name) or {}).get("available") else "no disponible")
+                    for name in ("aria2c", "wget", "gdown")
+                )
             )
         matrix = report.get("hardware_matrix") or {}
         if matrix.get("devices"):

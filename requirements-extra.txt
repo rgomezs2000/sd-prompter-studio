@@ -50,6 +50,17 @@
 #              # el worker final usa onnxruntime + numpy)
 # El mapa de bordes Sobel y el VLM externo siguen disponibles sin extras.
 
+# --- Motores de descarga externos del Hub (opcionales) ----------------------
+# El Studio los usa si están disponibles (Configuración → Motor de descarga:
+# auto/aria2c/wget/gdown); si faltan, cae al descargador interno requests.
+# aria2c     # binario del sistema; en PATH o define STUDIO_ARIA2C_BIN
+# wget       # binario del sistema; en PATH o define STUDIO_WGET_BIN
+# gdown      # pip install gdown; en PATH o define STUDIO_GDOWN_BIN; para
+#            # archivos públicos de Google Drive (sin cookies ni OAuth)
+# Los proveedores con API/token (CivitAI, HF, GitHub, GitLab, Bitbucket) y las
+# carpetas de Google Drive siguen usando el descargador interno / no soportadas.
+# No se eluden captchas, paywalls, cuotas ni accesos privados.
+
 # --- Pruebas reales de navegador móvil (opcional) --------------------------
 # selenium     # scripts/browser_smoke.py con Edge/Chrome headless; no es
 #              # necesario para la app ni para la suite base

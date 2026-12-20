@@ -264,13 +264,15 @@
     if (job.can_cancel) actions += '<button class="btn btn-sm btn-outline-danger" type="button" data-queue-action="cancel" data-job-id="' + ESC(job.id) + '" title="' + ESC(T("hub.cancel", "Cancel")) + '" aria-label="' + ESC(T("hub.cancel", "Cancel")) + '"><i class="bi bi-x-lg"></i></button>';
     if (job.can_retry) actions += '<button class="btn btn-sm btn-outline-secondary" type="button" data-queue-action="retry" data-job-id="' + ESC(job.id) + '" title="' + ESC(T("hub.retry", "Retry")) + '" aria-label="' + ESC(T("hub.retry", "Retry")) + '"><i class="bi bi-arrow-clockwise"></i></button>';
     var speed = job.speed_bps ? " · " + window.Studio.formatBytes(job.speed_bps) + "/s" : "";
+    var engine = job.engine ? ' <span class="badge text-bg-secondary">' + ESC(job.engine) + "</span>" : "";
     return '<div class="border rounded p-2 queue-job" data-queue-job="' + ESC(job.id) + '">' +
       '<div class="d-flex flex-wrap justify-content-between align-items-start gap-2">' +
       '<div class="flex-grow-1"><div class="fw-semibold text-break">' + ESC(title) + '</div><div class="small text-body-secondary">' +
-      '<span class="badge ' + badgeClass + ' me-1">' + ESC(queueStatusLabel(status)) + "</span>" + ESC(bytes) + ESC(speed) + "</div></div>" +
+      '<span class="badge ' + badgeClass + ' me-1">' + ESC(queueStatusLabel(status)) + "</span>" + ESC(bytes) + ESC(speed) + engine + "</div></div>" +
       '<div class="d-flex gap-1">' + actions + "</div></div>" +
       '<div class="progress mt-2" role="progressbar" aria-label="' + ESC(title) + '" aria-valuenow="' + progress + '" aria-valuemin="0" aria-valuemax="100" style="height:6px"><div class="progress-bar ' + (status === "error" ? "bg-danger" : status === "paused" ? "bg-warning" : "bg-info") + '" style="width:' + progress + '%"></div></div>' +
       (status === "error" && job.error ? '<div class="small text-danger mt-1">' + ESC(job.error) + "</div>" : "") +
+      (job.engine_note ? '<div class="small text-body-secondary mt-1">' + ESC(job.engine_note) + "</div>" : "") +
       "</div>";
   }
 

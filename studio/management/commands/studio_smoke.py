@@ -20,6 +20,7 @@ from django.test import Client
 from studio.services.guides import guide_availability
 from studio.services.hardware import hardware_report
 from studio.services.anatomy import anatomy_availability
+from studio.services.download_tools import download_tools_status
 from studio.services.hands import hands_availability
 from studio.services.tagger import tagger_availability
 from studio.services.taxonomy import get_taxonomy, validate_taxonomy
@@ -95,6 +96,14 @@ class Command(BaseCommand):
         )
         add("hands_optional", True, f"available={hands_availability()['available']}", required=False)
         add("anatomy_optional", True, f"available={anatomy_availability()['available']}", required=False)
+        tools = download_tools_status()
+        add(
+            "download_tools_optional",
+            True,
+            f"engine={tools.get('engine')} aria2c={tools['aria2c']['available']} "
+            f"wget={tools['wget']['available']} gdown={tools['gdown']['available']}",
+            required=False,
+        )
         return checks
 
     def handle(self, *args, **options):

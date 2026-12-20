@@ -18,6 +18,7 @@ from __future__ import annotations
 import copy
 import os
 import re
+import subprocess
 import threading
 import time
 import uuid
@@ -29,6 +30,7 @@ from urllib.parse import urlsplit, urlunsplit
 from django.conf import settings
 
 from .assets import register_existing_file, update_asset
+from .download_tools import build_tool_command, external_engine_plan
 from .hardware import low_memory_active
 from .hub import (
     _filename_from_response,
@@ -47,6 +49,10 @@ TERMINAL_STATUSES = {"done", "error", "canceled", "interrupted"}
 # request that the worker never acknowledged is finalized as canceled.
 STALE_DOWNLOAD_SECONDS = 300
 STALE_CANCEL_SECONDS = 120
+# An external tool that makes no measurable file progress for this long is
+# terminated and reported as an error (aria2c/wget/gdown may otherwise wait
+# indefinitely on a stalled connection).
+TOOL_STALL_SECONDS = 900
 STATUS_LABELS = {
     "queued": "En cola",
     "downloading": "Descargando",
@@ -145,6 +151,8 @@ def _base_job(job_id: str, url: str, *, asset_type: str, display_name: str, lice
         "etag": "",
         "last_modified": "",
         "final_url": "",
+        "engine": "",
+        "engine_note": "",
         "asset_id": "",
         "asset_name": "",
         "error": "",
@@ -273,10 +281,7 @@ class DownloadManager:
                 job["speed_bps"] = None
                 job["completed_at"] = _now()
                 job["updated_at"] = _now()
-                try:
-                    self._part_path(job_id).unlink()
-                except OSError:
-                    pass
+                self._discard_part_files(self._part_path(job_id))
                 self._persist_locked(force=True)
 
     def _start_queued_jobs(self) -> None:
@@ -447,10 +452,7 @@ class DownloadManager:
             self._cancel.discard(job_id)
             self._persist_locked(force=True)
             self.cv.notify_all()
-        try:
-            part_path.unlink()
-        except OSError:
-            pass
+        self._discard_part_files(part_path)
         return self.get_job(job_id)
 
     def retry(self, job_id: str) -> dict:
@@ -564,6 +566,53 @@ class DownloadManager:
 
     def _part_path(self, job_id: str) -> Path:
         return self.parts_dir / f"{job_id}.part"
+
+    def _discard_part_files(self, part_path: Path) -> None:
+        """Remove a partial file and aria2c's sidecar control file."""
+        for candidate in (part_path, Path(str(part_path) + ".aria2")):
+            try:
+                candidate.unlink()
+            except OSError:
+                pass
+
+    def _record_engine(self, job_id: str, plan: dict) -> None:
+        with self.cv:
+            job = self.jobs.get(job_id)
+            if not job:
+                return
+            job["engine"] = str(plan.get("engine") or "requests")
+            job["engine_note"] = str(plan.get("note") or "")
+            job["updated_at"] = _now()
+            self._persist_locked(force=False)
+
+    def _tool_log_path(self, job_id: str) -> Path:
+        return self.parts_dir / f"{job_id}.tool.log"
+
+    @staticmethod
+    def _terminate_process(process: subprocess.Popen) -> None:
+        try:
+            process.terminate()
+        except OSError:
+            pass
+        try:
+            process.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            try:
+                process.kill()
+            except OSError:
+                pass
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                pass
+
+    def _tail_tool_log(self, log_path: Path) -> str:
+        try:
+            lines = log_path.read_text(encoding="utf-8", errors="replace").strip().splitlines()
+        except OSError:
+            return ""
+        text = " ".join(line.strip() for line in lines[-3:])[-600:]
+        return re.sub(r"https?://\S+", "<url>", text)
 
     def _require_job_locked(self, job_id: str) -> dict:
         job = self.jobs.get(job_id)
@@ -796,10 +845,7 @@ class DownloadManager:
             self.cv.notify_all()
 
     def _mark_canceled(self, job_id: str) -> None:
-        try:
-            self._part_path(job_id).unlink()
-        except OSError:
-            pass
+        self._discard_part_files(self._part_path(job_id))
         with self.cv:
             job = self.jobs.get(job_id)
             if not job:
@@ -839,10 +885,7 @@ class DownloadManager:
         except Exception as exc:  # noqa: BLE001
             self._mark_error(job_id, f"No se pudo registrar el asset: {exc}")
             return
-        try:
-            part_path.unlink()
-        except OSError:
-            pass
+        self._discard_part_files(part_path)
         with self.cv:
             job = self.jobs.get(job_id)
             if not job:
@@ -861,7 +904,7 @@ class DownloadManager:
             self._persist_locked(force=True)
             self.cv.notify_all()
 
-    def _stream_to_part(self, job_id: str, part_path: Path) -> tuple[str, str | None]:
+    def _stream_to_part(self, job_id: str, part_path: Path, *, force_internal: bool = False, engine_note: str = "") -> tuple[str, str | None]:
         with self.cv:
             job = self.jobs.get(job_id)
             if not job:
@@ -884,11 +927,24 @@ class DownloadManager:
             bytes_done = 0
         if bytes_done > 0 and not (etag or last_modified):
             # No validator means a range response cannot be trusted.
-            try:
-                part_path.unlink()
-            except OSError:
-                pass
+            self._discard_part_files(part_path)
             bytes_done = 0
+        if force_internal:
+            plan = {"engine": "requests", "note": engine_note, "command": []}
+        else:
+            plan = external_engine_plan(load_settings().get("download_engine"), url)
+        self._record_engine(job_id, plan)
+        if plan.get("engine") == "unsupported":
+            return "error", plan.get("note") or "Este tipo de enlace no se puede descargar en la cola."
+        if plan.get("engine") in {"aria2c", "wget", "gdown"}:
+            outcome, error = self._stream_with_external(job_id, part_path, plan)
+            if outcome == "error":
+                note = (
+                    f"El motor {plan.get('engine')} falló y se intentó el descargador interno. "
+                    f"{error or ''}"
+                ).strip()[:1000]
+                return self._stream_to_part(job_id, part_path, force_internal=True, engine_note=note)
+            return outcome, error
         headers = {}
         use_range = bytes_done > 0 and bool(etag or last_modified)
         if use_range:
@@ -915,10 +971,7 @@ class DownloadManager:
                 if use_range and status == 206:
                     content_range = _content_range(response.headers)
                     if not content_range or content_range[0] != bytes_done:
-                        try:
-                            part_path.unlink()
-                        except OSError:
-                            pass
+                        self._discard_part_files(part_path)
                         self._reset_download_progress(job_id)
                         return "error", "El servidor devolvió un rango inesperado; vuelve a intentar la descarga."
                     total = content_range[1]
@@ -972,10 +1025,7 @@ class DownloadManager:
                                 handle.close()
                             except Exception:  # noqa: BLE001 - best effort cleanup
                                 pass
-                            try:
-                                part_path.unlink()
-                            except OSError:
-                                pass
+                            self._discard_part_files(part_path)
                             self._reset_download_progress(job_id)
                             return "error", (
                                 "Descarga detenida: el archivo supera el límite configurado "
@@ -997,6 +1047,205 @@ class DownloadManager:
             if self._is_cancel_requested(job_id):
                 return "canceled", None
             return "error", f"{type(exc).__name__}: {exc}"
+
+    def _stream_with_external(self, job_id: str, part_path: Path, plan: dict) -> tuple[str, str | None]:
+        with self.cv:
+            job = self.jobs.get(job_id)
+            if not job:
+                return "error", "Trabajo no encontrado."
+            url = str(job.get("url") or "")
+            current_filename = str(job.get("filename") or "")
+            stored_etag = str(job.get("etag") or "")
+            stored_last_modified = str(job.get("last_modified") or "")
+        if self._is_cancel_requested(job_id):
+            return "canceled", None
+        if self._is_pause_requested(job_id):
+            return "paused", None
+        engine = str(plan.get("engine") or "")
+        command = list(plan.get("command") or [])
+        if engine not in {"aria2c", "wget", "gdown"} or not command:
+            return "error", "La herramienta de descarga externa no está disponible."
+        part_path.parent.mkdir(parents=True, exist_ok=True)
+        previous_size = part_path.stat().st_size if part_path.exists() else 0
+        if previous_size and not (stored_etag or stored_last_modified):
+            self._discard_part_files(part_path)
+            previous_size = 0
+        # Metadata preflight through the SSRF-validating opener, then close it:
+        # the external tool performs the actual transfer.  This also supplies the
+        # expected total/validators for limits and safe resume decisions.
+        try:
+            with _open_download(url) as response:
+                content_type = response.headers.get("Content-Type", "") or ""
+                if "text/html" in content_type.lower():
+                    return "error", (
+                        "La URL devolvió una página HTML, no un archivo de asset. "
+                        "Usa el enlace directo de descarga autorizado."
+                    )
+                total = _content_length(response.headers) or 0
+                etag_new = response.headers.get("ETag") or ""
+                last_modified_new = response.headers.get("Last-Modified") or ""
+                final_url = response.url or url
+                filename = current_filename or _filename_from_response(response, final_url)
+        except Exception as exc:  # noqa: BLE001
+            return "error", f"{type(exc).__name__}: {exc}"
+        limit_bytes = _max_download_bytes()
+        if limit_bytes and total and total > limit_bytes:
+            return "error", (
+                f"El archivo ({total} bytes) supera el límite de descarga configurado "
+                f"({_max_download_label(limit_bytes)})."
+            )
+        if previous_size:
+            validators_match = bool(etag_new or last_modified_new)
+            if stored_etag and etag_new and stored_etag != etag_new:
+                validators_match = False
+            if stored_last_modified and last_modified_new and stored_last_modified != last_modified_new:
+                validators_match = False
+            if not validators_match:
+                self._discard_part_files(part_path)
+                previous_size = 0
+        else:
+            # Remove an orphan .aria2 sidecar if no part file remains.
+            self._discard_part_files(part_path)
+        if previous_size and total and previous_size > total:
+            self._discard_part_files(part_path)
+            previous_size = 0
+        continue_download = previous_size > 0 and bool(etag_new or last_modified_new)
+        with self.cv:
+            job = self.jobs.get(job_id)
+            if not job:
+                return "error", "Trabajo no encontrado."
+            if self._is_cancel_requested(job_id):
+                return "canceled", None
+            if self._is_pause_requested(job_id):
+                return "paused", None
+            job["bytes_done"] = previous_size
+            job["bytes_total"] = total
+            job["progress"] = _progress_value(previous_size, total)
+            job["filename"] = filename
+            job["content_type"] = content_type
+            job["etag"] = etag_new
+            job["last_modified"] = last_modified_new
+            job["final_url"] = final_url
+            job["engine"] = engine
+            job["engine_note"] = str(plan.get("note") or "")
+            job["updated_at"] = _now()
+            self._persist_locked(force=True)
+        tool_url = url if engine == "gdown" else final_url
+        try:
+            args = build_tool_command(engine, command, tool_url, part_path, continue_download=continue_download)
+        except ValueError as exc:
+            return "error", str(exc)
+        log_path = self._tool_log_path(job_id)
+        process: subprocess.Popen | None = None
+        log_handle = None
+        try:
+            try:
+                log_handle = log_path.open("wb")
+                process = subprocess.Popen(
+                    args,
+                    cwd=str(part_path.parent),
+                    stdout=log_handle,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except OSError as exc:
+                return "error", f"No se pudo iniciar {engine}: {exc}"
+            attempt_start = time.monotonic()
+            last_size = previous_size
+            last_change = attempt_start
+            while True:
+                if self._is_cancel_requested(job_id) or self._is_pause_requested(job_id):
+                    self._terminate_process(process)
+                    outcome = "canceled" if self._is_cancel_requested(job_id) else "paused"
+                    try:
+                        actual = part_path.stat().st_size
+                    except OSError:
+                        actual = last_size
+                    self._set_progress(
+                        job_id,
+                        actual,
+                        total,
+                        max(0, actual - previous_size),
+                        max(0.001, time.monotonic() - attempt_start),
+                    )
+                    return outcome, None
+                returncode = process.poll()
+                try:
+                    size = part_path.stat().st_size if part_path.exists() else 0
+                except OSError:
+                    size = 0
+                if size != last_size:
+                    last_size = size
+                    last_change = time.monotonic()
+                    if limit_bytes and size > limit_bytes:
+                        self._terminate_process(process)
+                        self._discard_part_files(part_path)
+                        self._reset_download_progress(job_id)
+                        return "error", (
+                            "Descarga detenida: el archivo supera el límite configurado "
+                            f"({_max_download_label(limit_bytes)})."
+                        )
+                    self._set_progress(
+                        job_id,
+                        size,
+                        total,
+                        max(0, size - previous_size),
+                        max(0.001, time.monotonic() - attempt_start),
+                    )
+                if returncode is not None:
+                    break
+                if time.monotonic() - last_change > TOOL_STALL_SECONDS:
+                    self._terminate_process(process)
+                    return "error", f"{engine} no reportó progreso durante {TOOL_STALL_SECONDS} s; descarga detenida."
+                time.sleep(0.2)
+            if log_handle is not None:
+                try:
+                    log_handle.flush()
+                    log_handle.close()
+                except OSError:
+                    pass
+                log_handle = None
+            try:
+                final_size = part_path.stat().st_size if part_path.exists() else 0
+            except OSError:
+                final_size = 0
+            if self._is_cancel_requested(job_id):
+                return "canceled", None
+            if self._is_pause_requested(job_id):
+                return "paused", None
+            if returncode != 0:
+                tail = self._tail_tool_log(log_path)
+                detail = tail or f"código de salida {returncode}"
+                return "error", f"{engine} no pudo completar la descarga: {detail}"
+            if final_size <= 0:
+                return "error", f"{engine} terminó sin crear el archivo de descarga."
+            if total and final_size != total:
+                return "error", f"Descarga incompleta ({final_size} de {total} bytes)."
+            try:
+                Path(str(part_path) + ".aria2").unlink()
+            except OSError:
+                pass
+            self._set_progress(
+                job_id,
+                final_size,
+                total or final_size,
+                max(0, final_size - previous_size),
+                max(0.001, time.monotonic() - attempt_start),
+            )
+            return "done", None
+        finally:
+            if process is not None and process.poll() is None:
+                self._terminate_process(process)
+            if log_handle is not None:
+                try:
+                    log_handle.close()
+                except OSError:
+                    pass
+            try:
+                log_path.unlink()
+            except OSError:
+                pass
 
     def _set_progress(self, job_id: str, bytes_done: int, total: int, attempt_bytes: int, attempt_start: float) -> None:
         elapsed = max(0.001, time.monotonic() - attempt_start)

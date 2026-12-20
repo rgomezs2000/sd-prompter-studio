@@ -144,12 +144,15 @@ def reference_page(request):
 @require_GET
 @ensure_csrf_cookie
 def settings_page(request):
+    from .services.download_tools import download_tools_status
+
     return _render(
         request,
         "studio/settings.html",
         providers=provider_list(),
         hardware=hardware_report(),
         profiles=profile_list(),
+        download_tools=download_tools_status(),
         asset_types=sorted({"checkpoint", "vae", "encoder", "embedding", "lora", "lycoris", "upscaler", "controlnet", "adetailer", "refiner", "other"}),
     )
 

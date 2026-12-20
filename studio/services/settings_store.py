@@ -19,6 +19,9 @@ from .storage import ensure_dirs, read_json, write_json
 
 SETTINGS_FILE = "settings.json"
 SECRETS_FILE = "secrets.json"
+# Hub download engines: "auto" prefers gdown for Google Drive and aria2c/wget
+# for public direct URLs; "requests" is the built-in resumable engine.
+DOWNLOAD_ENGINES = ("auto", "requests", "aria2c", "wget", "gdown")
 
 SECRET_KEYS = {
     "civitai": "civitai_api_key",
@@ -273,6 +276,8 @@ def _normalise(values: dict) -> dict:
     except (TypeError, ValueError):
         max_download_mb = 0.0
     merged["max_download_mb"] = round(max(0.0, min(1048576.0, max_download_mb)), 3)
+    engine = str(merged.get("download_engine") or "auto").strip().lower()
+    merged["download_engine"] = engine if engine in DOWNLOAD_ENGINES else "auto"
     return merged
 
 

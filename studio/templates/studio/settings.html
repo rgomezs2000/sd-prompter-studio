@@ -149,6 +149,22 @@
             <input class="form-control" id="settings-max-download-mb" type="number" min="0" step="128">
             <div class="small text-body-secondary mt-1">{% tr "settings.max_download_mb_hint" %}</div>
           </div>
+          <div class="col-12 col-md-6">
+            <label class="form-label" for="settings-download-engine">{% tr "settings.download_engine" %}</label>
+            <select class="form-select" id="settings-download-engine">
+              <option value="auto">{% tr "settings.download_engine_auto" %}</option>
+              <option value="requests">{% tr "settings.download_engine_requests" %}</option>
+              <option value="aria2c">aria2c</option>
+              <option value="wget">wget</option>
+              <option value="gdown">gdown</option>
+            </select>
+            <div class="small text-body-secondary mt-1">{% tr "settings.download_engine_hint" %}</div>
+            <div class="small mt-1 d-flex flex-wrap gap-1">
+              <span class="badge {% if download_tools.aria2c.available %}text-bg-success{% else %}text-bg-secondary{% endif %}">aria2c</span>
+              <span class="badge {% if download_tools.wget.available %}text-bg-success{% else %}text-bg-secondary{% endif %}">wget</span>
+              <span class="badge {% if download_tools.gdown.available %}text-bg-success{% else %}text-bg-secondary{% endif %}">gdown</span>
+            </div>
+          </div>
         </div>
         <p class="small text-body-secondary mt-2 mb-0">{% tr "settings.data_dir" %}: <code>{{ studio_data_dir }}</code></p>
         <p class="small text-body-secondary mt-1 mb-0">{% tr "settings.hub_paths_hint" %}</p>

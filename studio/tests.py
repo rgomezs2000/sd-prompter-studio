@@ -96,6 +96,9 @@ class StudioTestBase(SimpleTestCase):
             if path.exists():
                 shutil.rmtree(path)
         ensure_dirs()
+        # Keep the download tests deterministic even on a workstation with
+        # aria2c/wget/gdown installed; external engines have their own tests.
+        save_settings({"download_engine": "requests"})
         self.client = Client()
         self.client.cookies.clear()
 
@@ -3509,6 +3512,157 @@ class DownloadSizeLimitTests(StudioTestBase):
         self.assertEqual(data["settings"]["max_download_mb"], 2048)
         page = self.client.get("/settings/")
         self.assertContains(page, 'id="settings-max-download-mb"')
+
+
+class ExternalDownloadEngineTests(StudioTestBase):
+    def _all_tools(self):
+        return {"aria2c": ["aria2c"], "wget": ["wget"], "gdown": ["gdown"]}
+
+    def test_plan_selection_and_fallbacks(self):
+        from .services.download_tools import external_engine_plan, normalize_engine
+
+        self.assertEqual(normalize_engine("bogus"), "auto")
+        provider_tokens = {"huggingface_token": "hf-test", "github_token": "gh-test"}
+        with patch("studio.services.download_tools.tool_commands", return_value=self._all_tools()), patch(
+            "studio.services.download_tools.provider_credentials", return_value=provider_tokens
+        ):
+            self.assertEqual(external_engine_plan("auto", "https://example.test/file.bin")["engine"], "aria2c")
+            self.assertEqual(external_engine_plan("wget", "https://example.test/file.bin")["engine"], "wget")
+            drive = "https://drive.google.com/uc?export=download&id=1AbCdEfGhIjKlMnOpQrStUv"
+            self.assertEqual(external_engine_plan("auto", drive)["engine"], "gdown")
+            explicit_drive = external_engine_plan("aria2c", drive)
+            self.assertEqual(explicit_drive["engine"], "gdown")
+            self.assertIn("gdown", explicit_drive["note"])
+            self.assertEqual(
+                external_engine_plan("auto", "https://huggingface.co/org/repo/resolve/main/model.safetensors")["engine"],
+                "requests",
+            )
+            auth_note = external_engine_plan("aria2c", "https://github.com/org/repo/releases/download/v1/model.safetensors")
+            self.assertEqual(auth_note["engine"], "requests")
+            self.assertTrue(auth_note["note"])
+            self.assertEqual(external_engine_plan("gdown", "https://example.test/file.bin")["engine"], "requests")
+            embedded = external_engine_plan("auto", "https://user:secret@example.test/file.bin")
+            self.assertEqual(embedded["engine"], "requests")
+            folder = external_engine_plan("auto", "https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUv")
+            self.assertEqual(folder["engine"], "unsupported")
+            self.assertIn("carpetas", folder["note"].lower())
+        with patch("studio.services.download_tools.tool_commands", return_value={"aria2c": None, "wget": None, "gdown": None}), patch(
+            "studio.services.download_tools.provider_credentials", return_value={}
+        ):
+            self.assertEqual(external_engine_plan("auto", "https://example.test/file.bin")["engine"], "requests")
+            missing = external_engine_plan("aria2c", "https://example.test/file.bin")
+            self.assertEqual(missing["engine"], "requests")
+            self.assertIn("no está instalado", missing["note"])
+            missing_drive = external_engine_plan("gdown", "https://drive.google.com/uc?export=download&id=1AbCdEfGhIjKlMnOpQrStUv")
+            self.assertEqual(missing_drive["engine"], "requests")
+            self.assertIn("gdown no está instalado", missing_drive["note"])
+        with patch("studio.services.download_tools.tool_commands", return_value=self._all_tools()), patch(
+            "studio.services.download_tools.provider_credentials", return_value={}
+        ):
+            public_hf = external_engine_plan("auto", "https://huggingface.co/org/repo/resolve/main/model.safetensors")
+            self.assertEqual(public_hf["engine"], "aria2c")
+            public_github = external_engine_plan("wget", "https://github.com/org/repo/releases/download/v1/model.safetensors")
+            self.assertEqual(public_github["engine"], "wget")
+
+    def test_tool_command_builders(self):
+        from .services.download_tools import build_tool_command
+
+        output = (Path(settings.STUDIO_TMP_DIR) / "tools" / "download.part").resolve()
+        url = "https://example.test/model.safetensors"
+        aria = build_tool_command("aria2c", ["aria2c"], url, output, continue_download=True)
+        self.assertEqual(aria[0], "aria2c")
+        self.assertIn("--no-conf=true", aria)
+        self.assertIn(f"--dir={output.parent}", aria)
+        self.assertIn(f"--out={output.name}", aria)
+        self.assertIn("--max-connection-per-server=4", aria)
+        self.assertEqual(aria[-1], url)
+        wget = build_tool_command("wget", ["wget"], url, output, continue_download=True)
+        self.assertIn("--continue", wget)
+        self.assertIn(f"--output-document={output}", wget)
+        self.assertIn("--max-redirect=0", wget)
+        self.assertEqual(wget[-1], url)
+        self.assertNotIn("--continue", build_tool_command("wget", ["wget"], url, output, continue_download=False))
+        gdown = build_tool_command("gdown", ["gdown"], url, output, continue_download=True)
+        self.assertIn("--no-cookies", gdown)
+        self.assertIn("--quiet", gdown)
+        self.assertIn("--continue", gdown)
+        self.assertIn(f"--output={output}", gdown)
+        self.assertEqual(gdown[-1], url)
+        with self.assertRaises(ValueError):
+            build_tool_command("aria2c", [], url, output)
+
+    def test_download_engine_setting_and_tool_status(self):
+        from .services.download_tools import download_tools_status
+
+        page = self.client.get("/settings/")
+        self.assertContains(page, 'id="settings-download-engine"')
+        self.assertContains(page, 'id="settings-max-download-mb"')
+        saved = self.put_json("/api/settings/", {"download_engine": "aria2c"}).json()
+        self.assertEqual(saved["settings"]["download_engine"], "aria2c")
+        invalid = self.put_json("/api/settings/", {"download_engine": "bogus"}).json()
+        self.assertEqual(invalid["settings"]["download_engine"], "auto")
+        save_settings({"download_engine": "wget"})
+        with patch(
+            "studio.services.download_tools.tool_commands",
+            return_value={"aria2c": ["/usr/bin/aria2c"], "wget": None, "gdown": ["/usr/bin/gdown"]},
+        ):
+            status = download_tools_status()
+        self.assertEqual(status["engine"], "wget")
+        self.assertTrue(status["aria2c"]["available"])
+        self.assertFalse(status["wget"]["available"])
+        self.assertTrue(status["gdown"]["available"])
+
+    def test_external_engine_queue_download_registers_asset(self):
+        data = b"external-tool-bytes" * 100
+        store = _FakeDownloadStore(data, filename="external.safetensors")
+        manager = DownloadManager(str(settings.STUDIO_DATA_DIR))
+        self.addCleanup(manager.shutdown)
+        save_settings({"download_engine": "aria2c"})
+        script = Path(settings.STUDIO_TMP_DIR) / "fake_external_downloader.py"
+        script.write_text(
+            "import pathlib, sys\n"
+            "out = ''\n"
+            "directory = ''\n"
+            "for argument in sys.argv[1:]:\n"
+            "    if argument.startswith('--out='):\n"
+            "        out = argument.split('=', 1)[1]\n"
+            "    if argument.startswith('--dir='):\n"
+            "        directory = argument.split('=', 1)[1]\n"
+            "pathlib.Path(directory, out).write_bytes(b'external-tool-bytes' * 100)\n",
+            encoding="utf-8",
+        )
+        tools = {"aria2c": [sys.executable, str(script)], "wget": None, "gdown": None}
+        with patch("studio.services.download_manager._validate_download_url", return_value=None), patch(
+            "studio.services.download_tools.tool_commands", return_value=tools
+        ), patch("studio.services.download_manager._open_download", side_effect=store.open):
+            job = manager.enqueue("https://example.test/external.safetensors", asset_type="lora", display_name="External")
+            finished = manager.wait_for_job(job["id"], timeout=20)
+        self.assertEqual(finished["status"], "done", finished)
+        self.assertEqual(finished["engine"], "aria2c")
+        self.assertEqual(finished["bytes_total"], len(data))
+        self.assertEqual(finished["bytes_done"], len(data))
+        asset = get_asset(finished["asset_id"])
+        self.assertIsNotNone(asset)
+        self.assertEqual(asset_path(asset).read_bytes(), data)
+
+    def test_failing_external_tool_falls_back_to_internal_engine(self):
+        data = b"fallback-bytes" * 200
+        store = _FakeDownloadStore(data, filename="fallback.safetensors")
+        manager = DownloadManager(str(settings.STUDIO_DATA_DIR))
+        self.addCleanup(manager.shutdown)
+        save_settings({"download_engine": "aria2c"})
+        tools = {"aria2c": [sys.executable, "-c", "import sys; sys.exit(2)"], "wget": None, "gdown": None}
+        with patch("studio.services.download_manager._validate_download_url", return_value=None), patch(
+            "studio.services.download_tools.tool_commands", return_value=tools
+        ), patch("studio.services.download_manager._open_download", side_effect=store.open):
+            job = manager.enqueue("https://example.test/fallback.safetensors", asset_type="lora", display_name="Fallback")
+            finished = manager.wait_for_job(job["id"], timeout=20)
+        self.assertEqual(finished["status"], "done", finished)
+        self.assertEqual(finished["engine"], "requests")
+        self.assertIn("falló", finished.get("engine_note") or "")
+        asset = get_asset(finished["asset_id"])
+        self.assertIsNotNone(asset)
+        self.assertEqual(asset_path(asset).read_bytes(), data)
 
 
 class ReleaseToolingTests(StudioTestBase):

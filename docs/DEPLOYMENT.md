@@ -112,7 +112,35 @@ Cada instalación debe revalidar con sus modelos/versiones; los extras y modelos
 `data/config`. Los pesos de anatomía derivan de DINOv3 (licencia DINOv3 incluida en el repo de origen);
 no se versionan en este repositorio.
 
-## 2.3 Smoke real de navegador móvil (opcional, hecho aquí)
+## 2.3 Motores de descarga externos (validado)
+
+La cola del Hub puede usar **aria2c**, **wget** y **gdown** además del motor interno `requests`. Se elige en
+**Configuración → Motor de descarga del Hub** (`settings.download_engine`: `auto` por defecto, `requests`,
+`aria2c`, `wget`, `gdown`). `auto` usa gdown para Google Drive público y aria2c (o wget) para URLs públicas
+directas; los proveedores con token configurado siguen usando el motor interno para no exponer credenciales.
+No se instalan binarios automáticamente:
+
+- `aria2c`: binario del sistema en `PATH` o `STUDIO_ARIA2C_BIN`. Validado con 1.37.0.
+- `wget`: binario del sistema en `PATH` o `STUDIO_WGET_BIN`. Validado con 1.25.0.
+- `gdown`: `pip install gdown`, en `PATH` o `STUDIO_GDOWN_BIN` (también se usa el módulo `python -m gdown`).
+  Validado con 7.0.0; se ejecuta con `--no-cookies` (solo archivos públicos).
+
+Validación real en este equipo con la cola:
+
+- `aria2c`, `wget` y `auto` descargaron un PNG público directo (`python-logo.png`, 15 770 bytes); `auto`
+  eligió aria2c.
+- `auto` descargó un `config.json` público de Hugging Face sin token (570 bytes) con aria2c.
+- `gdown` descargó un archivo público de Google Drive (6 640 bytes).
+- Pausa/reanudación con aria2c y wget contra un servidor local lento con `Range`: el hash final coincidió;
+  el fallback al motor interno tras un fallo simulado de la herramienta también quedó cubierto.
+- `studio_doctor --json` incluye `download_tools` (motor y disponibilidad) y `studio_smoke` añade
+  `download_tools_optional`; la UI muestra badges de aria2c/wget/gdown.
+- Límites: no se eluden captchas, paywalls ni accesos privados; las **carpetas de Drive** no se descargan en
+  la cola (un trabajo = un archivo); MEGA, TeraBox, SeaArt, PixAI, Tensor.Art, Patreon, etc. siguen
+  necesitando enlace directo autorizado, API/token o archivo local. Los binarios y `gdown` son opcionales
+  (`requirements-extra.txt`).
+
+## 2.4 Smoke real de navegador móvil (opcional, hecho aquí)
 
 ```powershell
 python -m pip install selenium
@@ -175,6 +203,9 @@ Detrás de un proxy con TLS (`nginx`, Caddy, túnel):
 | `STUDIO_DEPTH_MODEL` | Modelo ONNX de profundidad (opcional) |
 | `STUDIO_POSE_MODEL` | Modelo ONNX alternativo de mapa de pose (opcional) |
 | `STUDIO_MEDIAPIPE_POSE_MODEL` | Modelo `.task` de MediaPipe Tasks (PoseLandmarker; opcional si el paquete no trae la API legacy) |
+| `STUDIO_HAND_LANDMARKER_MODEL` | Modelo HandLandmarker `.task` del analizador local de manos |
+| `STUDIO_ANATOMY_MODEL` / `STUDIO_ANATOMY_LABELS` / `STUDIO_ANATOMY_META` | ONNX, etiquetas y umbrales del analizador local de anatomía |
+| `STUDIO_ARIA2C_BIN` / `STUDIO_WGET_BIN` / `STUDIO_GDOWN_BIN` | Rutas explícitas a los motores externos de descarga del Hub |
 | `STUDIO_LANGUAGE` / `STUDIO_TIME_ZONE` | Idioma por defecto y zona horaria |
 
 Los tokens de proveedor viven solo en `data/config/secrets.json`; los respaldos de configuración no los
@@ -233,6 +264,9 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
 - [ ] `bash scripts/docker_smoke.sh` en un host/CI con Docker o la ejecución verde del workflow de GitHub Actions.
 - [ ] Diagnóstico semántico: si se usa, endpoint/modelo/clave de visión configurados (la imagen solo se envía con la casilla marcada).
 - [ ] Límite de descarga (`max_download_mb`) acorde al disco si aplica.
+- [ ] Motor de descarga del Hub (`download_engine`) acorde al host; si se usan aria2c/wget/gdown,
+      comprobar `studio_doctor --json → download_tools` y que las herramientas estén en `PATH` o en
+      `STUDIO_ARIA2C_BIN`/`STUDIO_WGET_BIN`/`STUDIO_GDOWN_BIN` (validado aquí con aria2c 1.37.0, wget 1.25.0 y gdown 7.0.0).
 - [ ] Licencias y términos de proveedores revisados; tokens revocados si se compartieron.
 - [ ] Analizadores: `studio_tagger --check`, `studio_guide --check`, `studio_hands --check` y
       `studio_anatomy --check` disponibles con los modelos/versiones reales del host (validado aquí con WD14 moat,
@@ -250,7 +284,8 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
   Pack, pero no se ha verificado contra una instalación real de Impact Pack; la plantilla regional usa
   `ConditioningSetArea`/`ConditioningCombine` nativos.
 - Proveedores sin API pública de descarga (MEGA, TeraBox, SeaArt, PixAI, Tensor.Art, Patreon):
-  se mantienen como enlace autorizado/archivo local; Discord y X resuelven enlaces autorizados por API y Gumroad productos propios con su API.
+  se mantienen como enlace autorizado/archivo local; Discord y X resuelven enlaces autorizados por API y Gumroad productos propios con su API. La cola admite aria2c/wget/gdown para URLs públicas directas y Drive público,
+  pero no convierte en descargables sin autorización los enlaces con login, cifrado o paywall.
 - OAuth (Patreon/Gumroad/Drive/Dropbox), verificación automática de ToS, credenciales integradas/SSH en
   hg/svn (las URL con usuario/contraseña funcionan), y pruebas en Firefox/Safari/lectores de pantalla.
 - MediaPipe legacy real (`solutions.pose`), otros modelos/versiones WD14 y backends de pose.
