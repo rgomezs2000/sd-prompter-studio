@@ -267,6 +267,7 @@ def _normalise(values: dict) -> dict:
     merged["vision_model"] = str(merged.get("vision_model") or "").strip()[:300]
     merged["llm_endpoint"] = str(merged.get("llm_endpoint") or "").strip()[:1000]
     merged["llm_model"] = str(merged.get("llm_model") or "").strip()[:300]
+    merged["whisper_model"] = str(merged.get("whisper_model") or "small").strip()[:80]
     for key in (
         "reduced_motion",
         "show_adult_results",

@@ -23,6 +23,7 @@ from urllib.parse import urlparse
 
 import requests
 
+from .assets import find_checkpoint_asset, recommended_profile_for_checkpoint
 from .compiler import compile_project
 from .parser import normalise_tag
 from .profiles import PROFILE_MAP, get_interface, get_profile
@@ -1061,6 +1062,7 @@ def _build_project(
     content_mode: str,
     content_rating: str,
     title: str,
+    checkpoint: str = "",
 ) -> dict:
     profile = get_profile(profile_id) or PROFILE_MAP["sdxl"]
     quality = {normalise_tag(tag).lower() for tag in profile.get("quality_tags") or [] if normalise_tag(tag)}
@@ -1131,7 +1133,7 @@ def _build_project(
         "regions": [],
         "pages": [],
         "silhouette": {"layers": []},
-        "recipe": {},
+        "recipe": {"checkpoint": checkpoint} if checkpoint else {},
         "raw_positive": ", ".join(scene_tags),
         "raw_negative": "",
         "negative": ", ".join(negative_tags),
@@ -1155,15 +1157,49 @@ def analyze_description(
     use_llm: bool = True,
     adult_confirmed: bool = False,
     title: str = "",
+    checkpoint: str = "",
+    attachment_text: str = "",
 ) -> dict:
     """Turn a free description into fields, a project patch and compiled prompt."""
 
-    text = str(description or "").strip()
-    if not text:
+    description_text = str(description or "").strip()
+    if not description_text:
         raise ValueError("Escribe una descripción para convertirla en prompt.")
-    if len(text) > MAX_DESCRIPTION_CHARS:
+    if len(description_text) > MAX_DESCRIPTION_CHARS:
         raise ValueError(f"La descripción supera {MAX_DESCRIPTION_CHARS:,} caracteres.")
-    profile_id = str(profile or "").strip() or str(load_settings().get("default_profile") or "sdxl_illustrious")
+    prefs = load_settings()
+    warnings: list[str] = []
+    text = description_text
+    checkpoint = str(checkpoint or "").strip()[:260]
+    attachment = str(attachment_text or "").strip()
+    if attachment:
+        marker = "\n\n[Contexto de archivos adjuntos]\n"
+        available = MAX_DESCRIPTION_CHARS - len(description_text) - len(marker)
+        if available <= 0:
+            attachment = ""
+            warnings.append(
+                "No había espacio para incluir el contexto de adjuntos; amplía el texto o reduce los adjuntos."
+            )
+        elif len(attachment) > available:
+            attachment = attachment[:available].rstrip()
+            warnings.append(
+                "El contexto de los adjuntos se truncó para respetar el límite de la descripción."
+            )
+        if attachment:
+            text = description_text + marker + attachment
+    profile_id = str(profile or "").strip()
+    if not profile_id:
+        recommended = ""
+        if checkpoint:
+            asset = find_checkpoint_asset(checkpoint)
+            recommended = str((asset or {}).get("recommended_profile") or "")
+            if not recommended:
+                recommended = recommended_profile_for_checkpoint(checkpoint)
+        profile_id = (
+            recommended
+            if recommended in PROFILE_MAP
+            else str(prefs.get("default_profile") or "sdxl_illustrious")
+        )
     if profile_id not in PROFILE_MAP:
         raise ValueError("Perfil de modelo desconocido.")
     interface_id = str(interface or "a1111").strip().lower()
@@ -1177,7 +1213,6 @@ def analyze_description(
     if requested_mode == "nsfw" and _minor_present(text):
         raise ValueError("No se permite contenido sexual con personajes menores o de edad no adulta.")
 
-    prefs = load_settings()
     llm = llm_configuration(prefs)
     local_raw = _normalize_raw(_local_raw(text), title=title, description=text)
     local_nsfw = _raw_nsfw(local_raw)
@@ -1186,7 +1221,6 @@ def analyze_description(
     if requested_mode in {"auto", "nsfw"} and local_nsfw and _minor_present(text):
         raise ValueError("No se permite contenido sexual con personajes menores o de edad no adulta.")
 
-    warnings: list[str] = []
     raw = local_raw
     engine = "local"
     engine_source = "local"
@@ -1264,6 +1298,7 @@ def analyze_description(
         content_mode=final_mode,
         content_rating=content_rating,
         title=title or raw.get("title") or "",
+        checkpoint=checkpoint,
     )
     compiled = compile_project(project, interface_id=interface_id, preferences=prefs)
     fields = {

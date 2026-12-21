@@ -1,8 +1,10 @@
 # Dependencias ADICIONALES y recomendadas del Studio (opcionales).
 #
-# Por defecto todas las líneas están comentadas: el núcleo + UI funcionan en
-# CPU con 4 GB usando solo requirements.txt. Descomenta (quita el '#') lo que
-# quieras instalar y ejecuta el instalador con extras:
+# Por defecto casi todas las líneas están comentadas: el núcleo + UI funcionan
+# en CPU con 4 GB usando solo requirements.txt. La sección de lectura de adjuntos
+# deja activos faster-whisper y onnxruntime CPU para voz/audio/video e imágenes;
+# descomenta (quita el '#') cualquier otro extra que quieras y ejecuta el
+# instalador con extras:
 #   Windows:     powershell -File scripts\install_windows.ps1 -Extras
 #   macOS/Linux: bash scripts/install_macos_linux.sh --extras
 #   (o define STUDIO_EXTRAS=1 en los scripts de arranque)
@@ -102,6 +104,15 @@
 #              # necesario para la app ni para la suite base
 # Accesibilidad (opcional, Node 24+): ver scripts/accessibility/README.md
 # (Playwright + axe-core + Guidepup para NVDA/VoiceOver/Orca).
+
+# --- Lectura de adjuntos: imagen, voz, audio y video (opcional) --------------
+# Texto, HTML, PDF (pypdf está en requirements.txt) y Office (.docx/.pptx/.xlsx)
+# funcionan sin extras. Las imágenes usan el tagger local ONNX (onnxruntime +
+# numpy + tagger_model.onnx y labels; ver la sección del tagger arriba). La voz,
+# el audio y la pista de audio de videos usan Whisper local:
+faster-whisper  # transcripción local (incluye av/numpy); la primera vez descarga el modelo
+onnxruntime     # CPU para el tagger de imágenes; si usas GPU/NPU elige un solo wheel compatible
+# Modelo Whisper: Configuración o STUDIO_WHISPER_MODEL (tiny/base/small/medium...).
 
 # --- Herramientas auxiliares ----------------------------------------------
 # pyngrok      # túnel alternativo vía ngrok (requiere tu authtoken)

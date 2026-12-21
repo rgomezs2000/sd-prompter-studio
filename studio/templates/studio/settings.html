@@ -332,6 +332,20 @@
             <input class="form-control" id="settings-llm-model" type="text" placeholder="qwen2.5:7b" autocomplete="off">
           </div>
         </div>
+        <div class="row g-2 mt-1">
+          <div class="col-12 col-md-5">
+            <label class="form-label" for="settings-whisper-model">{% tr "settings.whisper_model" %}</label>
+            <input class="form-control" id="settings-whisper-model" type="text" list="settings-whisper-models" placeholder="small" autocomplete="off">
+            <datalist id="settings-whisper-models">
+              <option value="tiny"></option>
+              <option value="base"></option>
+              <option value="small"></option>
+              <option value="medium"></option>
+              <option value="large-v3"></option>
+            </datalist>
+            <div class="form-text">{% tr "settings.whisper_hint" %}</div>
+          </div>
+        </div>
         <p class="small text-body-secondary mt-2 mb-0">{% tr "settings.llm_token_hint" %}</p>
       </div>
     </div>

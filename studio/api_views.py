@@ -1061,6 +1061,8 @@ def api_describe(request):
         use_llm=bool(use_llm),
         adult_confirmed=adult_confirmed is True,
         title=str(data.get("title") or ""),
+        checkpoint=str(data.get("checkpoint") or ""),
+        attachment_text=str(data.get("attachment_text") or ""),
     )
     if result.get("content_mode") == "nsfw" and not nsfw_ack_valid(request):
         return api_error(
@@ -1069,6 +1071,20 @@ def api_describe(request):
             code="nsfw_gate_required",
             extra={"disclaimer_version": DISCLAIMER_VERSION},
         )
+    return JsonResponse({"ok": True, **result})
+
+
+@require_POST
+@json_api(("POST",))
+def api_describe_attachments(request):
+    from .services.attachments import read_attachments
+
+    uploads = list(request.FILES.getlist("files"))
+    if not uploads and request.FILES.get("file"):
+        uploads = [request.FILES["file"]]
+    if not uploads:
+        raise ValueError("Selecciona al menos un archivo adjunto.")
+    result = read_attachments(uploads)
     return JsonResponse({"ok": True, **result})
 
 

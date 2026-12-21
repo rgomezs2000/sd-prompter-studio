@@ -120,7 +120,7 @@ descargas simultáneas innecesarias:
   `RESOURCE_PROFILE`; al ejecutarla llama a `manage.py studio_optimize --apply` y muestra la salida en el
   panel de la celda. En Lightning son los campos equivalentes del widget.
 - **Pruebas:** 4 pruebas nuevas (perfiles, entorno de hilos, API/UI y `SessionOptions`), integradas en la
-  suite; el total llega a **283** junto con las del apartado 1.3, el motor de descripción (1.4) y el
+  suite; el total llega a **288** junto con las del apartado 1.3, el motor de descripción (1.4) y el
   marcador de arranque.
 
 ### 1.3 Límite de tokens, banco de tags completo y metadatos SwarmUI
@@ -141,8 +141,8 @@ descargas simultáneas innecesarias:
   `negativeprompt`, parámetros normalizados (`cfgscale`→`cfg_scale`, etc.), `sui_extra_data` y `sui_models`,
   y se ejecutan las correcciones. Validado con un PNG real de SwarmUI en este equipo.
 - **Pruebas:** 3 pruebas nuevas (límite máximo, banco/paginación y metadatos SwarmUI) además de las 4 del
-  optimizador y la del marcador de arranque; total **283** (8 pruebas nuevas del motor de descripción en la
-  sección 1.4).
+  optimizador y la del marcador de arranque; total **288** (13 pruebas nuevas del motor de descripción y
+  adjuntos en la sección 1.4).
 
 ### 1.4 Descripción → prompt (LLM opcional)
 
@@ -164,12 +164,41 @@ positivo/negativo y crear un proyecto nuevo editable; el modo NSFW exige confirm
 son adultos y la puerta de edad para generar, y la puerta también al crear o abrir el proyecto. La regla dura
 de menores se valida en el servidor aunque el LLM devuelva tags o edades menores.
 
+**Checkpoint:** el campo **Checkpoint (opcional)** acepta un checkpoint registrado en el Hub (datalist) o un
+nombre libre. Si está registrado, la página ajusta el **perfil recomendado**; la API también lo resuelve cuando
+`profile` llega vacío. El proyecto generado guarda `recipe.checkpoint`, de modo que el compilador aplica los
+overrides del checkpoint y los defaults de receta. El resultado muestra perfil, interfaz y checkpoint usados.
+
+**Adjuntos:** la tarjeta **Adjuntos** lee voz, imagen, video, audio, documentos y otros archivos como contexto
+adicional editable:
+
+- Texto/HTML/código, PDF (`pypdf`, en `requirements.txt`) y Office `.docx/.pptx/.xlsx` (ZIP/XML estándar).
+- Imágenes: metadatos/prompt incrustado (A1111/SwarmUI/ComfyUI) + **tagger ONNX local**; no hay VLM local de
+  captions, así que la lectura visual son tags + metadatos. Si no hay `onnxruntime`/modelo, se avisa.
+- Voz/audio y pista de audio de video: **Whisper local** (`faster-whisper` + PyAV, worker separado); el
+  modelo se elige en **Ajustes → Modelo Whisper local** (`tiny`, `base`, `small`, `medium`; por defecto
+  `small`) o con `STUDIO_WHISPER_MODEL`. Se descarga la primera vez en `data/config/whisper`. Del video se
+  etiqueta el **primer fotograma** con el tagger.
+- Límites: 8 archivos, 64 MB cada uno, 128 MB total, 8.000 caracteres por archivo y 12.000 en total; el
+  contexto se recorta con aviso si no cabe. Los formatos sin lector se reportan por archivo.
+- Para voz/imagen local instala con extras (`requirements-extra.txt` activa `faster-whisper` y
+  `onnxruntime` CPU; `pypdf` es dependencia base). La UI permite grabar voz con MediaRecorder, adjuntar
+  varios archivos, copiar/cortar/pegar/seleccionar todo en la descripción y el contexto extraído, y
+  copiar/seleccionar todo en los prompts compilados.
+
 **Validación real en este equipo:** Ollama 0.40.25 + `qwen2.5:7b` Q4_K_M en CPU (Intel i3-1215U, sin GPU).
 La primera extracción tardó ~346 s (incluida la carga del modelo); con el modelo cargado las siguientes
 tardaron ~217–269 s. La última (269 s) devolvió todos los detalles del ejemplo en inglés, negativos limpios
 (sin prefijos `negative`) y 6 etiquetas complementadas por el analizador local. En CPU la generación ronda
 2,2–2,4 tokens/s, así que 7B es lento para uso interactivo; para equipos con 8–16 GB y CPU se recomienda un
 modelo 3B/1.5B o aceptar la espera. No se validaron otros modelos, proveedores remotos ni GPU.
+
+**Validación real de adjuntos:** pypdf leyó un PDF real, ZIP/XML un DOCX real, el tagger local etiquetó un
+PNG real (con su prompt SwarmUI incrustado en el ejemplo probado) y faster-whisper `small` transcribió un WAV
+de voz TTS local; un MP4 sintético sin audio extrajo su primer fotograma y lo etiquetó. El endpoint de
+adjuntos devolvió texto combinado y avisos por archivo. No se validó con grabaciones humanas ni con video que
+tenga pista de audio, no hay OCR/VLM de captions para imágenes y la grabación de micrófono con MediaRecorder
+no se verificó en un navegador real.
 
 ## 2. Docker
 

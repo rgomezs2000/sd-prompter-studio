@@ -28,6 +28,7 @@ from studio.services.ort_providers import (
     resolve_onnx_providers,
     resolve_onnx_session_config,
 )
+from studio.services.audio_reader import transcription_availability
 from studio.services.tag_core import tag_core_status
 from studio.services.tagger import tagger_availability
 from studio.services.taxonomy import get_taxonomy, validate_taxonomy
@@ -93,6 +94,13 @@ class Command(BaseCommand):
         add("hardware", bool(hardware.get("os")), f"{hardware.get('os')} · {hardware.get('supported_devices')}")
         tagger = tagger_availability()
         add("tagger_optional", True, f"available={tagger['available']}", required=False)
+        transcription = transcription_availability()
+        add(
+            "transcription_optional",
+            True,
+            f"available={transcription['available']} model={transcription.get('model', '')}",
+            required=False,
+        )
         guides = {item["kind"]: item for item in guide_availability()["guides"]}
         add("guides_edges", guides.get("edges", {}).get("available") is True, "Sobel local")
         add(

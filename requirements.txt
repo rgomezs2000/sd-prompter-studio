@@ -1,6 +1,7 @@
 # SD Prompter Studio — local-first, database-free
 Django>=5.2,<5.3
 Pillow>=10
+pypdf>=6,<8
 requests>=2.31
 psutil>=5.9
 whitenoise>=6.6,<7

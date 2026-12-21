@@ -157,6 +157,7 @@
       fill("settings-vision-model", prefs.vision_model);
       fill("settings-llm-endpoint", prefs.llm_endpoint);
       fill("settings-llm-model", prefs.llm_model);
+      fill("settings-whisper-model", prefs.whisper_model);
       fill("settings-swarmui-url", prefs.swarmui_url);
       fill("settings-page-render-backend", prefs.page_render_backend || "disabled");
       fill("settings-a1111-url", prefs.a1111_url);
@@ -205,6 +206,7 @@
       vision_model: byId("settings-vision-model").value,
       llm_endpoint: byId("settings-llm-endpoint").value,
       llm_model: byId("settings-llm-model").value,
+      whisper_model: byId("settings-whisper-model").value,
       swarmui_url: byId("settings-swarmui-url").value,
       page_render_backend: byId("settings-page-render-backend").value,
       a1111_url: byId("settings-a1111-url").value,

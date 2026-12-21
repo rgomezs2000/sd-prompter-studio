@@ -167,6 +167,7 @@ STUDIO_DEFAULT_SETTINGS = {
     "vision_model": "",
     "llm_endpoint": "",
     "llm_model": "",
+    "whisper_model": "small",
     "styling": {
         "preset": "balanced",
         "quality": "high",

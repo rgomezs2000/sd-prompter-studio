@@ -4054,6 +4054,7 @@ class SettingsTokenManagerTests(StudioTestBase):
         self.assertContains(page, 'id="provider-token-fields"')
         self.assertContains(page, 'id="settings-llm-endpoint"')
         self.assertContains(page, 'id="settings-llm-model"')
+        self.assertContains(page, 'id="settings-whisper-model"')
         settings_js = Path(settings.BASE_DIR, "studio", "static", "studio", "settings.js").read_text(encoding="utf-8")
         for marker in ("token_defs", "data-token-clear", "data-token-toggle", "providerSecretClear", "settings.token_group_"):
             self.assertIn(marker, settings_js)
@@ -7829,6 +7830,81 @@ class DescriptionEngineTests(StudioTestBase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("menores", response.json()["error"])
 
+    def _upload_checkpoint(self, filename: str, name: str = "", content: bytes = b"fake-model") -> dict:
+        upload = SimpleUploadedFile(filename, content, content_type="application/octet-stream")
+        response = self.client.post(
+            "/api/hub/upload/",
+            {"file": upload, "asset_type": "checkpoint", "name": name},
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()["asset"]
+
+    def test_checkpoint_selects_recommended_profile_and_applies_overrides(self):
+        asset = self._upload_checkpoint("NoobAI-XL 1.1.safetensors", "Mi NoobAI")
+        response = self.post_json(
+            "/api/describe/",
+            {
+                "description": "un chico albino con una túnica blanca, de pie, fondo blanco",
+                "profile": "",
+                "interface": "swarmui",
+                "content_mode": "auto",
+                "checkpoint": "Mi NoobAI",
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual(data["project"]["profile"], "sdxl_noobai")
+        self.assertEqual(data["project"]["recipe"]["checkpoint"], "Mi NoobAI")
+        page = self.client.get("/describe/")
+        self.assertContains(page, "Mi NoobAI")
+        self.assertContains(page, "sdxl_noobai")
+
+        override = self.put_json(
+            f"/api/assets/{asset['id']}/profile/",
+            {
+                "profile_overrides": {
+                    "quality_tags": ["checkpoint quality"],
+                    "negative_defaults": ["checkpoint negative"],
+                }
+            },
+        )
+        self.assertEqual(override.status_code, 200, override.content)
+        response = self.post_json(
+            "/api/describe/",
+            {
+                "description": "un chico albino con una túnica blanca, de pie, fondo blanco",
+                "profile": "sdxl_noobai",
+                "interface": "swarmui",
+                "content_mode": "auto",
+                "checkpoint": "Mi NoobAI",
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertIn("checkpoint quality", data["compiled"]["positive"])
+        self.assertIn("checkpoint negative", data["compiled"]["negative"])
+        self.assertEqual(data["project"]["recipe"]["checkpoint"], "Mi NoobAI")
+
+    def test_attachment_context_is_used_as_extra_engine_input(self):
+        response = self.post_json(
+            "/api/describe/",
+            {
+                "description": "genera el prompt",
+                "profile": "anima",
+                "interface": "swarmui",
+                "content_mode": "auto",
+                "attachment_text": (
+                    "[Adjunto: nota.txt | text | texto]\n"
+                    "Un chico albino con túnica blanca, capucha arriba, arrodillado y fondo blanco."
+                ),
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertIn("white tunic", data["compiled"]["positive"])
+        self.assertIn("hood up", data["compiled"]["positive"])
+        self.assertIn("kneeling", data["compiled"]["positive"])
+
     def test_describe_page_and_endpoint_validation(self):
         page = self.client.get("/describe/")
         self.assertEqual(page.status_code, 200, page.content)
@@ -7837,10 +7913,18 @@ class DescriptionEngineTests(StudioTestBase):
             'id="describe-profile"',
             'id="describe-interface"',
             'id="describe-content-mode"',
+            'id="describe-checkpoint"',
+            'id="describe-files"',
+            'id="describe-read-attachments"',
+            'id="describe-record-voice"',
+            'id="describe-attachments-text"',
+            'data-cut-target="#describe-attachments-text"',
             'id="describe-use-llm"',
             'id="describe-adult-confirm"',
             'id="describe-generate"',
             'id="describe-create-project"',
+            'data-select-target="#describe-positive"',
+            'id="describe-checkpoint-data"',
             "studio/describe.js",
         ):
             self.assertContains(page, marker)
@@ -7860,3 +7944,123 @@ class DescriptionEngineTests(StudioTestBase):
         )
         self.assertEqual(unknown.status_code, 400)
         self.assertIn("Perfil", unknown.json()["error"])
+
+
+class AttachmentReaderTests(StudioTestBase):
+    @staticmethod
+    def _png_bytes() -> bytes:
+        buffer = io.BytesIO()
+        Image.new("RGB", (32, 32), (200, 30, 30)).save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    @staticmethod
+    def _docx_bytes(text: str = "Documento de prueba") -> bytes:
+        xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            f"<w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>"
+        )
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("word/document.xml", xml)
+        return buffer.getvalue()
+
+    @staticmethod
+    def _pdf_bytes(text: str = "Hello PDF") -> bytes:
+        content = f"BT /F1 24 Tf 30 100 Td ({text}) Tj ET".encode("latin-1")
+        objects = [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+            b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        ]
+        output = bytearray(b"%PDF-1.4\n")
+        offsets = [0]
+        for index, obj in enumerate(objects, start=1):
+            offsets.append(len(output))
+            output.extend(f"{index} 0 obj\n".encode())
+            output.extend(obj)
+            output.extend(b"\nendobj\n")
+        xref = len(output)
+        output.extend(f"xref\n0 {len(objects) + 1}\n".encode())
+        output.extend(b"0000000000 65535 f \n")
+        for offset in offsets[1:]:
+            output.extend(f"{offset:010d} 00000 n \n".encode())
+        output.extend(
+            f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+        )
+        return bytes(output)
+
+    def test_attachment_api_reads_text_pdf_docx_image_and_reports_binary(self):
+        files = [
+            SimpleUploadedFile("nota.txt", "Hola texto".encode("utf-8")),
+            SimpleUploadedFile("documento.pdf", self._pdf_bytes()),
+            SimpleUploadedFile("documento.docx", self._docx_bytes()),
+            SimpleUploadedFile("imagen.png", self._png_bytes()),
+            SimpleUploadedFile("misterio.bin", b"\x00\x01\x02\xff" * 16),
+        ]
+        with patch(
+            "studio.services.attachments.tagger_availability",
+            return_value={"available": False, "reason": "tagger de prueba"},
+        ):
+            response = self.client.post("/api/describe/attachments/", {"files": files})
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual(
+            [item["kind"] for item in data["files"]],
+            ["text", "pdf", "office", "image", "unknown"],
+        )
+        self.assertIn("Hola texto", data["text"])
+        self.assertIn("Hello PDF", data["text"])
+        self.assertIn("Documento de prueba", data["text"])
+        self.assertIn("Imagen PNG de 32×32", data["text"])
+        self.assertTrue(any("no parece texto" in warning for warning in data["files"][4]["warnings"]))
+        self.assertTrue(any("No hay lector visual local activo" in warning for warning in data["files"][3]["warnings"]))
+
+    def test_image_attachment_uses_available_local_tagger(self):
+        from .services.attachments import extract_attachment
+
+        with patch("studio.services.attachments.tagger_availability", return_value={"available": True}), patch(
+            "studio.services.attachments.analyze_tags",
+            return_value={"details": [{"name": "blue_hair"}, {"name": "smile"}]},
+        ):
+            result = extract_attachment("ref.png", self._png_bytes())
+        self.assertEqual(result["kind"], "image")
+        self.assertIn("blue hair", result["text"])
+        self.assertIn("smile", result["text"])
+        self.assertIn("tagger local", result["method"])
+
+    def test_audio_and_video_use_optional_workers(self):
+        from .services import attachments
+
+        files = [
+            SimpleUploadedFile("voz.wav", b"fake audio"),
+            SimpleUploadedFile("clip.mp4", b"fake video"),
+        ]
+        availability = {"available": True, "reason": "", "model": "small"}
+        with patch.object(attachments, "transcription_availability", return_value=availability), patch.object(
+            attachments,
+            "transcribe_audio_bytes",
+            return_value={"text": "hola voz", "model": "small"},
+        ), patch.object(
+            attachments,
+            "transcribe_audio_path",
+            return_value={"text": "hola video", "model": "small"},
+        ), patch.object(
+            attachments,
+            "_video_first_frame",
+            return_value=self._png_bytes(),
+        ), patch.object(
+            attachments,
+            "tagger_availability",
+            return_value={"available": False, "reason": "tagger de prueba"},
+        ):
+            response = self.client.post("/api/describe/attachments/", {"files": files})
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual({item["kind"] for item in data["files"]}, {"audio", "video"})
+        self.assertIn("hola voz", data["text"])
+        self.assertIn("hola video", data["text"])
+        self.assertIn("Primer fotograma del video", data["text"])
+        self.assertIn("Imagen PNG de 32×32", data["text"])

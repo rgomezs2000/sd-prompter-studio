@@ -5,11 +5,28 @@
   var ESC = function (value) { return window.Studio.escapeHtml(value); };
   var apiFetch = function (method, url, body) { return window.Studio.apiFetch(method, url, body); };
   var current = null;
+  var selectedFiles = [];
+  var attachmentsDirty = false;
+  var readingAttachments = false;
+  var voiceRecording = false;
+  var discardRecording = false;
+  var mediaRecorder = null;
+  var mediaStream = null;
+  var recordingChunks = [];
+  var checkpoints = [];
 
   var CHARACTER_SECTIONS = ["hair", "eyes", "skin", "body", "face", "makeup", "clothing", "accessories", "pose", "expression", "activity", "other"];
   var SCENE_SECTIONS = ["environment", "lighting", "camera", "style", "other"];
 
   function byId(id) { return document.getElementById(id); }
+
+  function format(template, values) {
+    var result = String(template || "");
+    Object.keys(values || {}).forEach(function (key) {
+      result = result.split("{" + key + "}").join(String(values[key]));
+    });
+    return result;
+  }
 
   function setMessage(html, type) {
     var target = byId("describe-message");
@@ -19,6 +36,12 @@
 
   function setCreateMessage(html, type) {
     var target = byId("describe-create-message");
+    if (!target) return;
+    target.innerHTML = html ? '<div class="alert alert-' + ESC(type || "info") + ' py-2 mb-0">' + html + "</div>" : "";
+  }
+
+  function setAttachmentsMessage(html, type) {
+    var target = byId("describe-attachments-message");
     if (!target) return;
     target.innerHTML = html ? '<div class="alert alert-' + ESC(type || "info") + ' py-2 mb-0">' + html + "</div>" : "";
   }
@@ -125,6 +148,18 @@
     byId("describe-create-project").disabled = true;
   }
 
+  function renderTarget(data) {
+    var target = byId("describe-target");
+    if (!target) return;
+    var compiled = data.compiled || {};
+    var parts = [];
+    if (compiled.profile_label) parts.push(String(compiled.profile_label));
+    if (compiled.interface_label) parts.push(String(compiled.interface_label));
+    var checkpoint = data.project && data.project.recipe ? data.project.recipe.checkpoint : "";
+    if (checkpoint) parts.push(T("describe.checkpoint_short", "Checkpoint") + ": " + checkpoint);
+    target.textContent = parts.length ? T("describe.target", "Compiled for") + ": " + parts.join(" · ") : "";
+  }
+
   function renderResult(data) {
     current = data;
     byId("describe-empty").classList.add("d-none");
@@ -149,6 +184,7 @@
     var compiled = data.compiled || {};
     byId("describe-positive").value = compiled.positive || "";
     byId("describe-negative").value = compiled.negative || "";
+    renderTarget(data);
     renderWarnings(data);
     renderBlocked(data);
   }
@@ -159,12 +195,199 @@
     byId("describe-result").classList.add("d-none");
     byId("describe-warnings").innerHTML = "";
     byId("describe-blocked").innerHTML = "";
+    if (byId("describe-target")) byId("describe-target").textContent = "";
     byId("describe-create-project").disabled = false;
     setCreateMessage("", "info");
     byId("describe-engine-badge").textContent = "";
     byId("describe-mode-badge").textContent = "";
     byId("describe-mode-badge").className = "badge text-bg-secondary";
     byId("describe-token-badge").textContent = "";
+  }
+
+  function renderAttachmentFiles(files) {
+    var target = byId("describe-attachments-files");
+    if (!target) return;
+    if (!files || !files.length) { target.innerHTML = ""; return; }
+    target.innerHTML = files.map(function (item) {
+      var warnings = (item.warnings || []).map(function (warning) {
+        return "<li>" + ESC(warning) + "</li>";
+      }).join("");
+      var method = item.method ? " · " + ESC(item.method) : "";
+      var truncated = item.truncated ? " · " + ESC(T("describe.attachments_truncated", "truncated")) : "";
+      return (
+        '<div class="border rounded p-2 mb-2">' +
+        '<div class="fw-semibold">' + ESC(item.name || "") + "</div>" +
+        '<div class="text-body-secondary">' + ESC(item.kind || "file") + method + " · " + Number(item.chars || 0) + " chars" + truncated + "</div>" +
+        (warnings ? '<ul class="text-warning mb-0 ps-3">' + warnings + "</ul>" : "") +
+        "</div>"
+      );
+    }).join("");
+  }
+
+  function setAttachmentText(text) {
+    var target = byId("describe-attachments-text");
+    if (target) target.value = text || "";
+  }
+
+  async function readSelectedFiles(files) {
+    var list = Array.prototype.slice.call(files || []);
+    if (!list.length) {
+      setAttachmentsMessage(ESC(T("describe.attachments_none", "Select at least one file.")), "warning");
+      return false;
+    }
+    if (readingAttachments) return false;
+    readingAttachments = true;
+    var button = byId("describe-read-attachments");
+    if (button) button.disabled = true;
+    setAttachmentsMessage(ESC(T("describe.attachments_reading", "Reading attachments… audio/video can take a while.")), "info");
+    try {
+      var form = new FormData();
+      list.forEach(function (file) { form.append("files", file, file.name || "adjunto"); });
+      var data = await apiFetch("POST", window.STUDIO.urls.describeAttachments, form);
+      renderAttachmentFiles(data.files || []);
+      setAttachmentText(data.text || "");
+      var message = format(T("describe.attachments_done", "Attachments read: {count} file(s), {chars} characters extracted."), {
+        count: (data.files || []).length,
+        chars: data.chars || 0
+      });
+      var hasText = Boolean(String(data.text || "").trim());
+      setAttachmentsMessage(ESC(message), hasText ? "success" : "warning");
+      attachmentsDirty = false;
+      return true;
+    } catch (error) {
+      setAttachmentsMessage(ESC((error && error.message) || String(error)), "danger");
+      return false;
+    } finally {
+      readingAttachments = false;
+      if (button) button.disabled = false;
+    }
+  }
+
+  function loadCheckpointIndex() {
+    var node = byId("describe-checkpoint-data");
+    if (!node) return [];
+    try {
+      var data = JSON.parse(node.textContent || "[]");
+      return Array.isArray(data) ? data : [];
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function checkpointMatch(value) {
+    var needle = String(value || "").trim().toLowerCase();
+    if (!needle) return null;
+    return checkpoints.filter(function (item) {
+      var names = [item.name, item.filename];
+      if (item.filename) names.push(String(item.filename).replace(/\.[^.]+$/, ""));
+      return names.some(function (name) {
+        return String(name || "").trim().toLowerCase() === needle;
+      });
+    })[0] || null;
+  }
+
+  function syncProfileFromCheckpoint() {
+    var field = byId("describe-checkpoint");
+    var status = byId("describe-checkpoint-status");
+    if (!field || !status) return;
+    var match = checkpointMatch(field.value);
+    if (!match || !match.recommended_profile) {
+      status.textContent = "";
+      return;
+    }
+    var profile = byId("describe-profile");
+    var exists = profile && Array.prototype.some.call(profile.options, function (option) {
+      return option.value === match.recommended_profile;
+    });
+    if (!exists) {
+      status.textContent = "";
+      return;
+    }
+    profile.value = match.recommended_profile;
+    status.textContent = format(
+      T("describe.checkpoint_applied", "Profile set to the checkpoint recommendation: {profile}."),
+      { profile: match.recommended_profile }
+    );
+  }
+
+  function setVoiceUi(active) {
+    var label = byId("describe-record-voice-label");
+    var button = byId("describe-record-voice");
+    if (label) label.textContent = active ? T("describe.voice_stop", "Stop recording") : T("describe.voice_record", "Record voice");
+    if (button) button.classList.toggle("btn-danger", active);
+  }
+
+  async function toggleVoiceRecording() {
+    if (voiceRecording) {
+      if (mediaRecorder) mediaRecorder.stop();
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+      setAttachmentsMessage(ESC(T("describe.voice_unsupported", "This browser cannot record voice (requires microphone + MediaRecorder + HTTPS/localhost).")), "warning");
+      return;
+    }
+    var button = byId("describe-record-voice");
+    if (button) button.disabled = true;
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recordingChunks = [];
+      discardRecording = false;
+      mediaRecorder = new MediaRecorder(mediaStream);
+      mediaRecorder.ondataavailable = function (event) {
+        if (event.data && event.data.size) recordingChunks.push(event.data);
+      };
+      mediaRecorder.onstop = async function () {
+        var chunks = recordingChunks;
+        var mime = (mediaRecorder && mediaRecorder.mimeType) || (chunks[0] && chunks[0].type) || "audio/webm";
+        var stream = mediaStream;
+        mediaStream = null;
+        mediaRecorder = null;
+        voiceRecording = false;
+        if (stream) stream.getTracks().forEach(function (track) { track.stop(); });
+        setVoiceUi(false);
+        if (button) button.disabled = false;
+        if (discardRecording) {
+          discardRecording = false;
+          return;
+        }
+        var extension = ".webm";
+        if (mime.indexOf("mp4") !== -1) extension = mime.indexOf("audio/") === 0 ? ".m4a" : ".mp4";
+        else if (mime.indexOf("ogg") !== -1) extension = ".ogg";
+        else if (mime.indexOf("webm") !== -1) extension = mime.indexOf("audio/") === 0 ? ".weba" : ".webm";
+        var blob = new Blob(chunks, { type: mime });
+        var file = new File([blob], "voz-" + Date.now() + extension, { type: mime });
+        selectedFiles = selectedFiles.concat([file]);
+        attachmentsDirty = true;
+        await readSelectedFiles(selectedFiles);
+      };
+      mediaRecorder.start();
+      voiceRecording = true;
+      setVoiceUi(true);
+      setAttachmentsMessage(ESC(T("describe.voice_recording", "Recording voice… press Stop to transcribe.")), "info");
+    } catch (error) {
+      if (mediaStream) mediaStream.getTracks().forEach(function (track) { track.stop(); });
+      mediaStream = null;
+      mediaRecorder = null;
+      voiceRecording = false;
+      setVoiceUi(false);
+      setAttachmentsMessage(ESC(format(T("describe.voice_permission", "Could not access the microphone: {error}"), { error: (error && error.message) || String(error) })), "danger");
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  function clearAttachments() {
+    if (voiceRecording && mediaRecorder) {
+      discardRecording = true;
+      mediaRecorder.stop();
+    }
+    selectedFiles = [];
+    attachmentsDirty = false;
+    var input = byId("describe-files");
+    if (input) input.value = "";
+    setAttachmentText("");
+    renderAttachmentFiles([]);
+    setAttachmentsMessage("", "info");
   }
 
   async function generate() {
@@ -193,12 +416,18 @@
       if (mode === "nsfw" || adult.checked) {
         await window.Studio.ensureNsfwGate();
       }
+      if (attachmentsDirty && selectedFiles.length) {
+        var readOk = await readSelectedFiles(selectedFiles);
+        if (!readOk) throw new Error(T("describe.attachments_failed", "Could not read the attachments."));
+      }
       var data = await apiFetch("POST", window.STUDIO.urls.describe, {
         description: text,
         profile: byId("describe-profile").value,
         interface: byId("describe-interface").value,
         content_mode: mode,
         title: byId("describe-title").value.trim(),
+        checkpoint: byId("describe-checkpoint").value.trim(),
+        attachment_text: byId("describe-attachments-text").value.trim(),
         use_llm: byId("describe-use-llm").checked,
         adult_confirmed: adult.checked
       });
@@ -258,7 +487,8 @@
         raw_negative: project.raw_negative,
         negative: project.negative,
         artists: project.artists || [],
-        core_attributes: project.core_attributes || []
+        core_attributes: project.core_attributes || [],
+        recipe: project.recipe || {}
       });
       setCreateMessage(ESC(T("describe.created", "Project created. Opening…")), "success");
       window.location.href = "/projects/" + encodeURIComponent(createdId) + "/";
@@ -287,6 +517,7 @@
   document.addEventListener("DOMContentLoaded", function () {
     var generateButton = byId("describe-generate");
     if (!generateButton) return;
+    checkpoints = loadCheckpointIndex();
     generateButton.addEventListener("click", generate);
     byId("describe-clear").addEventListener("click", clearAll);
     byId("describe-create-project").addEventListener("click", createProject);
@@ -297,6 +528,35 @@
         generate();
       }
     });
+    if (byId("describe-files")) {
+      byId("describe-files").addEventListener("change", function () {
+        selectedFiles = Array.prototype.slice.call(this.files || []);
+        attachmentsDirty = selectedFiles.length > 0;
+        if (selectedFiles.length) {
+          setAttachmentsMessage(ESC(format(T("describe.attachments_selected", "Files selected: {count}. Press Read attachments or Generate prompt."), { count: selectedFiles.length })), "info");
+        } else {
+          setAttachmentsMessage("", "info");
+        }
+      });
+    }
+    if (byId("describe-read-attachments")) {
+      byId("describe-read-attachments").addEventListener("click", function () {
+        readSelectedFiles(selectedFiles);
+      });
+    }
+    if (byId("describe-record-voice")) byId("describe-record-voice").addEventListener("click", toggleVoiceRecording);
+    if (byId("describe-clear-attachments")) byId("describe-clear-attachments").addEventListener("click", clearAttachments);
+    if (byId("describe-checkpoint")) {
+      byId("describe-checkpoint").addEventListener("change", syncProfileFromCheckpoint);
+      byId("describe-checkpoint").addEventListener("blur", syncProfileFromCheckpoint);
+    }
+    if (byId("describe-profile")) {
+      byId("describe-profile").addEventListener("change", function () {
+        var status = byId("describe-checkpoint-status");
+        if (status) status.textContent = "";
+      });
+    }
     syncAdultCheckbox();
+    syncProfileFromCheckpoint();
   });
 })();

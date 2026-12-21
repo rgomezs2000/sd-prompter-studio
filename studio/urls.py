@@ -64,6 +64,7 @@ urlpatterns = [
     path("api/convert/", api_views.api_convert, name="api_convert"),
     path("api/prompts/analyze/", api_views.api_prompt_analyze, name="api_prompt_analyze"),
     path("api/describe/", api_views.api_describe, name="api_describe"),
+    path("api/describe/attachments/", api_views.api_describe_attachments, name="api_describe_attachments"),
     path("api/import/parse/", api_views.api_import_parse, name="api_import_parse"),
     path("api/import/png/", api_views.api_import_png, name="api_import_png"),
     path("api/import/apply/", api_views.api_import_apply, name="api_import_apply"),

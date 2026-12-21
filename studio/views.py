@@ -123,11 +123,33 @@ def describe_page(request):
     llm = llm_configuration(prefs)
     interfaces = interface_list()
     interface_ids = {item["id"] for item in interfaces}
+    checkpoints = []
+    seen = set()
+    for asset in list_assets():
+        if str(asset.get("type") or "").lower() != "checkpoint":
+            continue
+        filename = str(asset.get("filename") or "").strip()
+        name = str(asset.get("name") or filename).strip()
+        if not name:
+            continue
+        key = (name.lower(), filename.lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        checkpoints.append(
+            {
+                "name": name,
+                "filename": filename,
+                "recommended_profile": str(asset.get("recommended_profile") or ""),
+            }
+        )
+    checkpoints.sort(key=lambda item: item["name"].lower())
     return _render(
         request,
         "studio/describe.html",
         profiles=profile_list(),
         interfaces=interfaces,
+        checkpoints=checkpoints,
         default_profile=prefs.get("default_profile") or "sdxl_illustrious",
         default_interface="swarmui" if "swarmui" in interface_ids else "a1111",
         llm_configured=bool(llm.get("configured")),

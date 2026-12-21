@@ -49,6 +49,18 @@
             <label class="form-label small text-body-secondary" for="describe-title">{% tr "describe.project_title" %}</label>
             <input class="form-control" id="describe-title" type="text" maxlength="120" placeholder="{% tr "describe.project_title_placeholder" %}" autocomplete="off">
           </div>
+          <div class="col-12">
+            <label class="form-label small text-body-secondary" for="describe-checkpoint">{% tr "describe.checkpoint" %}</label>
+            <input class="form-control" id="describe-checkpoint" type="text" list="describe-checkpoint-list" placeholder="{% tr "describe.checkpoint_placeholder" %}" autocomplete="off">
+            <datalist id="describe-checkpoint-list">
+              {% for checkpoint in checkpoints %}
+              <option value="{{ checkpoint.name }}" label="{{ checkpoint.name }}{% if checkpoint.filename and checkpoint.filename != checkpoint.name %} · {{ checkpoint.filename }}{% endif %}{% if checkpoint.recommended_profile %} · {{ checkpoint.recommended_profile }}{% endif %}"></option>
+              {% endfor %}
+            </datalist>
+            <div class="form-text">{% tr "describe.checkpoint_hint" %}</div>
+            {% if not checkpoints %}<div class="form-text">{% tr "describe.checkpoint_none" %}</div>{% endif %}
+            <div class="form-text text-info" id="describe-checkpoint-status" aria-live="polite"></div>
+          </div>
         </div>
         <div class="form-check mt-3">
           <input class="form-check-input" type="checkbox" id="describe-use-llm" checked>
@@ -72,6 +84,32 @@
         <p class="small text-body-secondary mt-3 mb-0">{% tr "describe.local_note" %}</p>
       </div>
     </div>
+
+    <div class="studio-card mt-3">
+      <div class="card-header"><i class="bi bi-paperclip me-1"></i>{% tr "describe.attachments_title" %}</div>
+      <div class="card-body">
+        <p class="small text-body-secondary">{% tr "describe.attachments_hint" %}</p>
+        <label class="form-label" for="describe-files">{% tr "describe.attachments_files" %}</label>
+        <input class="form-control" id="describe-files" type="file" multiple>
+        <div class="d-flex flex-wrap gap-2 mt-2">
+          <button class="btn btn-sm btn-outline-secondary" id="describe-read-attachments" type="button"><i class="bi bi-file-earmark-text me-1"></i>{% tr "describe.attachments_read" %}</button>
+          <button class="btn btn-sm btn-outline-secondary" id="describe-record-voice" type="button"><i class="bi bi-mic me-1"></i><span id="describe-record-voice-label">{% tr "describe.voice_record" %}</span></button>
+          <button class="btn btn-sm btn-outline-secondary" id="describe-clear-attachments" type="button"><i class="bi bi-x-circle me-1"></i>{% tr "describe.attachments_clear" %}</button>
+        </div>
+        <div id="describe-attachments-message" class="mt-2" aria-live="polite"></div>
+        <div id="describe-attachments-files" class="small mt-2"></div>
+        <div class="mt-2">
+          <label class="form-label" for="describe-attachments-text">{% tr "describe.attachments_text" %}</label>
+          <div class="prompt-toolbar">
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#describe-attachments-text" title="{% tr "common.copy" %}"><i class="bi bi-clipboard"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-cut-target="#describe-attachments-text" title="{% tr "common.cut" %}"><i class="bi bi-scissors"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-paste-target="#describe-attachments-text" title="{% tr "common.paste" %}"><i class="bi bi-clipboard-plus"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-select-target="#describe-attachments-text" title="{% tr "common.select_all" %}"><i class="bi bi-select-all"></i></button>
+          </div>
+          <textarea class="form-control" id="describe-attachments-text" rows="6" placeholder="{% tr "describe.attachments_text_placeholder" %}"></textarea>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div class="col-12 col-xl-7">
@@ -89,6 +127,7 @@
         <div id="describe-result" class="d-none">
           <div id="describe-warnings"></div>
           <div id="describe-blocked"></div>
+          <div id="describe-target" class="small text-body-secondary mb-2"></div>
           <div class="mb-3">
             <div class="studio-section-title">{% tr "describe.summary" %}</div>
             <div id="describe-summary" class="small"></div>
@@ -101,13 +140,17 @@
             <div class="studio-section-title">{% tr "describe.notes" %}</div>
             <div id="describe-notes" class="small"></div>
           </div>
-          <div class="prompt-toolbar">
-            <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#describe-positive"><i class="bi bi-clipboard me-1"></i>{% tr "describe.copy_positive" %}</button>
-            <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#describe-negative"><i class="bi bi-clipboard me-1"></i>{% tr "describe.copy_negative" %}</button>
-          </div>
           <div class="studio-section-title">{% tr "describe.compiled_positive" %}</div>
+          <div class="prompt-toolbar">
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#describe-positive" title="{% tr "describe.copy_positive" %}"><i class="bi bi-clipboard me-1"></i>{% tr "describe.copy_positive" %}</button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-select-target="#describe-positive" title="{% tr "common.select_all" %}"><i class="bi bi-select-all"></i></button>
+          </div>
           <textarea class="form-control prompt-box mb-3" id="describe-positive" rows="7" readonly></textarea>
           <div class="studio-section-title">{% tr "describe.compiled_negative" %}</div>
+          <div class="prompt-toolbar">
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#describe-negative" title="{% tr "describe.copy_negative" %}"><i class="bi bi-clipboard me-1"></i>{% tr "describe.copy_negative" %}</button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-select-target="#describe-negative" title="{% tr "common.select_all" %}"><i class="bi bi-select-all"></i></button>
+          </div>
           <textarea class="form-control prompt-box mb-3" id="describe-negative" rows="5" readonly></textarea>
           <div class="row g-2 align-items-end">
             <div class="col-12 col-md-8">
@@ -123,6 +166,7 @@
     </div>
   </div>
 </div>
+{{ checkpoints|json_script:"describe-checkpoint-data" }}
 {% endblock %}
 {% block page_scripts %}
 <script src="{% static 'studio/describe.js' %}"></script>
