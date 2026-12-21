@@ -3988,6 +3988,7 @@ class LocalAnalyzerTests(StudioTestBase):
             self.assertIn(f'byId("{target}")', diagnose_js)
         self.assertIn('form.append("hands"', diagnose_js)
         self.assertIn('form.append("anatomy"', diagnose_js)
+        self.assertIn("Diagnóstico avanzado", page)
 
     def test_diagnose_api_and_page_include_local_analyzers(self):
         from .services import anatomy, hands
