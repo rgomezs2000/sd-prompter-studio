@@ -487,7 +487,7 @@ incluyen. No subas `data/` al repositorio.
 
 ## 5. Nube (Colab / Kaggle / Lightning.ai)
 
-Los cuadernos de `notebooks/` instalan dependencias, piden tokens con campos ocultos, descargan extras y
+Los cuadernos de `notebooks/` instalan dependencias, ofrecen campos enmascarados para tokens, descargan extras y
 arrancan `studio_start` con túnel (`google.colab.kernel.proxyPort`, `LIGHTNING_APP_STATE_URL`, o
 `cloudflared`/`ngrok` aportados por el operador). **Cada celda** muestra un panel con estado, barra de
 progreso, consola y resumen de avisos/errores. Los cuadernos incluyen celdas de clonado, instalador,
@@ -496,8 +496,11 @@ progreso, consola y resumen de avisos/errores. Los cuadernos incluyen celdas de 
 `ipywidgets` (la celda de interfaz instala/verifica `ipywidgets`). La configuración de entorno permite
 además elegir el perfil del optimizador de recursos (`OPTIMIZE_RESOURCES` y `RESOURCE_PROFILE` en
 Colab/Kaggle; casilla/selector equivalentes en Lightning) y ejecuta `studio_optimize --apply` dentro de la
-celda con su panel de progreso. Los tokens se introducen en campos
-ocultos o enmascarados. Si se actualiza código durante una sesión, reinicia el entorno. En Lightning, la
+celda con su panel de progreso. Los tokens de CivitAI/Hugging Face se introducen en un formulario
+`ipywidgets` con campos enmascarados: en Lightning dentro del instalador y en Colab/Kaggle al final de
+**Configurar entorno**, después de fijar `STUDIO_DATA_DIR`; también se pueden cargar luego en **Ajustes →
+Tokens**. En Colab/Kaggle se eliminó `getpass` porque el campo no aparecía de forma fiable en la salida de la
+celda y bloqueaba la instalación. Si se actualiza código durante una sesión, reinicia el entorno. En Lightning, la
 celda de arranque usa un botón y el servidor queda en ejecución hasta interrumpir el kernel o usar el botón
 de parada de Jupyter/VS Code. Al cerrar el lanzador local o detener la celda (Colab/Kaggle) se detienen
 servidor y túnel (vigilante de padre en `studio_serve`). La app no incluye Gradio ni login: protege el túnel.

@@ -2649,19 +2649,30 @@ class LauncherAndUpdateTests(StudioTestBase):
             self.assertIn("Actualizar", code_sources)
             self.assertNotIn("gradio", code_sources.lower())
             if name in {"colab", "kaggle"}:
-                self.assertIn("getpass", code_sources)
+                self.assertNotIn("getpass", code_sources)
                 self.assertIn("COMPONENT_URLS", code_sources)
                 self.assertIn("#@param", code_sources)
                 for cell in code_cells:
                     source = "".join(cell.get("source", [])).lstrip()
                     self.assertTrue(source.startswith("#@title"), f"{name}: celda sin título de formulario")
-                config_cells = [source for source in code_by_cell if "Configurar entorno" in source]
+                config_cells = [
+                    source
+                    for source in code_by_cell
+                    if source.lstrip().startswith("#@title 3) Configurar entorno")
+                ]
                 self.assertEqual(len(config_cells), 1)
                 self.assertIn("#@param", config_cells[0])
                 self.assertIn("DATA_DIR", config_cells[0])
                 self.assertIn("OPTIMIZE_RESOURCES", config_cells[0])
                 self.assertIn("RESOURCE_PROFILE", config_cells[0])
                 self.assertIn("studio_optimize", config_cells[0])
+                self.assertIn("widget_form", config_cells[0])
+                self.assertIn("Tokens opcionales", config_cells[0])
+                self.assertIn('"kind": "password"', config_cells[0])
+                self.assertLess(
+                    config_cells[0].index("STUDIO_DATA_DIR"),
+                    config_cells[0].index("Tokens opcionales"),
+                )
             else:
                 self.assertIn("ipywidgets", code_sources)
                 self.assertIn("widget_form", code_sources)
