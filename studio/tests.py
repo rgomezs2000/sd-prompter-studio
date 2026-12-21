@@ -1890,7 +1890,14 @@ class DownloadQueueWorkerModeTests(StudioTestBase):
         self.assertTrue(finished["asset_id"])
         asset = get_asset(finished["asset_id"])
         self.assertEqual(asset_path(asset).read_bytes(), data)
-        listed = web.list_jobs()
+        listed = []
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            listed = web.list_jobs()
+            if listed:
+                break
+            time.sleep(0.05)
+        self.assertTrue(listed, "El manager web no adoptó el trabajo terminado por el worker")
         self.assertEqual(listed[0]["status"], "done")
         self.assertEqual(listed[0]["asset_id"], finished["asset_id"])
 
@@ -7459,6 +7466,16 @@ class DescriptionEngineTests(StudioTestBase):
 
         return FakeResponse()
 
+    @staticmethod
+    def _fake_ollama_response(payload: dict):
+        class FakeResponse:
+            status_code = 200
+
+            def json(self):
+                return {"message": {"role": "assistant", "content": json.dumps(payload)}, "done": True}
+
+        return FakeResponse()
+
     def _llm_payload(self, **overrides) -> dict:
         payload = {
             "summary": "Un hombre con cabello blanco y túnica blanca.",
@@ -7622,6 +7639,50 @@ class DescriptionEngineTests(StudioTestBase):
         self.assertEqual(request_body["model"], "stub-llm")
         self.assertIn(description, request_body["messages"][1]["content"])
         self.assertIn("Return only valid JSON", request_body["messages"][0]["content"])
+
+    def test_native_ollama_endpoint_uses_mmap_and_merges_local_negatives(self):
+        save_settings(
+            {
+                "llm_endpoint": "http://127.0.0.1:11434/api/chat",
+                "llm_model": "qwen2.5:7b",
+            }
+        )
+        description = (
+            "un hombre adulto con cabello blanco y una túnica blanca, de pie, fondo blanco; "
+            "brazos gruesos, solo, de frente, en ángulo hacia arriba, sin firmas, sin censura"
+        )
+        payload = self._llm_payload()
+        payload["negative"] = ["negative duplicate", "negative censored"]
+        with patch(
+            "studio.services.description_engine.requests.post",
+            return_value=self._fake_ollama_response(payload),
+        ) as post:
+            response = self.post_json(
+                "/api/describe/",
+                {"description": description, "content_mode": "auto"},
+            )
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual(data["engine"], "llm")
+        self.assertFalse(data["compiled"]["blocked"])
+        self.assertIn("white hair", data["compiled"]["positive"])
+        self.assertIn("thick arms", data["compiled"]["positive"])
+        self.assertIn("solo", data["compiled"]["positive"])
+        self.assertIn("facing viewer", data["compiled"]["positive"])
+        self.assertIn("from below", data["compiled"]["positive"])
+        self.assertTrue(any("completaron" in warning for warning in data["warnings"]))
+        self.assertIn("signature", data["compiled"]["negative"])
+        self.assertIn("censored", data["compiled"]["negative"])
+        self.assertNotIn("negative duplicate", data["compiled"]["negative"])
+        self.assertNotIn("negative censored", data["compiled"]["negative"])
+        self.assertIn("duplicate", data["compiled"]["negative"])
+        self.assertIn("NUNCA copies palabras en español", post.call_args.kwargs["json"]["messages"][0]["content"])
+        request_body = post.call_args.kwargs["json"]
+        self.assertEqual(post.call_args.args[0], "http://127.0.0.1:11434/api/chat")
+        self.assertFalse(request_body["stream"])
+        self.assertTrue(request_body["options"]["use_mmap"])
+        self.assertEqual(request_body["options"]["num_predict"], 1600)
+        self.assertNotIn("max_tokens", request_body)
 
     def test_llm_uses_vision_endpoint_as_configured_fallback(self):
         save_settings(

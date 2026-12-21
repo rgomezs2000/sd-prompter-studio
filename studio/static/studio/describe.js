@@ -183,7 +183,12 @@
     }
     var button = byId("describe-generate");
     button.disabled = true;
-    setMessage(ESC(T("common.loading", "Loading…")), "info");
+    var app = byId("describe-app");
+    var useLlmNow = byId("describe-use-llm").checked && app && app.dataset.llmConfigured === "true";
+    setMessage(
+      ESC(useLlmNow ? T("describe.generating", "Generating prompt… a local LLM on CPU may take several minutes.") : T("common.loading", "Loading…")),
+      "info"
+    );
     try {
       if (mode === "nsfw" || adult.checked) {
         await window.Studio.ensureNsfwGate();
