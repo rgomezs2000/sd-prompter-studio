@@ -2818,8 +2818,12 @@ class ConsoleUISetupTests(StudioTestBase):
         self.assertIn("Avisos: 1", markup)
         self.assertIn("25%", markup)
         self.assertIn("&lt;b&gt;", markup)
+        self.assertIn("URL pública (Proxy)", markup)
+        self.assertIn("https://proxy.example/", markup)
         self.assertIn("URL pública (Túnel)", markup)
         self.assertIn("https://abc.trycloudflare.com", markup)
+        self.assertEqual(ui.public_proxy_url, "https://proxy.example/")
+        self.assertEqual(ui.public_tunnel_url, "https://abc.trycloudflare.com")
         self.assertEqual(ui.public_url_kind, "túnel")
         self.assertIn('role="status"', markup)
 

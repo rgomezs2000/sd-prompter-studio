@@ -173,6 +173,8 @@ class ConsoleUI:
         self.message = ""
         self.public_url = ""
         self.public_url_kind = ""
+        self.public_proxy_url = ""
+        self.public_tunnel_url = ""
         self._started = time.monotonic()
         self._last_render = 0.0
         self._plain = os.environ.get("STUDIO_CONSOLE_PLAIN") == "1"
@@ -268,6 +270,10 @@ class ConsoleUI:
         kind = "túnel" if ("túnel" in label or "tunel" in label) else "proxy"
         self.public_url = url
         self.public_url_kind = kind
+        if kind == "túnel":
+            self.public_tunnel_url = url
+        else:
+            self.public_proxy_url = url
         return True
 
     def result(self) -> Dict[str, Any]:
@@ -376,14 +382,22 @@ class ConsoleUI:
             finished_note = f"<div style='margin-top:6px'><strong>{html.escape(self.message)}</strong></div>"
         console_html = html.escape(console) if console else "Sin salida todavía."
         public_block = ""
-        if self.public_url:
-            safe_url = html.escape(self.public_url, quote=True)
-            kind = "Túnel" if self.public_url_kind == "túnel" else "Proxy"
-            public_block = (
-                '<div style="margin-top:6px;font-size:12px;word-break:break-all;">'
-                f"<strong>URL pública ({kind}):</strong> "
+        public_rows = []
+        for label, url in (("Proxy", self.public_proxy_url), ("Túnel", self.public_tunnel_url)):
+            if not url:
+                continue
+            safe_url = html.escape(url, quote=True)
+            public_rows.append(
+                '<div style="margin-top:4px;">'
+                f"<strong>URL pública ({label}):</strong> "
                 f'<a href="{safe_url}" target="_blank" rel="noopener noreferrer">{safe_url}</a>'
                 "</div>"
+            )
+        if public_rows:
+            public_block = (
+                '<div style="margin-top:6px;font-size:12px;word-break:break-all;">'
+                + "".join(public_rows)
+                + "</div>"
             )
         issue_block = (
             '<div style="font-size:12px;margin-top:6px;">' + issues + "</div>"
