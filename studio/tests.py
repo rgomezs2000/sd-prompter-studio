@@ -4538,6 +4538,40 @@ class TagCoreTests(StudioTestBase):
         self.assertEqual(tagger_response.json()["prompt_tags"], ["ganyu (genshin impact)"])
         self.assertFalse(tagger_response.json()["profile"]["tag_bank_compatible"])
 
+    def test_checkpoint_profile_overrides_apply_to_tag_core(self):
+        upload = SimpleUploadedFile("dialect-checkpoint.safetensors", b"fake-model", content_type="application/octet-stream")
+        upload_response = self.client.post(
+            "/api/hub/upload/",
+            {"file": upload, "asset_type": "checkpoint", "name": "Dialect Checkpoint"},
+        )
+        self.assertEqual(upload_response.status_code, 200, upload_response.content)
+        asset = upload_response.json()["asset"]
+        profile_response = self.put_json(
+            f"/api/assets/{asset['id']}/profile/",
+            {"profile_overrides": {"dialect": "nl"}},
+        )
+        self.assertEqual(profile_response.status_code, 200, profile_response.content)
+        project = self.create_project(profile="sdxl_illustrious")
+        updated = self.put_json(
+            f"/api/projects/{project['id']}/",
+            {"profile": "sdxl_illustrious", "recipe": {"checkpoint": "Dialect Checkpoint"}},
+        )
+        self.assertEqual(updated.status_code, 200, updated.content)
+        status = self.client.get(f"/api/tags/status/?project={project['id']}")
+        self.assertEqual(status.status_code, 200, status.content)
+        profile = status.json()["profile"]
+        self.assertEqual(profile["dialect"], "nl")
+        self.assertFalse(profile["tag_bank_compatible"])
+        self.assertTrue(profile["overrides_applied"])
+
+        project_override = self.put_json(
+            f"/api/projects/{project['id']}/",
+            {"profile": "sdxl_illustrious", "profile_overrides": {"dialect": "tags"}},
+        )
+        self.assertEqual(project_override.status_code, 200, project_override.content)
+        project_status = self.client.get(f"/api/tags/status/?project={project['id']}")
+        self.assertTrue(project_status.json()["profile"]["tag_bank_compatible"])
+
     def test_tag_core_cli_and_reference_tagger_profile(self):
         from io import StringIO
 

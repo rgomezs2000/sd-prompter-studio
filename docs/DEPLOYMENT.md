@@ -332,8 +332,8 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
   pesos. No se versionan etiquetas ni core; la búsqueda remota de Danbooru sigue usando la API pública y sus
   credenciales de `secrets.json`. Perfiles de tags y NL se marcan en la respuesta; el formato de paréntesis se
   escapa en tags y no en frases. Las APIs y Referencia aceptan el id del proyecto y aplican el perfil efectivo
-  (perfil + overrides válidos), incluido un override de dialecto a NL. Si Danbooru falla, la búsqueda devuelve
-  coincidencias locales cuando existen.
+  (perfil + overrides válidos del checkpoint y del proyecto, en el orden del compilador), incluido un override
+  de dialecto a NL. Si Danbooru falla, la búsqueda devuelve coincidencias locales cuando existen.
   Validación real local: 107 182 etiquetas → 31 427 tags canónicos en 4 label sets, con los 13 perfiles
   integrados clasificados (10 de tags/híbridos y 3 NL: SD3/FLUX/Qwen).
 - **Aceleración NPU**: instala **un solo** wheel de ONNX Runtime con proveedor NPU: `onnxruntime-qnn`

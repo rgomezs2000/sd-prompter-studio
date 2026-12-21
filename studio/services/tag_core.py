@@ -231,21 +231,27 @@ def phrase_for_key(key: str) -> str:
     return display_name(key)
 
 
-def profile_info(profile_id: str | None = None, overrides: dict | None = None) -> dict:
-    """Resolve a checkpoint profile (plus project overrides) for tag formatting."""
+def profile_info(profile_id: str | None = None, overrides: dict | list | None = None) -> dict:
+    """Resolve a checkpoint profile (plus project/checkpoint overrides)."""
     profile = None
-    override_error = ""
+    override_errors: list[str] = []
+    overrides_applied = False
     if profile_id:
         from .profiles import get_profile
 
         profile = get_profile(str(profile_id))
-    if profile and isinstance(overrides, dict) and overrides:
-        try:
-            from .profile_overrides import apply_profile_overrides
+    if profile and overrides:
+        override_sets = overrides if isinstance(overrides, (list, tuple)) else [overrides]
+        for override_set in override_sets:
+            if not isinstance(override_set, dict) or not override_set:
+                continue
+            try:
+                from .profile_overrides import apply_profile_overrides
 
-            profile = apply_profile_overrides(profile, overrides)
-        except ValueError as exc:
-            override_error = str(exc)
+                profile = apply_profile_overrides(profile, override_set)
+                overrides_applied = True
+            except ValueError as exc:
+                override_errors.append(str(exc))
     dialect = str(profile.get("dialect") or "tags") if profile else "tags"
     compatible = dialect in {"tags", "hybrid"}
     return {
@@ -258,8 +264,8 @@ def profile_info(profile_id: str | None = None, overrides: dict | None = None) -
         "artist_prefix": str(profile.get("artist_prefix") or "") if profile else "",
         "supports_weights": bool(profile.get("supports_weights")) if profile else True,
         "resolved": bool(profile),
-        "overrides_applied": bool(profile and isinstance(overrides, dict) and overrides and not override_error),
-        "overrides_error": override_error,
+        "overrides_applied": overrides_applied,
+        "overrides_error": "; ".join(override_errors),
     }
 
 
@@ -305,7 +311,7 @@ def format_key_for_profile(
     key: str,
     category: str,
     profile_id: str | None,
-    overrides: dict | None = None,
+    overrides: dict | list | None = None,
 ) -> tuple[str, bool]:
     return _format_key_for_info(key, category, profile_info(profile_id, overrides))
 
@@ -854,7 +860,7 @@ def search_tag_bank(
     category: str = "general",
     limit: int = 20,
     profile_id: str | None = None,
-    profile_overrides: dict | None = None,
+    profile_overrides: dict | list | None = None,
     include_remote: bool = True,
 ) -> dict:
     """Search local canonical tags and Danbooru, deduplicated into one result."""
@@ -956,7 +962,7 @@ def _danbooru_base() -> str:
         return ""
 
 
-def tag_core_status(profile_id: str | None = None, profile_overrides: dict | None = None) -> dict:
+def tag_core_status(profile_id: str | None = None, profile_overrides: dict | list | None = None) -> dict:
     core = get_core()
     installed = {str(model.get("id")) for model in core.get("models", [])}
     installed_lower = {model.lower() for model in installed}
@@ -1022,7 +1028,7 @@ def tag_core_status(profile_id: str | None = None, profile_overrides: dict | Non
 def enrich_tagger_result(
     result: dict,
     profile_id: str | None = None,
-    profile_overrides: dict | None = None,
+    profile_overrides: dict | list | None = None,
 ) -> dict:
     """Add canonical keys and profile-formatted prompt tags to a worker result."""
     output = dict(result or {})
@@ -1069,7 +1075,7 @@ def tag_core_search(
     category: str = "general",
     limit: int = 20,
     profile_id: str | None = None,
-    profile_overrides: dict | None = None,
+    profile_overrides: dict | list | None = None,
     include_remote: bool = True,
 ) -> dict:
     return search_tag_bank(

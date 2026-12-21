@@ -24,6 +24,7 @@ from .services.assets import (
     asset_type_options,
     catalog_path,
     delete_asset,
+    find_checkpoint_asset,
     get_asset,
     infer_asset_type,
     list_assets,
@@ -297,11 +298,16 @@ def api_hardware_matrix(request):
     return JsonResponse({"ok": True, **matrix_report()})
 
 
-def _profile_context(request, source=None) -> tuple[str | None, dict | None]:
-    """Effective profile id and overrides from profile/project parameters."""
+def _profile_context(request, source=None) -> tuple[str | None, dict | list | None]:
+    """Effective profile id and override sets from profile/project parameters.
+
+    Overrides are applied in the same order as the compiler: checkpoint asset
+    overrides first, then project overrides.  Explicit unsaved overrides from
+    the editor replace stored project override fields for formatting.
+    """
     data = source if source is not None else request.GET
     profile = str(data.get("profile") or "").strip() or None
-    overrides = None
+    explicit = None
     raw = data.get("profile_overrides")
     if isinstance(raw, str) and raw.strip():
         try:
@@ -309,20 +315,34 @@ def _profile_context(request, source=None) -> tuple[str | None, dict | None]:
         except ValueError:
             raw = None
     if isinstance(raw, dict) and raw:
-        overrides = raw
+        explicit = raw
     project_id = str(data.get("project") or "").strip()
-    if project_id:
+    if not project_id:
+        return profile, explicit
+    try:
+        project = load_project(project_id)
+    except (FileNotFoundError, OSError, ValueError):
+        return profile, explicit
+    profile = str(project.get("profile") or profile or "").strip() or None
+    project_overrides = project.get("profile_overrides")
+    project_overrides = dict(project_overrides) if isinstance(project_overrides, dict) else {}
+    if explicit:
+        project_overrides.update(explicit)
+    override_sets: list[dict] = []
+    checkpoint_name = str((project.get("recipe") or {}).get("checkpoint") or "").strip()
+    if checkpoint_name:
         try:
-            project = load_project(project_id)
-        except (FileNotFoundError, OSError, ValueError):
-            project = None
-        if project:
-            profile = str(project.get("profile") or profile or "").strip() or None
-            if overrides is None:
-                stored = project.get("profile_overrides")
-                if isinstance(stored, dict) and stored:
-                    overrides = stored
-    return profile, overrides
+            checkpoint_asset = find_checkpoint_asset(checkpoint_name)
+        except (OSError, ValueError):
+            checkpoint_asset = None
+        checkpoint_overrides = checkpoint_asset.get("profile_overrides") if checkpoint_asset else None
+        if isinstance(checkpoint_overrides, dict) and checkpoint_overrides:
+            override_sets.append(checkpoint_overrides)
+    if project_overrides:
+        override_sets.append(project_overrides)
+    if not override_sets:
+        return profile, None
+    return profile, override_sets[0] if len(override_sets) == 1 else override_sets
 
 
 @require_GET
