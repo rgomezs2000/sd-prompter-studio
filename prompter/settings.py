@@ -158,6 +158,7 @@ STUDIO_DEFAULT_SETTINGS = {
     "low_memory": "auto",
     "device": "auto",
     "download_concurrency": 1,
+    "worker_threads": 0,
     "download_timeout": 60,
     "thumb_quality": 82,
     "auto_segment": True,

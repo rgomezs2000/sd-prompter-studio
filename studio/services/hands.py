@@ -20,6 +20,8 @@ from pathlib import Path
 
 from django.conf import settings
 
+from .resources import apply_worker_environment
+
 WORKER_TIMEOUT_SECONDS = 180
 DEFAULT_MAX_HANDS = 4
 DEFAULT_MIN_CONFIDENCE = 0.5
@@ -96,6 +98,7 @@ def _run_worker(image_bytes: bytes, *, max_hands: int, min_confidence: float) ->
         ]
         env = dict(os.environ)
         env.setdefault("DJANGO_SETTINGS_MODULE", str(settings.SETTINGS_MODULE))
+        apply_worker_environment(env)
         try:
             completed = subprocess.run(
                 command,

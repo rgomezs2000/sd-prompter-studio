@@ -241,6 +241,10 @@ def _normalise(values: dict) -> dict:
         merged["low_memory"] = "auto"
     if merged.get("device") not in {"auto", "cpu", "cuda", "rocm", "xpu", "mps", "npu", "tpu"}:
         merged["device"] = "auto"
+    try:
+        merged["worker_threads"] = max(0, min(64, int(merged.get("worker_threads", 0))))
+    except (TypeError, ValueError):
+        merged["worker_threads"] = 0
     if merged.get("nsfw_gate") not in {"session", "remember"}:
         merged["nsfw_gate"] = "session"
     if merged.get("content_mode") not in {"sfw", "nsfw"}:

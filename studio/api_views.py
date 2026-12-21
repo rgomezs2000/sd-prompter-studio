@@ -44,6 +44,7 @@ from .services.guides import build_guide, guide_availability
 from .services.hardware import hardware_report, low_memory_active
 from .services.hardware_matrix import matrix_report
 from .services.booru import booru_status
+from .services.resources import RESOURCE_PROFILES, apply_resource_profile, resource_report
 from .services.tag_core import (
     browse_tag_bank,
     enrich_tagger_result,
@@ -305,6 +306,27 @@ def api_hardware(request):
 @json_api(("GET",))
 def api_hardware_matrix(request):
     return JsonResponse({"ok": True, **matrix_report()})
+
+
+@require_http_methods(["GET", "POST"])
+@json_api(("GET", "POST"))
+def api_resources_optimize(request):
+    """Preview or apply a resource profile (RAM/CPU/threads/device)."""
+
+    if request.method == "GET":
+        profile = str(request.GET.get("profile") or "auto")
+        if profile not in RESOURCE_PROFILES:
+            raise ValueError("Perfil de recursos inválido.")
+        report = resource_report(profile)
+        report["applied"] = False
+        return JsonResponse({"ok": True, **report})
+    data = parse_json(request)
+    profile = str(data.get("profile") or "auto")
+    if profile not in RESOURCE_PROFILES:
+        raise ValueError("Perfil de recursos inválido.")
+    report = apply_resource_profile(profile)
+    report["low_memory_active"] = low_memory_active(load_settings())
+    return JsonResponse({"ok": True, **report})
 
 
 def _profile_context(request, source=None) -> tuple[str | None, dict | list | None]:

@@ -26,6 +26,8 @@ from pathlib import Path
 
 from django.conf import settings
 
+from .resources import apply_worker_environment
+
 WORKER_TIMEOUT_SECONDS = 240
 DEFAULT_IMAGE_SIZE = 576
 
@@ -218,6 +220,7 @@ def analyze_anatomy(image_bytes: bytes) -> dict:
         ]
         env = dict(os.environ)
         env.setdefault("DJANGO_SETTINGS_MODULE", str(settings.SETTINGS_MODULE))
+        apply_worker_environment(env)
         try:
             completed = subprocess.run(
                 command,

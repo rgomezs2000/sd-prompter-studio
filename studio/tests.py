@@ -2580,6 +2580,9 @@ class LauncherAndUpdateTests(StudioTestBase):
                 self.assertEqual(len(config_cells), 1)
                 self.assertIn("#@param", config_cells[0])
                 self.assertIn("DATA_DIR", config_cells[0])
+                self.assertIn("OPTIMIZE_RESOURCES", config_cells[0])
+                self.assertIn("RESOURCE_PROFILE", config_cells[0])
+                self.assertIn("studio_optimize", config_cells[0])
             else:
                 self.assertIn("ipywidgets", code_sources)
                 self.assertIn("widget_form", code_sources)
@@ -2590,6 +2593,8 @@ class LauncherAndUpdateTests(StudioTestBase):
                 self.assertEqual(len(config_cells), 1)
                 self.assertIn("widget_form(", config_cells[0])
                 self.assertIn('"data_dir"', config_cells[0])
+                self.assertIn("optimize_resources", config_cells[0])
+                self.assertIn("studio_optimize", config_cells[0])
 
 
 class ConsoleUISetupTests(StudioTestBase):
@@ -2749,6 +2754,107 @@ class ConsoleUISetupTests(StudioTestBase):
                 self.assertTrue(os.access(base / rel, os.X_OK), rel)
         attrs = (base / ".gitattributes").read_text(encoding="utf-8")
         self.assertIn("*.command text eol=lf", attrs)
+
+
+class ResourceOptimizerTests(StudioTestBase):
+    def _hardware(self, *, total=16, available=8, cpu=12, devices=("cpu",)):
+        return {
+            "cpu_count": cpu,
+            "ram": {"total_gb": total, "available_gb": available, "percent": 50},
+            "supported_devices": list(devices),
+            "tpu": {"detected": "tpu" in devices},
+            "npu": {"available": "npu" in devices},
+            "torch": {},
+        }
+
+    def test_resource_profiles_adapt_to_hardware(self):
+        from .services import resources
+
+        prefs = {"low_memory": "auto", "device": "auto", "download_concurrency": 1, "worker_threads": 0}
+        eco = resources.resource_report("eco", preferences=prefs, hardware=self._hardware())
+        self.assertEqual(eco["recommended"]["low_memory"], "on")
+        self.assertEqual(eco["recommended"]["device"], "cpu")
+        self.assertEqual(eco["recommended"]["download_concurrency"], 1)
+        balanced = resources.resource_report("balanced", preferences=prefs, hardware=self._hardware(cpu=12))
+        self.assertEqual(balanced["recommended"]["device"], "auto")
+        self.assertEqual(balanced["recommended"]["download_concurrency"], 2)
+        performance = resources.resource_report("performance", preferences=prefs, hardware=self._hardware(cpu=8))
+        self.assertEqual(performance["recommended"]["low_memory"], "off")
+        self.assertEqual(performance["recommended"]["worker_threads"], 8)
+        low_auto = resources.resource_report("auto", preferences=prefs, hardware=self._hardware(total=4, available=1, cpu=2))
+        self.assertEqual(low_auto["profile_resolved"], "eco")
+        high_auto = resources.resource_report("auto", preferences=prefs, hardware=self._hardware(total=32, available=16, cpu=16))
+        self.assertEqual(high_auto["profile_resolved"], "balanced")
+
+    def test_apply_profile_saves_worker_environment(self):
+        from .services import resources
+        from .services.settings_store import load_settings
+
+        with patch("studio.services.resources.hardware_report", return_value=self._hardware(cpu=8)):
+            result = resources.apply_resource_profile("eco")
+        self.assertTrue(result["applied"])
+        saved = load_settings()
+        self.assertEqual(saved["low_memory"], "on")
+        self.assertEqual(saved["device"], "cpu")
+        self.assertEqual(saved["download_concurrency"], 1)
+        self.assertEqual(saved["worker_threads"], result["recommended"]["worker_threads"])
+        env = resources.worker_environment(saved)
+        self.assertEqual(env["OMP_NUM_THREADS"], str(saved["worker_threads"]))
+        self.assertEqual(env["OPENBLAS_NUM_THREADS"], str(saved["worker_threads"]))
+        self.assertEqual(env["STUDIO_WORKER_THREADS"], str(saved["worker_threads"]))
+
+    def test_resource_optimizer_api_and_settings_controls(self):
+        from .services.settings_store import load_settings
+
+        hardware = self._hardware(cpu=12, devices=("cpu", "cuda"))
+        with patch("studio.services.resources.hardware_report", return_value=hardware):
+            preview = self.client.get("/api/resources/optimize/?profile=balanced")
+            self.assertEqual(preview.status_code, 200)
+            self.assertEqual(preview.json()["profile_requested"], "balanced")
+            self.assertEqual(preview.json()["hardware"]["accelerators"]["gpu"], ["CUDA"])
+            applied = self.post_json("/api/resources/optimize/", {"profile": "eco"})
+            self.assertEqual(applied.status_code, 200, applied.content)
+            self.assertTrue(applied.json()["applied"])
+            invalid = self.post_json("/api/resources/optimize/", {"profile": "bogus"})
+            self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(load_settings()["low_memory"], "on")
+        page = self.client.get("/settings/")
+        for marker in ("resource-optimizer-card", "settings-resource-profile", "optimize-resources", "resource-optimizer-report"):
+            self.assertContains(page, marker)
+        settings_js = (Path(settings.BASE_DIR) / "studio" / "static" / "studio" / "settings.js").read_text(encoding="utf-8")
+        for marker in ("loadResourceOptimizer", "optimizeResources", "resourcesOptimize", "resourceReportHtml"):
+            self.assertIn(marker, settings_js)
+
+    def test_onnx_session_applies_thread_and_low_memory_limits(self):
+        from .services import ort_providers
+        from .services.settings_store import save_settings
+
+        save_settings({"worker_threads": 3, "low_memory": "on"})
+
+        class FakeOptions:
+            def __init__(self):
+                self.intra_op_num_threads = 0
+                self.inter_op_num_threads = 0
+                self.enable_cpu_mem_arena = True
+                self.enable_mem_pattern = True
+
+        class FakeOrt:
+            @staticmethod
+            def SessionOptions():
+                return FakeOptions()
+
+            @staticmethod
+            def InferenceSession(path, providers=None, provider_options=None, sess_options=None):
+                return {"providers": providers, "sess_options": sess_options}
+
+        config = {"device": "cpu", "providers": ["CPUExecutionProvider"], "provider_options": [{}]}
+        with patch("studio.services.ort_providers.resolve_onnx_session_config", return_value=config):
+            session = ort_providers.create_onnx_session(FakeOrt, "model.onnx")
+        self.assertEqual(session["providers"], ["CPUExecutionProvider"])
+        self.assertEqual(session["sess_options"].intra_op_num_threads, 3)
+        self.assertEqual(session["sess_options"].inter_op_num_threads, 1)
+        self.assertFalse(session["sess_options"].enable_cpu_mem_arena)
+        self.assertFalse(session["sess_options"].enable_mem_pattern)
 
 
 class ComfyTemplateAndFeaturesTests(StudioTestBase):

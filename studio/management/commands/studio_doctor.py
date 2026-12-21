@@ -29,6 +29,7 @@ from studio.services.tag_core import tag_core_status
 from studio.services.tagger import tagger_availability
 from studio.services.reference_analysis import analysis_configured
 from studio.services.repositories import repository_tool_status
+from studio.services.resources import worker_threads
 from studio.services.settings_store import load_settings
 from studio.services.storage import ensure_dirs
 from studio.services.taxonomy import get_taxonomy_version
@@ -80,6 +81,8 @@ class Command(BaseCommand):
             "static_root_exists": Path(settings.STATIC_ROOT).is_dir(),
             "language": prefs.get("language"),
             "low_memory_active": low_memory_active(prefs),
+            "worker_threads": worker_threads(prefs),
+            "worker_threads_configured": int(prefs.get("worker_threads", 0) or 0),
             "queue_mode": str(getattr(settings, "STUDIO_QUEUE_MODE", "inline")),
             "vision_configured": analysis_configured(),
             "taxonomy_version": get_taxonomy_version(),
@@ -118,6 +121,7 @@ class Command(BaseCommand):
             f"Datos: {report['data_dir']} · escribible: {'sí' if report['data_dir_writable'] else 'no'}",
             f"Static root: {report['static_root']} · existe: {'sí' if report['static_root_exists'] else 'no'}",
             f"Idioma: {report['language']} · bajo consumo activo: {'sí' if report['low_memory_active'] else 'no'}",
+            f"Hilos de workers (límite ONNX / entorno MediaPipe): {report['worker_threads']} ({'auto' if not report['worker_threads_configured'] else 'configurado'})",
             f"Cola de descargas: {report['queue_mode']} ({'worker externo con studio_queue_worker' if report['queue_mode'] == 'worker' else 'hilos dentro del proceso web'})",
             f"VLM externo configurado: {'sí' if report['vision_configured'] else 'no'}",
             f"Taxonomía: {report['taxonomy_version']}",

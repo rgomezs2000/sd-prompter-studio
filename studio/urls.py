@@ -20,6 +20,7 @@ urlpatterns = [
     path("api/meta/", api_views.api_meta, name="api_meta"),
     path("api/hardware/", api_views.api_hardware, name="api_hardware"),
     path("api/hardware/matrix/", api_views.api_hardware_matrix, name="api_hardware_matrix"),
+    path("api/resources/optimize/", api_views.api_resources_optimize, name="api_resources_optimize"),
     path("api/booru/status/", api_views.api_booru_status, name="api_booru_status"),
     path("api/booru/tags/", api_views.api_booru_tags, name="api_booru_tags"),
     path("api/tags/status/", api_views.api_tags_status, name="api_tags_status"),

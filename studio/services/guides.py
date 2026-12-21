@@ -33,6 +33,7 @@ from django.conf import settings
 from PIL import Image, ImageFilter, UnidentifiedImageError
 
 from .reference_analysis import MAX_IMAGE_BYTES, _open_image
+from .resources import apply_worker_environment
 
 GUIDE_MAX_EDGE = 1024
 EDGE_THRESHOLD = 64
@@ -240,6 +241,7 @@ def _run_guide_worker(kind: str, data: bytes) -> bytes:
         ]
         env = dict(os.environ)
         env.setdefault("DJANGO_SETTINGS_MODULE", str(settings.SETTINGS_MODULE))
+        apply_worker_environment(env)
         try:
             completed = subprocess.run(
                 command,

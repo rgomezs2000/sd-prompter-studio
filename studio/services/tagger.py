@@ -34,6 +34,7 @@ from django.conf import settings
 from PIL import Image
 
 from .ort_providers import create_onnx_session
+from .resources import apply_worker_environment
 from .tag_core import (
     DEFAULT_PREPROCESS,
     category_label as _category_label,
@@ -420,6 +421,7 @@ def analyze_tags(image_bytes: bytes, *, threshold: float | None = None, limit: i
         command.extend(["--limit", str(limit)])
         env = dict(os.environ)
         env.setdefault("DJANGO_SETTINGS_MODULE", str(settings.SETTINGS_MODULE))
+        apply_worker_environment(env)
         try:
             completed = subprocess.run(
                 command,

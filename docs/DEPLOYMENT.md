@@ -82,6 +82,38 @@ con estado, barra de progreso, consola y resumen de avisos/errores; Colab/Kaggle
 `#@param` y Lightning usa formularios ipywidgets. Si un comando falla, el panel queda en estado **Con
 errores** y se muestran los últimos avisos/errores (también en el stdout de la consola local).
 
+### 1.2 Optimizador de recursos (RAM/CPU/GPU/TPU/NPU)
+
+El Studio no ejecuta difusión; su interfaz Django y la compilación de prompts corren en CPU. El optimizador
+reduce el consumo de los procesos que sí pueden ser pesados (workers ONNX/MediaPipe opcionales) y evita
+descargas simultáneas innecesarias:
+
+- **Ajustes → Optimizador de recursos** (o `GET/POST /api/resources/optimize/`) ofrece los perfiles `auto`,
+  `eco`, `balanced` y `performance`. El botón **Aplicar optimización** guarda de forma atómica
+  `low_memory`, `device`, `download_concurrency` y `worker_threads` en `data/config/settings.json`.
+  `auto` elige `eco` cuando la RAM total es ≤ 8 GB, la libre < 2 GB o hay ≤ 4 hilos; si no, `balanced`.
+- Por consola: `.venv/bin/python manage.py studio_optimize` (Linux/macOS) o
+  `.venv\Scripts\python.exe manage.py studio_optimize` (Windows); añade `--apply` para guardar y
+  `--profile eco|balanced|performance|auto`; `--json` devuelve el informe máquina. La salida muestra RAM/CPU,
+  aceleradores detectados y valores actuales/recomendados.
+- **Límites reales:** `worker_threads=0` (auto) usa hasta 2 hilos en bajo consumo y hasta 4 en modo normal;
+  los perfiles aplican valores concretos. Los workers ONNX usan `SessionOptions.intra_op_num_threads` y
+  `inter_op_num_threads=1`; en bajo consumo se desactivan `enable_cpu_mem_arena` y `enable_mem_pattern`.
+  Los subprocesos reciben `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`,
+  `NUMEXPR_NUM_THREADS`, `VECLIB_MAXIMUM_THREADS`, `STUDIO_WORKER_THREADS` y `OMP_WAIT_POLICY=PASSIVE`;
+  el límite duro está en ONNX Runtime y el efecto en MediaPipe depende de su runtime (puede ignorar esas
+  variables). La concurrencia de descargas se limita con `low_memory` (ya existente) y el perfil se guarda
+  para próximos workers. El servidor no se reinicia.
+- **GPU/TPU/NPU:** `device=auto` deja que cada worker ONNX use el mejor proveedor que exponga el wheel
+  instalado; `eco` fija `device=cpu` para equipos con poca RAM. No se puede activar una GPU/TPU/NPU que no
+  exista ni un proveedor que el wheel no incluya, y **no hay ejecución local de TPU** (`tpu` cae a CPU).
+  El servidor web nunca usa GPU/TPU/NPU. La matriz y `studio_doctor` muestran lo detectado.
+- **Cuadernos:** la celda **Configurar entorno** añade `OPTIMIZE_RESOURCES` (por defecto activado) y
+  `RESOURCE_PROFILE`; al ejecutarla llama a `manage.py studio_optimize --apply` y muestra la salida en el
+  panel de la celda. En Lightning son los campos equivalentes del widget.
+- **Pruebas:** 4 pruebas nuevas (perfiles, entorno de hilos, API/UI y `SessionOptions`), integradas en la
+  suite; el total pasa a **271**.
+
 ## 2. Docker
 
 ```bash
@@ -370,7 +402,10 @@ arrancan `studio_start` con túnel (`google.colab.kernel.proxyPort`, `LIGHTNING_
 progreso, consola y resumen de avisos/errores. Los cuadernos incluyen celdas de clonado, instalador,
 **actualizador** (git pull + dependencias + verificación, con modo Solo comprobar), configuración, túnel
 (Colab/Kaggle) y arranque; Colab/Kaggle usan formularios nativos `#@param` y Lightning usa formularios
-`ipywidgets` (la celda de interfaz instala/verifica `ipywidgets`). Los tokens se introducen en campos
+`ipywidgets` (la celda de interfaz instala/verifica `ipywidgets`). La configuración de entorno permite
+además elegir el perfil del optimizador de recursos (`OPTIMIZE_RESOURCES` y `RESOURCE_PROFILE` en
+Colab/Kaggle; casilla/selector equivalentes en Lightning) y ejecuta `studio_optimize --apply` dentro de la
+celda con su panel de progreso. Los tokens se introducen en campos
 ocultos o enmascarados. Si se actualiza código durante una sesión, reinicia el entorno. En Lightning, la
 celda de arranque usa un botón y el servidor queda en ejecución hasta interrumpir el kernel o usar el botón
 de parada de Jupyter/VS Code. Al cerrar el lanzador local o detener la celda (Colab/Kaggle) se detienen

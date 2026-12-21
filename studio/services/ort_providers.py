@@ -19,7 +19,9 @@ the worker retries with the CPU execution provider so the app remains usable.
 
 from __future__ import annotations
 
+from .hardware import low_memory_active
 from .npu import NPU_EXECUTION_PROVIDERS, NPU_PROVIDER_OPTIONS
+from .resources import worker_threads
 from .settings_store import load_settings
 
 CPU_PROVIDER = "CPUExecutionProvider"
@@ -104,20 +106,39 @@ def resolve_onnx_session_config(device=None, available=None) -> dict:
     }
 
 
+def _session_options(ort_module):
+    """Build thread/memory limits for optional ONNX workers when supported."""
+
+    if not hasattr(ort_module, "SessionOptions"):
+        return None
+    prefs = load_settings()
+    options = ort_module.SessionOptions()
+    options.intra_op_num_threads = worker_threads(prefs)
+    options.inter_op_num_threads = 1
+    if low_memory_active(prefs):
+        options.enable_cpu_mem_arena = False
+        options.enable_mem_pattern = False
+    return options
+
+
 def create_onnx_session(ort_module, model_path, device=None):
     """Create an InferenceSession, retrying with CPU if the accelerator fails."""
+
     config = resolve_onnx_session_config(device)
     providers = list(config["providers"])
     provider_options = list(config["provider_options"])
+    session_options = _session_options(ort_module)
+    kwargs = {"providers": providers}
+    if any(provider_options):
+        kwargs["provider_options"] = provider_options
+    if session_options is not None:
+        kwargs["sess_options"] = session_options
     try:
-        if any(provider_options):
-            return ort_module.InferenceSession(
-                str(model_path),
-                providers=providers,
-                provider_options=provider_options,
-            )
-        return ort_module.InferenceSession(str(model_path), providers=providers)
+        return ort_module.InferenceSession(str(model_path), **kwargs)
     except Exception:  # noqa: BLE001 - retry CPU after a missing/broken accelerator
         if providers == [CPU_PROVIDER]:
             raise
-        return ort_module.InferenceSession(str(model_path), providers=[CPU_PROVIDER])
+        cpu_kwargs = {"providers": [CPU_PROVIDER]}
+        if session_options is not None:
+            cpu_kwargs["sess_options"] = session_options
+        return ort_module.InferenceSession(str(model_path), **cpu_kwargs)

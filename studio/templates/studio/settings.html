@@ -352,6 +352,24 @@
         </ul>
       </div>
     </div>
+    <div class="studio-card mb-3" id="resource-optimizer-card">
+      <div class="card-header"><i class="bi bi-speedometer2 me-1"></i>{% tr "settings.resources" %}</div>
+      <div class="card-body">
+        <p class="small text-body-secondary">{% tr "settings.resources_hint" %}</p>
+        <label class="form-label" for="settings-resource-profile">{% tr "settings.resources_profile" %}</label>
+        <div class="input-group">
+          <select class="form-select" id="settings-resource-profile">
+            <option value="auto">{% tr "settings.resources_profile_auto" %}</option>
+            <option value="eco">{% tr "settings.resources_profile_eco" %}</option>
+            <option value="balanced">{% tr "settings.resources_profile_balanced" %}</option>
+            <option value="performance">{% tr "settings.resources_profile_performance" %}</option>
+          </select>
+          <button class="btn btn-outline-accent" type="button" id="optimize-resources"><i class="bi bi-magic me-1"></i>{% tr "settings.resources_apply" %}</button>
+        </div>
+        <div class="small mt-2" id="resource-optimizer-report" aria-live="polite"><span class="text-body-secondary">—</span></div>
+        <p class="small text-body-secondary mt-2 mb-0">{% tr "settings.resources_note" %}</p>
+      </div>
+    </div>
     <div class="studio-card mb-3">
       <div class="card-header"><i class="bi bi-grid-3x3-gap me-1"></i>{% tr "settings.hardware_matrix" %}</div>
       <div class="card-body">

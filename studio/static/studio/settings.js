@@ -886,10 +886,102 @@
     }
   }
 
+  function resourceProfileLabel(profile) {
+    var labels = {
+      auto: T("settings.resources_profile_auto", "Auto (recommended)"),
+      eco: T("settings.resources_profile_eco", "Low resource use"),
+      balanced: T("settings.resources_profile_balanced", "Balanced"),
+      performance: T("settings.resources_profile_performance", "Performance")
+    };
+    return labels[profile] || profile || "";
+  }
+
+  function resourceStateLine(values) {
+    return '<span class="text-body-secondary">' +
+      ESC(T("settings.resources_low_memory", "Low-memory")) + "=" + ESC(values.low_memory) +
+      " · " + ESC(T("settings.resources_device", "Worker device")) + "=" + ESC(values.device) +
+      " · " + ESC(T("settings.resources_downloads", "Downloads")) + "=" + ESC(values.download_concurrency) +
+      " · " + ESC(T("settings.resources_threads", "Worker threads")) + "=" + ESC(values.worker_threads) +
+      "</span>";
+  }
+
+  function resourceReportHtml(report) {
+    var hw = report.hardware || {};
+    var current = report.current || {};
+    var recommended = report.recommended || {};
+    var accelerators = hw.accelerators || {};
+    var gpu = accelerators.gpu || [];
+    var gpuText = gpu.length ? gpu.join(", ") : T("settings.resources_none", "none");
+    var npuText = accelerators.npu ? T("settings.matrix_available", "Available") : T("settings.resources_none", "none");
+    var tpuText = accelerators.tpu ? T("settings.matrix_available", "Available") : T("settings.resources_none", "none");
+    var ram = (hw.ram_total_gb === null || hw.ram_total_gb === undefined ? "?" : hw.ram_total_gb) +
+      " GB / " + (hw.ram_available_gb === null || hw.ram_available_gb === undefined ? "?" : hw.ram_available_gb) +
+      " GB " + T("settings.resources_free", "free");
+    var html = '<div><strong>' + ESC(T("settings.resources_profile_resolved", "Resolved profile")) + ":</strong> " +
+      ESC(report.profile_requested) + " → " + ESC(resourceProfileLabel(report.profile_resolved)) + "</div>";
+    html += "<div><strong>RAM:</strong> " + ESC(ram) + " · <strong>CPU:</strong> " + ESC(hw.cpu_count) + "</div>";
+    html += "<div><strong>" + ESC(T("settings.resources_current", "Current")) + ":</strong> " + resourceStateLine(current) + "</div>";
+    html += "<div><strong>" + ESC(T("settings.resources_recommended", "Recommended")) + ":</strong> " +
+      resourceStateLine(recommended) + "</div>";
+    html += "<div><strong>" + ESC(T("settings.resources_accelerators", "Detected accelerators")) + ":</strong> GPU " +
+      ESC(gpuText) + " · NPU " + ESC(npuText) + " · TPU " + ESC(tpuText) + "</div>";
+    if (report.applied) {
+      html += '<div class="text-success mt-1">' + ESC(T("settings.resources_applied", "Resource profile applied.")) + "</div>";
+    }
+    return html;
+  }
+
+  async function loadResourceOptimizer() {
+    var target = byId("resource-optimizer-report");
+    var select = byId("settings-resource-profile");
+    if (!target || !select || !window.STUDIO.urls.resourcesOptimize) return;
+    try {
+      var data = await window.Studio.apiFetch(
+        "GET",
+        window.STUDIO.urls.resourcesOptimize + "?profile=" + encodeURIComponent(select.value || "auto")
+      );
+      target.innerHTML = resourceReportHtml(data);
+    } catch (error) {
+      target.innerHTML = '<span class="text-danger">' + ESC(error.message) + "</span>";
+    }
+  }
+
+  async function optimizeResources() {
+    var select = byId("settings-resource-profile");
+    var button = byId("optimize-resources");
+    if (!select || !button) return;
+    button.disabled = true;
+    try {
+      var result = await window.Studio.apiFetch(
+        "POST",
+        window.STUDIO.urls.resourcesOptimize,
+        { profile: select.value || "auto" }
+      );
+      if (result.settings) {
+        fill("settings-low-memory", result.settings.low_memory);
+        fill("settings-device", result.settings.device);
+        fill("settings-download-concurrency", result.settings.download_concurrency);
+        if (loaded) loaded.settings = result.settings;
+      }
+      var target = byId("resource-optimizer-report");
+      if (target) target.innerHTML = resourceReportHtml(result);
+      if (window.Studio.toast) window.Studio.toast("success", T("settings.resources_applied", "Resource profile applied."));
+    } catch (error) {
+      alertBox(ESC(T("settings.resources_failed", "Could not apply resource optimization.") + " " + error.message), "danger");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     loadSettings();
     loadTaxonomy();
     loadHardwareMatrix();
+    loadResourceOptimizer();
+    var resourceProfile = byId("settings-resource-profile");
+    if (resourceProfile) resourceProfile.addEventListener("change", loadResourceOptimizer);
+    var optimizeButton = byId("optimize-resources");
+    if (optimizeButton) optimizeButton.addEventListener("click", optimizeResources);
     document.querySelectorAll(".save-settings-button").forEach(function (button) {
       button.addEventListener("click", saveAll);
     });
