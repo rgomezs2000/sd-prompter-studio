@@ -72,7 +72,7 @@
         <select class="form-select" id="reference-project">
           <option value="">{% tr "reference.project_placeholder" %}</option>
           {% for project in projects %}
-            <option value="{{ project.id }}" data-content-mode="{{ project.content_mode }}">{{ project.title }}</option>
+            <option value="{{ project.id }}" data-content-mode="{{ project.content_mode }}" data-profile="{{ project.profile }}">{{ project.title }}</option>
           {% empty %}
             <option value="" disabled>{% tr "reference.no_projects" %}</option>
           {% endfor %}

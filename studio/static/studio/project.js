@@ -31,6 +31,18 @@
     feet: ["footwear", "hosiery", "pose", "clothing"]
   };
 
+  var tagBankProfileInfo = null;
+
+  function tagBankOverridesParam() {
+    var source = state.project.profile_overrides || {};
+    var subset = {};
+    if (typeof source.dialect === "string" && source.dialect) subset.dialect = source.dialect;
+    if (typeof source.artist_prefix === "string") subset.artist_prefix = source.artist_prefix;
+    return Object.keys(subset).length
+      ? "&profile_overrides=" + encodeURIComponent(JSON.stringify(subset))
+      : "";
+  }
+
   function adultOptionsVisible() {
     return Boolean(window.STUDIO && window.STUDIO.nsfwAck) && String(state.project.content_mode || "sfw").toLowerCase() === "nsfw";
   }
@@ -2539,8 +2551,22 @@
   }
 
   function tagBankCompatible() {
+    if (tagBankProfileInfo && typeof tagBankProfileInfo.tag_bank_compatible === "boolean") {
+      return Boolean(tagBankProfileInfo.tag_bank_compatible);
+    }
     var profile = tagBankProfile();
     return Boolean(profile && (profile.dialect === "tags" || profile.dialect === "hybrid"));
+  }
+
+  function applyTagBankProfileInfo(info) {
+    if (!info) return;
+    tagBankProfileInfo = info;
+    var warning = document.getElementById("tag-bank-profile-warning");
+    if (!warning) return;
+    warning.classList.toggle("d-none", Boolean(info.tag_bank_compatible));
+    if (!info.tag_bank_compatible) {
+      warning.textContent = T("project.tag_bank_nl_warning", "Booru tags are for tag-based profiles.");
+    }
   }
 
   function refreshTagBankCharacters() {
@@ -2562,12 +2588,29 @@
     var box = document.getElementById("tag-bank-status");
     if (!box) return;
     try {
-      var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.booruStatus);
+      var profile = state.project.profile || "";
+      var project = state.project.id || "";
+      var overrides = tagBankOverridesParam();
+      var data = await window.Studio.apiFetch(
+        "GET",
+        window.STUDIO.urls.tagCoreStatus + "?profile=" + encodeURIComponent(profile) + "&project=" + encodeURIComponent(project) + overrides
+      );
+      applyTagBankProfileInfo(data.profile);
+      var remoteConfigured = Boolean(data.remote && data.remote.configured);
       box.classList.remove("d-none");
-      box.className = "alert py-2 small " + (data.configured ? "alert-success" : "alert-secondary");
-      box.textContent = data.configured
-        ? T("project.tag_bank_configured", "Danbooru credentials configured.")
-        : T("project.tag_bank_not_configured", "Danbooru credentials are not saved.");
+      box.className = "alert py-2 small " + (remoteConfigured ? "alert-success" : "alert-secondary");
+      box.textContent = T(
+        "project.tag_bank_core_summary",
+        "Core: {models} local sources · {tags} canonical tags · Danbooru: {danbooru}"
+      )
+        .replace("{models}", String(data.model_count || 0))
+        .replace("{tags}", String(data.unique_tag_count || 0))
+        .replace(
+          "{danbooru}",
+          remoteConfigured
+            ? T("project.tag_bank_connected_short", "connected")
+            : T("project.tag_bank_offline_short", "not configured")
+        );
     } catch (error) {
       box.classList.add("d-none");
     }
@@ -2611,7 +2654,14 @@
     var html = '<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>Tag</th><th class="text-end">' + ESC(T("project.tag_bank_posts", "Posts")) + "</th><th></th></tr></thead><tbody>";
     tags.forEach(function (tag) {
       var showArtist = artistSearch || Number(tag.category) === 1;
-      html += "<tr><td><code>" + ESC(tag.name) + "</code>" + '<div class="text-body-secondary">' + ESC(tag.prompt) + '</div></td><td class="text-end">' + ESC(tag.count) +
+      var metaParts = [];
+      if (tag.category_name) {
+        metaParts.push(T("project.tag_cat_" + tag.category_name, tag.category_label || tag.category_name));
+      }
+      if (tag.source_summary) metaParts.push(tag.source_summary);
+      var meta = metaParts.length ? '<div class="text-body-secondary small">' + ESC(metaParts.join(" · ")) + "</div>" : "";
+      var countText = Number(tag.count) > 0 ? String(tag.count) : "—";
+      html += "<tr><td><code>" + ESC(tag.name) + "</code>" + '<div class="text-body-secondary">' + ESC(tag.prompt) + "</div>" + meta + "</td><td class=\"text-end\">" + ESC(countText) +
         '</td><td class="text-end"><div class="d-flex gap-1 justify-content-end">' +
         '<button class="btn btn-sm btn-outline-secondary" type="button" data-tag-add="prompt" data-tag-value="' + ESC(tag.prompt) + '">' + ESC(T("project.tag_bank_add_prompt", "+ Prompt")) + "</button>" +
         '<button class="btn btn-sm btn-outline-secondary" type="button" data-tag-add="character" data-tag-value="' + ESC(tag.prompt) + '">' + ESC(T("project.tag_bank_add_character", "+ Character")) + "</button>" +
@@ -2650,8 +2700,15 @@
     container.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>' + ESC(T("common.loading", "Loading…"));
     try {
       var categoryValue = category ? category.value : "general";
-      var url = window.STUDIO.urls.booruTags + "?q=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(categoryValue) + "&limit=25";
+      var profile = state.project.profile || "";
+      var project = state.project.id || "";
+      var overrides = tagBankOverridesParam();
+      var url = window.STUDIO.urls.tagCoreSearch + "?q=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(categoryValue) + "&limit=25&profile=" + encodeURIComponent(profile) + "&project=" + encodeURIComponent(project) + overrides;
       var data = await window.Studio.apiFetch("GET", url);
+      applyTagBankProfileInfo(data.profile);
+      if (data.remote && data.remote.error) {
+        window.Studio.toast("warning", data.remote.error);
+      }
       renderTagBankResults(data.tags || [], categoryValue);
     } catch (error) {
       container.innerHTML = '<div class="alert alert-danger py-2 mb-0">' + ESC(error.message) + "</div>";

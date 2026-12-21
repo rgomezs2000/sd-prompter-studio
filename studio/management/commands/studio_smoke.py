@@ -28,6 +28,7 @@ from studio.services.ort_providers import (
     resolve_onnx_providers,
     resolve_onnx_session_config,
 )
+from studio.services.tag_core import tag_core_status
 from studio.services.tagger import tagger_availability
 from studio.services.taxonomy import get_taxonomy, validate_taxonomy
 
@@ -114,6 +115,14 @@ class Command(BaseCommand):
             "npu_optional",
             True,
             f"available={npu['available']} devices={npu['devices']} providers={npu['providers']}",
+            required=False,
+        )
+        tag_core = tag_core_status()
+        add(
+            "tag_core_optional",
+            True,
+            f"tags={tag_core['unique_tag_count']} models={tag_core['model_count']} "
+            f"label_sets={tag_core['label_set_count']} loaded={tag_core['loaded_from']}",
             required=False,
         )
         tools = download_tools_status()

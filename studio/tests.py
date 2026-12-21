@@ -4238,6 +4238,346 @@ class ProfileVariantTests(StudioTestBase):
             self.assertIn(variant, ids)
 
 
+class TagCoreTests(StudioTestBase):
+    def setUp(self):
+        super().setUp()
+        from .services import tag_core
+
+        tag_core.clear_core_cache()
+
+    def tearDown(self):
+        from .services import tag_core
+
+        tag_core.clear_core_cache()
+        super().tearDown()
+
+    def _write_labels(self, model_id: str, labels: list[dict], *, csv: bool = False, profile: dict | None = None) -> Path:
+        folder = Path(settings.STUDIO_CONFIG_DIR) / "taggers" / model_id
+        folder.mkdir(parents=True, exist_ok=True)
+        if csv:
+            path = folder / "selected_tags.csv"
+            lines = ["tag_id,name,category,count"]
+            for index, label in enumerate(labels):
+                lines.append(f"{index},{label['name']},{label.get('category', '0')},{label.get('count', 0)}")
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            return path
+        path = folder / "labels.json"
+        payload: dict = {"labels": labels}
+        if profile:
+            payload["profile"] = profile
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def _install_sources(self):
+        self._write_labels(
+            "wd-v1-4-moat-tagger-v2",
+            [
+                {"name": "smile", "category": "0", "count": 10},
+                {"name": "long_hair", "category": "0", "count": 5},
+                {"name": "general", "category": "9", "count": 50},
+            ],
+        )
+        self._write_labels(
+            "wd-v1-4-vit-tagger-v2",
+            [
+                {"name": "smile", "category": "0", "count": 20},
+                {"name": "long_hair", "category": "0", "count": 5},
+                {"name": "general", "category": "9", "count": 50},
+            ],
+            csv=True,
+        )
+        self._write_labels(
+            "wd-eva02-large-tagger-v3",
+            [
+                {"name": "smile", "category": "general", "count": 5},
+                {"name": "long hair", "category": "general", "count": 5},
+                {"name": "ganyu_(genshin_impact)", "category": "character", "count": 2},
+                {"name": "rating:g", "category": "rating", "count": 2},
+            ],
+        )
+        return tag_core_discover()
+
+    def test_profile_compatibility_matrix_covers_all_profiles(self):
+        from .services import tag_core
+        from .services.profiles import profile_list
+
+        rows = tag_core.profile_compatibility()
+        self.assertEqual({row["id"] for row in rows}, {profile["id"] for profile in profile_list()})
+        by_id = {row["id"]: row for row in rows}
+        self.assertTrue(by_id["sd15"]["tag_bank_compatible"])
+        self.assertTrue(by_id["sdxl_pony"]["tag_bank_compatible"])
+        self.assertTrue(by_id["sdxl_illustrious"]["tag_bank_compatible"])
+        self.assertTrue(by_id["anima"]["tag_bank_compatible"])
+        self.assertFalse(by_id["sd3"]["tag_bank_compatible"])
+        self.assertFalse(by_id["flux"]["tag_bank_compatible"])
+        self.assertFalse(by_id["qwen"]["tag_bank_compatible"])
+        self.assertEqual(by_id["flux"]["warning_code"], "nl_profile")
+
+    def test_canonicalization_aliases_kaomoji_and_profile_formatting(self):
+        from .services import tag_core
+        from .services.parser import normalise_tag
+
+        self.assertEqual(normalise_tag("0_0"), "0_0")
+        self.assertEqual(normalise_tag("ganyu_\\(genshin_impact\\)"), "ganyu (genshin impact)")
+        self.assertEqual(tag_core.canonical_key("Long_Hair"), "long_hair")
+        self.assertEqual(tag_core.canonical_key("long hair"), "long_hair")
+        self.assertEqual(tag_core.canonical_key("ganyu_\\(genshin_impact\\)"), "ganyu_(genshin_impact)")
+        self.assertEqual(tag_core.prompt_for_key("ganyu_(genshin_impact)"), "ganyu \\(genshin impact\\)")
+        self.assertEqual(tag_core.prompt_for_key("long_hair"), "long hair")
+        self.assertEqual(tag_core.display_name("0_0"), "0_0")
+        self.assertEqual(tag_core.canonical_key("general", "rating"), "rating:general")
+        self.assertEqual(tag_core.canonical_key("rating:g", "rating"), "rating:general")
+        self.assertEqual(tag_core.canonical_category("4"), "character")
+        self.assertEqual(tag_core.canonical_category("style"), "style")
+        self.assertEqual(tag_core.category_label("style"), "style")
+        tag_prompt, tags_ok = tag_core.format_key_for_profile("ganyu_(genshin_impact)", "character", "sdxl_pony")
+        self.assertEqual(tag_prompt, "ganyu \\(genshin impact\\)")
+        self.assertTrue(tags_ok)
+        nl_prompt, nl_ok = tag_core.format_key_for_profile("ganyu_(genshin_impact)", "character", "flux")
+        self.assertEqual(nl_prompt, "ganyu (genshin impact)")
+        self.assertFalse(nl_ok)
+        self.assertFalse(tag_core.format_key_for_profile("rating:general", "rating", "sdxl")[1])
+
+    def test_build_deduplicates_label_sets_and_tags(self):
+        from .services import tag_core
+
+        self._install_sources()
+        sources = tag_core.discover_sources()
+        self.assertEqual(
+            {source["model_id"] for source in sources},
+            {"wd-v1-4-moat-tagger-v2", "wd-v1-4-vit-tagger-v2", "wd-eva02-large-tagger-v3"},
+        )
+        core = tag_core.build_core(persist=True, sources=sources)
+        self.assertEqual(core["stats"]["raw_label_count"], 10)
+        self.assertEqual(core["stats"]["unique_tag_count"], 4)
+        self.assertEqual(core["stats"]["label_set_count"], 2)
+        self.assertEqual(core["stats"]["model_count"], 3)
+        self.assertEqual(len(core["tags"]), 4)
+        self.assertEqual(len({tag["key"] for tag in core["tags"]}), 4)
+        by_key = {tag["key"]: tag for tag in core["tags"]}
+        self.assertEqual(by_key["long_hair"]["models"], [
+            "wd-eva02-large-tagger-v3",
+            "wd-v1-4-moat-tagger-v2",
+            "wd-v1-4-vit-tagger-v2",
+        ])
+        self.assertIn("long hair", by_key["long_hair"]["aliases"])
+        self.assertEqual(by_key["long_hair"]["count"], 5)
+        self.assertEqual(by_key["smile"]["count"], 20)
+        self.assertEqual(by_key["rating:general"]["category"], "rating")
+        self.assertEqual(by_key["ganyu_(genshin_impact)"]["category"], "character")
+        self.assertTrue(tag_core.core_path().is_file())
+        tag_core.clear_core_cache()
+        loaded = tag_core.get_core()
+        self.assertEqual(loaded["_loaded_from"], "persisted")
+        self.assertEqual(len(loaded["tags"]), 4)
+        status = tag_core.tag_core_status("sdxl_pony")
+        self.assertTrue(status["persisted"])
+        self.assertEqual(status["tag_count"], 4)
+        self.assertEqual(status["model_count"], 3)
+        self.assertEqual(status["profile"]["tag_bank_compatible"], True)
+
+    def test_search_merges_local_and_remote_and_formats_by_profile(self):
+        from .services import tag_core
+
+        self._install_sources()
+        tag_core.build_core(persist=True)
+        tag_core.clear_core_cache()
+        remote = [
+            {"name": "smile", "prompt": "smile", "count": 100, "category": 0},
+            {"name": "smileys", "prompt": "smileys", "count": 50, "category": 0},
+        ]
+        with patch("studio.services.booru.search_danbooru_tags", return_value=remote) as fake_remote:
+            result = tag_core.search_tag_bank("smile", category="general", limit=5, profile_id="sdxl_pony")
+            self.assertTrue(fake_remote.called)
+            no_remote = tag_core.search_tag_bank(
+                "ganyu", category="character", limit=5, profile_id="sdxl_pony", include_remote=False
+            )
+        self.assertTrue(result["remote"]["used"])
+        self.assertEqual(result["remote"]["error"], "")
+        by_name = {tag["name"]: tag for tag in result["tags"]}
+        self.assertEqual(by_name["smile"]["count"], 100)
+        self.assertEqual(by_name["smile"]["prompt"], "smile")
+        self.assertIn("Danbooru", by_name["smile"]["source_summary"])
+        self.assertIn("wd-v1-4-moat-tagger-v2", by_name["smile"]["models"])
+        self.assertEqual(by_name["smile"]["category_name"], "general")
+        self.assertEqual(by_name["smileys"]["source_summary"], "Danbooru")
+        self.assertEqual(result["profile"]["tag_bank_compatible"], True)
+        ganyu = no_remote["tags"][0]
+        self.assertEqual(ganyu["name"], "ganyu_(genshin_impact)")
+        self.assertEqual(ganyu["prompt"], "ganyu \\(genshin impact\\)")
+        self.assertTrue(ganyu["compatible"])
+        flux = tag_core.search_tag_bank(
+            "ganyu", category="character", limit=5, profile_id="flux", include_remote=False
+        )
+        self.assertFalse(flux["profile"]["tag_bank_compatible"])
+        self.assertEqual(flux["tags"][0]["prompt"], "ganyu (genshin impact)")
+        self.assertFalse(flux["tags"][0]["compatible"])
+        self.assertEqual(flux["tags"][0]["warning_code"], "nl_profile")
+        with patch(
+            "studio.services.booru.search_danbooru_tags",
+            return_value=[{"name": "ganyu", "prompt": "ganyu", "count": 0, "category": 4}],
+        ):
+            mixed = tag_core.search_tag_bank("ganyu", category="character", limit=5, profile_id="sdxl_pony")
+        self.assertEqual(mixed["tags"][0]["name"], "ganyu_(genshin_impact)")
+        self.assertEqual(mixed["tags"][-1]["name"], "ganyu")
+        with self.assertRaises(ValueError):
+            tag_core.search_tag_bank("s")
+
+    def test_remote_failure_keeps_local_results_or_raises_without_them(self):
+        from .services import tag_core
+
+        self._install_sources()
+        tag_core.build_core(persist=True)
+        tag_core.clear_core_cache()
+        with patch("studio.services.booru.search_danbooru_tags", side_effect=ValueError("Danbooru no responde")):
+            result = tag_core.search_tag_bank("smile", category="general", limit=5)
+        self.assertEqual(result["remote"]["error"], "Danbooru no responde")
+        self.assertTrue(result["tags"])
+        self.assertEqual(result["tags"][0]["name"], "smile")
+        with patch("studio.services.booru.search_danbooru_tags", side_effect=ValueError("Danbooru no responde")):
+            with self.assertRaises(ValueError):
+                tag_core.search_tag_bank("zzzz", category="general", limit=5)
+
+    def test_enrich_tagger_result_for_tag_and_nl_profiles(self):
+        from .services import tag_core
+
+        raw = {
+            "tags": ["smile", "ganyu_(genshin_impact)"],
+            "details": [
+                {"name": "smile", "score": 0.9, "category": "0", "category_label": "general"},
+                {"name": "ganyu_(genshin_impact)", "score": 0.8, "category": "4", "category_label": "character"},
+                {"name": "general", "score": 0.7, "category": "9", "category_label": "rating"},
+            ],
+        }
+        tag_result = tag_core.enrich_tagger_result(raw, "sdxl_pony")
+        self.assertEqual(tag_result["tags"], raw["tags"])
+        self.assertEqual(tag_result["prompt_tags"], ["smile", "ganyu \\(genshin impact\\)"])
+        self.assertEqual(tag_result["details"][0]["key"], "smile")
+        self.assertEqual(tag_result["details"][1]["canonical_category"], "character")
+        self.assertEqual(tag_result["details"][2]["key"], "rating:general")
+        self.assertTrue(tag_result["profile"]["tag_bank_compatible"])
+        nl_result = tag_core.enrich_tagger_result(raw, "flux")
+        self.assertEqual(nl_result["prompt_tags"], ["smile", "ganyu (genshin impact)"])
+        self.assertFalse(nl_result["profile"]["tag_bank_compatible"])
+
+    def test_tag_extensions_and_core_status_surface_in_templates(self):
+        project = self.create_project(profile="flux")
+        project_page = self.client.get(f"/projects/{project['id']}/")
+        self.assertEqual(project_page.status_code, 200)
+        self.assertContains(project_page, "tagCoreSearch")
+        self.assertContains(project_page, 'value="style"')
+        reference_page = self.client.get("/reference/")
+        self.assertEqual(reference_page.status_code, 200)
+        self.assertContains(reference_page, 'data-profile="flux"')
+
+    def test_project_profile_overrides_change_tag_core_formatting(self):
+        from .services import tag_core
+
+        info = tag_core.profile_info("sdxl_illustrious", {"dialect": "nl"})
+        self.assertTrue(info["overrides_applied"])
+        self.assertFalse(info["tag_bank_compatible"])
+        self.assertEqual(info["dialect"], "nl")
+        invalid = tag_core.profile_info("sdxl_illustrious", {"dialect": "invalid"})
+        self.assertFalse(invalid["overrides_applied"])
+        self.assertTrue(invalid["overrides_error"])
+        self.assertTrue(invalid["tag_bank_compatible"])
+        prompt, compatible = tag_core.format_key_for_profile(
+            "ganyu_(genshin_impact)", "character", "sdxl_illustrious", {"dialect": "nl"}
+        )
+        self.assertEqual(prompt, "ganyu (genshin impact)")
+        self.assertFalse(compatible)
+
+        self._install_sources()
+        tag_core.build_core(persist=True)
+        tag_core.clear_core_cache()
+        project = self.create_project(profile="sdxl_illustrious")
+        updated = self.put_json(
+            f"/api/projects/{project['id']}/",
+            {"profile": "sdxl_illustrious", "profile_overrides": {"dialect": "nl"}},
+        )
+        self.assertEqual(updated.status_code, 200, updated.content)
+        with patch("studio.services.booru.search_danbooru_tags", return_value=[]):
+            response = self.client.get(
+                f"/api/tags/search/?q=ganyu&category=character&project={project['id']}"
+            )
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = response.json()
+        self.assertFalse(payload["profile"]["tag_bank_compatible"])
+        self.assertEqual(payload["profile"]["dialect"], "nl")
+        self.assertTrue(payload["profile"]["overrides_applied"])
+        self.assertEqual(payload["tags"][0]["prompt"], "ganyu (genshin impact)")
+        self.assertFalse(payload["tags"][0]["compatible"])
+        status = self.client.get(f"/api/tags/status/?project={project['id']}")
+        self.assertEqual(status.status_code, 200, status.content)
+        self.assertEqual(status.json()["profile"]["dialect"], "nl")
+
+        explicit = json.dumps({"dialect": "tags"})
+        with patch("studio.services.booru.search_danbooru_tags", return_value=[]):
+            unsaved = self.client.get(
+                f"/api/tags/search/?q=ganyu&category=character&project={project['id']}"
+                f"&profile_overrides={quote(explicit)}"
+            )
+        self.assertEqual(unsaved.status_code, 200, unsaved.content)
+        self.assertTrue(unsaved.json()["profile"]["tag_bank_compatible"])
+        self.assertTrue(unsaved.json()["profile"]["overrides_applied"])
+        self.assertEqual(unsaved.json()["tags"][0]["prompt"], "ganyu \\(genshin impact\\)")
+
+        fake = {
+            "tags": ["ganyu_(genshin_impact)"],
+            "details": [{"name": "ganyu_(genshin_impact)", "score": 0.9, "category": "4", "category_label": "character"}],
+        }
+        buffer = io.BytesIO()
+        Image.new("RGB", (8, 8), (120, 100, 80)).save(buffer, format="PNG")
+        upload = SimpleUploadedFile("reference.png", buffer.getvalue(), content_type="image/png")
+        with patch("studio.api_views.analyze_tags", return_value=fake):
+            tagger_response = self.client.post(
+                "/api/reference/tagger/",
+                {"image": upload, "project": project["id"]},
+            )
+        self.assertEqual(tagger_response.status_code, 200, tagger_response.content)
+        self.assertEqual(tagger_response.json()["prompt_tags"], ["ganyu (genshin impact)"])
+        self.assertFalse(tagger_response.json()["profile"]["tag_bank_compatible"])
+
+    def test_tag_core_cli_and_reference_tagger_profile(self):
+        from io import StringIO
+
+        self._install_sources()
+        tag_core_clear()
+        output = StringIO()
+        call_command("studio_tag_core", "--build", "--json", stdout=output)
+        payload = json.loads(output.getvalue())
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["built"])
+        self.assertEqual(payload["unique_tag_count"], 4)
+        self.assertEqual(payload["label_set_count"], 2)
+        self.assertTrue(payload["persisted"])
+
+        fake = {
+            "tags": ["ganyu_(genshin_impact)"],
+            "details": [{"name": "ganyu_(genshin_impact)", "score": 0.9, "category": "4", "category_label": "character"}],
+        }
+        buffer = io.BytesIO()
+        Image.new("RGB", (8, 8), (120, 100, 80)).save(buffer, format="PNG")
+        upload = SimpleUploadedFile("reference.png", buffer.getvalue(), content_type="image/png")
+        with patch("studio.api_views.analyze_tags", return_value=fake):
+            response = self.client.post("/api/reference/tagger/", {"image": upload, "profile": "sdxl_pony"})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["prompt_tags"], ["ganyu \\(genshin impact\\)"])
+        self.assertEqual(response.json()["profile"]["id"], "sdxl_pony")
+
+
+def tag_core_discover():
+    from .services import tag_core
+
+    return tag_core.discover_sources()
+
+
+def tag_core_clear():
+    from .services import tag_core
+
+    tag_core.clear_core_cache()
+
+
 class BooruTagBankTests(StudioTestBase):
     def setUp(self):
         super().setUp()
@@ -4287,14 +4627,21 @@ class BooruTagBankTests(StudioTestBase):
 
     def test_booru_api_endpoint_editor_modal_and_tokens(self):
         with patch(
-            "studio.api_views.search_danbooru_tags",
+            "studio.services.booru.search_danbooru_tags",
             return_value=[{"name": "smile", "prompt": "smile", "count": 10, "category": 0}],
         ):
-            response = self.client.get("/api/booru/tags/?q=smile&category=general")
+            response = self.client.get("/api/tags/search/?q=smile&category=general")
+            legacy = self.client.get("/api/booru/tags/?q=smile&category=general")
         self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["provider"], "tag-core")
         self.assertEqual(response.json()["tags"][0]["prompt"], "smile")
+        self.assertEqual(legacy.status_code, 200, legacy.content)
         bad = self.client.get("/api/booru/tags/?q=s")
         self.assertEqual(bad.status_code, 400)
+        status = self.client.get("/api/tags/status/")
+        self.assertEqual(status.status_code, 200, status.content)
+        self.assertEqual(status.json()["provider"], "tag-core")
+        self.assertIn("remote", status.json())
         project = self.create_project()
         page = self.client.get(f"/projects/{project['id']}/")
         self.assertContains(page, "tag-bank-modal")
@@ -5339,6 +5686,7 @@ class TaggerBackendTests(StudioTestBase):
         converted = timm_script.read_labels(csv_path)
         self.assertEqual([item["name"] for item in converted], ["smile", "solo", "general"])
         self.assertEqual(converted[2]["category_label"], "rating")
+        self.assertEqual(converted[0]["count"], 10)
 
     def test_studio_tagger_models_command_lists_requested_repos(self):
         from io import StringIO

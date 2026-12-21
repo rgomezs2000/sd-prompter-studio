@@ -16,22 +16,18 @@ import time
 import requests
 
 from .settings_store import provider_credentials
+from .tag_core import (
+    CATEGORY_LABELS,
+    DANBOORU_CATEGORY_IDS as TAG_CATEGORIES,
+    canonical_category,
+    canonical_key,
+    display_name,
+    phrase_for_key,
+    profile_supports_tag_bank,
+    prompt_for_key,
+)
 
 DANBOORU_BASE = "https://danbooru.donmai.us"
-TAG_CATEGORIES = {
-    "general": 0,
-    "artist": 1,
-    "copyright": 3,
-    "character": 4,
-    "meta": 5,
-}
-CATEGORY_LABELS = {
-    "general": "General",
-    "artist": "Artistas",
-    "copyright": "Copyright / franquicias",
-    "character": "Personajes",
-    "meta": "Meta",
-}
 CACHE_TTL_SECONDS = 3600
 MAX_CACHE_ENTRIES = 200
 _CACHE: dict[tuple[str, str, int], tuple[float, list[dict]]] = {}
@@ -51,11 +47,19 @@ def danbooru_configured() -> bool:
 
 def _normalize_tag(item: dict) -> dict:
     name = str(item.get("name") or "").strip()
+    category_id = int(item.get("category") or 0)
+    category_name = canonical_category(category_id)
+    key = canonical_key(name, category_name)
     return {
-        "name": name,
-        "prompt": name.replace("_", " "),
+        "name": key,
+        "key": key,
+        "display": display_name(key),
+        "prompt": prompt_for_key(key),
+        "phrase": phrase_for_key(key),
         "count": int(item.get("post_count") or 0),
-        "category": int(item.get("category") or 0),
+        "category": category_id,
+        "category_name": category_name,
+        "category_label": CATEGORY_LABELS.get(category_name, category_name),
     }
 
 
@@ -122,9 +126,7 @@ def search_danbooru_tags(query: str, *, category: str = "general", limit: int = 
 
 
 def profile_uses_booru_tags(profile: dict | None) -> bool:
-    if not isinstance(profile, dict):
-        return False
-    return str(profile.get("dialect") or "") in {"tags", "hybrid"}
+    return profile_supports_tag_bank(profile)
 
 
 def booru_status() -> dict:

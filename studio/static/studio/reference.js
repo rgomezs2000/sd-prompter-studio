@@ -573,8 +573,16 @@
     try {
       var form = new FormData();
       form.append("image", input.files[0]);
+      var projectSelect = byId("reference-project");
+      var profile = "";
+      if (projectSelect && projectSelect.value) {
+        var selectedOption = projectSelect.options[projectSelect.selectedIndex];
+        profile = selectedOption ? (selectedOption.getAttribute("data-profile") || "") : "";
+        form.append("project", projectSelect.value);
+      }
+      form.append("profile", profile);
       var data = await window.Studio.apiFetch("POST", window.STUDIO.urls.referenceTagger, form);
-      var tags = data.tags || [];
+      var tags = data.prompt_tags || data.tags || [];
       var area = byId("reference-tags");
       if (area && tags.length) {
         var existing = (area.value || "").split(/[,\n]/).map(function (part) { return part.trim(); }).filter(Boolean);
@@ -585,6 +593,12 @@
           }
         });
         area.value = existing.join(", ");
+      }
+      if (data.profile && !data.profile.tag_bank_compatible) {
+        window.Studio.toast(
+          "warning",
+          T("reference.tagger_nl_warning", "The selected project uses natural language; tagger tags are added as plain phrases.")
+        );
       }
       window.Studio.toast("success", T("reference.tagger_tags_added", "Tags added from the local tagger."));
     } catch (error) {

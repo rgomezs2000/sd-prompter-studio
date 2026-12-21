@@ -34,6 +34,14 @@ from django.conf import settings
 from PIL import Image
 
 from .ort_providers import create_onnx_session
+from .tag_core import (
+    DEFAULT_PREPROCESS,
+    category_label as _category_label,
+    is_rating_label as _is_rating_label,
+    load_label_profile,
+    load_labels,
+    threshold_value as _threshold_value,
+)
 from .tagger_models import PREPROCESS_PROFILES
 
 DEFAULT_SIZE = 448
@@ -42,10 +50,6 @@ DEFAULT_LIMIT = 50
 WORKER_TIMEOUT_SECONDS = 300
 IMAGE_MEAN = (0.485, 0.456, 0.406)
 IMAGE_STD = (0.229, 0.224, 0.225)
-DEFAULT_PREPROCESS = "wd14"
-CATEGORY_LABELS = {"0": "general", "4": "character", "9": "rating"}
-KNOWN_CATEGORY_NAMES = {"general", "character", "style", "copyright", "meta", "rating"}
-RATING_CATEGORIES = {"9", "rating"}
 
 
 def _onnx_available() -> bool:
@@ -130,163 +134,6 @@ def tagger_availability() -> dict:
         "device": "worker separado (proveedor ONNX según device: auto/cpu/cuda/rocm/xpu/mps/npu/tpu)",
         "worker": "python manage.py studio_tagger --image <ruta>",
     }
-
-
-def _threshold_value(value) -> float | None:
-    try:
-        threshold = float(value)
-    except (TypeError, ValueError):
-        return None
-    return threshold if 0.0 <= threshold <= 1.0 else None
-
-
-def _category_label(category, explicit="") -> str:
-    label = str(explicit or "").strip().lower()
-    if label:
-        return label
-    raw = str(category or "").strip().lower()
-    if raw in KNOWN_CATEGORY_NAMES:
-        return raw
-    return CATEGORY_LABELS.get(raw, "")
-
-
-def _is_rating_label(label: dict) -> bool:
-    category = str(label.get("category", "")).strip().lower()
-    category_label = str(label.get("category_label") or _category_label(category)).strip().lower()
-    return category in RATING_CATEGORIES or category_label == "rating"
-
-
-def _label_entry(name: str, category="", *, category_label="", threshold=None) -> dict:
-    entry = {
-        "name": name,
-        "category": str(category or "").strip(),
-        "category_label": _category_label(category, category_label),
-    }
-    threshold_value = _threshold_value(threshold)
-    if threshold_value is not None:
-        entry["threshold"] = threshold_value
-    return entry
-
-
-def load_label_profile(path: Path) -> dict:
-    """Read the optional preprocessing/threshold profile from a JSON labels file.
-
-    CSV/TXT label files have no profile and use the WD14 defaults, preserving
-    compatibility with existing installations.
-    """
-    path = Path(path)
-    if path.suffix.lower() != ".json" or not path.is_file():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
-    except ValueError as exc:
-        raise ValueError("El archivo de etiquetas JSON del tagger no es válido.") from exc
-    profile = data.get("profile") if isinstance(data, dict) else None
-    if not isinstance(profile, dict):
-        return {}
-    preprocess = str(profile.get("preprocess") or DEFAULT_PREPROCESS).strip().lower()
-    if preprocess not in PREPROCESS_PROFILES:
-        raise ValueError(
-            f"Perfil de preprocesado desconocido para el tagger: {preprocess!r}. "
-            "Usa wd14, timm_bgr o pixai."
-        )
-    validated = dict(profile)
-    validated["preprocess"] = preprocess
-    thresholds = profile.get("thresholds")
-    if isinstance(thresholds, dict):
-        validated["thresholds"] = {
-            str(category): value
-            for category, value in thresholds.items()
-            if _threshold_value(value) is not None
-        }
-    else:
-        validated.pop("thresholds", None)
-    default_threshold = _threshold_value(profile.get("default_threshold"))
-    if default_threshold is None:
-        validated.pop("default_threshold", None)
-    else:
-        validated["default_threshold"] = default_threshold
-    return validated
-
-
-def load_labels(path: Path) -> list[dict]:
-    """Load tagger labels from CSV (WD14-style), JSON or a one-tag-per-line TXT.
-
-    Each label keeps its name, raw category and a resolved category label; JSON
-    and CSV files can also provide per-label thresholds, and JSON files can
-    carry a ``profile`` for preprocessing/rating-aware thresholds.
-    """
-    path = Path(path)
-    if not path.is_file():
-        raise ValueError("No se encontró el archivo de etiquetas del tagger.")
-    suffix = path.suffix.lower()
-    if suffix == ".json":
-        try:
-            data = json.loads(path.read_text(encoding="utf-8-sig"))
-        except ValueError as exc:
-            raise ValueError("El archivo de etiquetas JSON del tagger no es válido.") from exc
-        if isinstance(data, dict):
-            data = data.get("labels") or data.get("tags") or []
-        labels: list[dict] = []
-        for item in data if isinstance(data, list) else []:
-            if isinstance(item, str) and item.strip():
-                labels.append(_label_entry(item.strip()))
-            elif isinstance(item, dict) and str(item.get("name") or "").strip():
-                labels.append(
-                    _label_entry(
-                        str(item["name"]).strip(),
-                        item.get("category", ""),
-                        category_label=item.get("category_label", ""),
-                        threshold=item.get("threshold"),
-                    )
-                )
-        if not labels:
-            raise ValueError("El archivo de etiquetas JSON del tagger no contiene etiquetas.")
-        return labels
-    try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            rows = list(csv.reader(handle))
-    except OSError as exc:
-        raise ValueError("No se pudo leer el archivo de etiquetas del tagger.") from exc
-    if not rows:
-        raise ValueError("El archivo de etiquetas del tagger está vacío.")
-    header = [cell.strip().lower() for cell in rows[0]]
-    name_index = 0
-    category_index: int | None = None
-    category_label_index: int | None = None
-    threshold_index: int | None = None
-    body = rows
-    if "name" in header:
-        name_index = header.index("name")
-        if "category" in header:
-            category_index = header.index("category")
-        if "category_label" in header:
-            category_label_index = header.index("category_label")
-        if "threshold" in header:
-            threshold_index = header.index("threshold")
-        body = rows[1:]
-    labels = []
-    for row in body:
-        if len(row) <= name_index:
-            continue
-        name = row[name_index].strip()
-        if not name or name.startswith("#"):
-            continue
-        category = ""
-        if category_index is not None and len(row) > category_index:
-            category = row[category_index].strip()
-        category_label = ""
-        if category_label_index is not None and len(row) > category_label_index:
-            category_label = row[category_label_index].strip()
-        threshold = None
-        if threshold_index is not None and len(row) > threshold_index:
-            threshold = row[threshold_index].strip()
-        labels.append(
-            _label_entry(name, category, category_label=category_label, threshold=threshold)
-        )
-    if not labels:
-        raise ValueError("El archivo de etiquetas del tagger no contiene etiquetas.")
-    return labels
 
 
 def image_input_values(image_bytes: bytes, size: int = DEFAULT_SIZE) -> list[float]:

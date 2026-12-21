@@ -60,13 +60,18 @@ def read_labels(path: Path) -> list[dict]:
             if not name:
                 continue
             category = str(row.get("category") or "").strip()
-            labels.append(
-                {
-                    "name": name,
-                    "category": category,
-                    "category_label": CATEGORY_LABELS.get(category, category if category in CATEGORY_LABELS.values() else ""),
-                }
-            )
+            entry = {
+                "name": name,
+                "category": category,
+                "category_label": CATEGORY_LABELS.get(category, category if category in CATEGORY_LABELS.values() else ""),
+            }
+            try:
+                count = int(str(row.get("count") or "").strip())
+            except ValueError:
+                count = 0
+            if count > 0:
+                entry["count"] = count
+            labels.append(entry)
     return labels
 
 

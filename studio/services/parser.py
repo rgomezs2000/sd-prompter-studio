@@ -40,7 +40,12 @@ class PromptToken:
 
 
 def normalise_tag(text: str) -> str:
-    return re.sub(r"\s+", " ", text.strip().lower().replace("_", " "))
+    # Comparison form from the canonical Tag Core: lowercases, unescapes
+    # literal parentheses, turns underscores into spaces and keeps kaomoji
+    # underscores intact, so the same tag parsed from any checkpoint matches.
+    from .tag_core import canonical_key, display_name
+
+    return display_name(canonical_key(text)).lower()
 
 
 def split_top_level(text: str) -> list[str]:

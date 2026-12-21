@@ -42,7 +42,8 @@ from .services.exporter import ExportBlockedError, export_project_zip
 from .services.guides import build_guide, guide_availability
 from .services.hardware import hardware_report, low_memory_active
 from .services.hardware_matrix import matrix_report
-from .services.booru import booru_status, search_danbooru_tags
+from .services.booru import booru_status
+from .services.tag_core import enrich_tagger_result, search_tag_bank, tag_core_status
 from .services.links import detect_link, resolve_link_via_api
 from .services.negatives import negative_presets
 from .services.recipe_import import parse_recipe_import
@@ -296,10 +297,59 @@ def api_hardware_matrix(request):
     return JsonResponse({"ok": True, **matrix_report()})
 
 
+def _profile_context(request, source=None) -> tuple[str | None, dict | None]:
+    """Effective profile id and overrides from profile/project parameters."""
+    data = source if source is not None else request.GET
+    profile = str(data.get("profile") or "").strip() or None
+    overrides = None
+    raw = data.get("profile_overrides")
+    if isinstance(raw, str) and raw.strip():
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raw = None
+    if isinstance(raw, dict) and raw:
+        overrides = raw
+    project_id = str(data.get("project") or "").strip()
+    if project_id:
+        try:
+            project = load_project(project_id)
+        except (FileNotFoundError, OSError, ValueError):
+            project = None
+        if project:
+            profile = str(project.get("profile") or profile or "").strip() or None
+            if overrides is None:
+                stored = project.get("profile_overrides")
+                if isinstance(stored, dict) and stored:
+                    overrides = stored
+    return profile, overrides
+
+
 @require_GET
 @json_api(("GET",))
 def api_booru_status(request):
-    return JsonResponse({"ok": True, **booru_status()})
+    profile, overrides = _profile_context(request)
+    return JsonResponse(
+        {
+            "ok": True,
+            **booru_status(),
+            **tag_core_status(profile, overrides),
+            "provider": "tag-core",
+        }
+    )
+
+
+@require_GET
+@json_api(("GET",))
+def api_tags_status(request):
+    profile, overrides = _profile_context(request)
+    return JsonResponse(
+        {
+            "ok": True,
+            "provider": "tag-core",
+            **tag_core_status(profile, overrides),
+        }
+    )
 
 
 @require_GET
@@ -345,26 +395,40 @@ def api_hub_link_resolve(request):
     )
 
 
-@require_GET
-@json_api(("GET",))
-def api_booru_tags(request):
+def _tag_search_response(request) -> JsonResponse:
     query = request.GET.get("q") or ""
     category = request.GET.get("category") or "general"
     try:
         limit = int(request.GET.get("limit") or 20)
     except (TypeError, ValueError):
         limit = 20
-    tags = search_danbooru_tags(query, category=category, limit=limit)
+    profile, overrides = _profile_context(request)
+    result = search_tag_bank(
+        query,
+        category=category,
+        limit=limit,
+        profile_id=profile,
+        profile_overrides=overrides,
+    )
     return JsonResponse(
         {
             "ok": True,
-            "provider": "danbooru",
-            "query": query,
-            "category": category,
-            "categories": booru_status().get("category_labels", {}),
-            "tags": tags,
+            "provider": "tag-core",
+            **result,
         }
     )
+
+
+@require_GET
+@json_api(("GET",))
+def api_tags_search(request):
+    return _tag_search_response(request)
+
+
+@require_GET
+@json_api(("GET",))
+def api_booru_tags(request):
+    return _tag_search_response(request)
 
 
 @require_http_methods(["GET", "PUT"])
@@ -1042,8 +1106,9 @@ def api_reference_tagger(request):
         raise ValueError("Sube una imagen de referencia para el tagger local.")
     if uploaded.size and uploaded.size > MAX_IMAGE_BYTES:
         raise ValueError("La imagen supera el límite de 64 MB para el tagger.")
+    profile, overrides = _profile_context(request, source=request.POST)
     try:
-        result = analyze_tags(uploaded.read())
+        result = enrich_tagger_result(analyze_tags(uploaded.read()), profile, overrides)
     except ValueError as exc:
         return api_error(str(exc), 400, code="tagger_unavailable")
     return JsonResponse({"ok": True, **result})

@@ -127,6 +127,15 @@ Resultados verificados con una fotografía real y los workers:
   muestra el catálogo. El bug de dimensiones NCHW (usaba índices NHWC para alto/ancho) se detectó con el
   canary y quedó corregido; el timeout del worker pasó a 300 s para modelos grandes. Los ratings de
   categoría 9/`rating` ya no contaminan los tags que se añaden al prompt.
+- **Tag Core centralizado**: con las etiquetas reales instaladas en `data/config/taggers/` (WD14 moat/ViT,
+  SwinV2 v3, EVA02-Large/ViT-Large v3, canary 2026 y PixAI v1.0) más el tagger activo se leyeron
+  **107 182 etiquetas** y se construyeron **31 427 tags canónicos, 4 label sets y 8 fuentes**;
+  `data/config/tag_core/tags.json` pesa ~10,6 MB (ignorado). `studio_tag_core --status` informa los 13
+  perfiles integrados (10 con prompt de tags y 3 NL). `GET /api/tags/search/?q=ganyu&category=character&profile=sdxl_pony`
+  devolvió una sola lista combinada con Danbooru (recuento actualizado, procedencia de modelos + Danbooru,
+  paréntesis escapados), y con `profile=flux` devolvió frase natural y `compatible=false`. El modal del
+  editor se verificó en Chromium: estado del core, búsqueda con Danbooru real y resultados sin errores de
+  consola.
 - **Profundidad alternativa**: Depth Anything V2 base cuantizado (102 MB, salida 1024×576 en ~23 s) y
   Depth Anything small fp32 (99 MB, ~10 s), ambos mediante `STUDIO_DEPTH_MODEL`.
 - **Pose alternativa**: `pose_landmarker_full.task` (9,4 MB) con MediaPipe Tasks y mapa 1024×576 (~13 s);
@@ -309,6 +318,24 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
   `scripts/prepare_pixai_tagger.py --onnx-repo nocturna/pixai-tagger-v1.0-onnx`). El repo oficial de PixAI
   no publica ONNX; el perfil generado registra la procedencia. Los scripts de conversión necesitan
   torch/timm/safetensors/onnx solo al preparar archivos; el worker final solo usa onnxruntime + numpy.
+- **Tag Core canónico (opcional, sin dependencias nuevas)**: las etiquetas de los taggers instalados se leen de
+  `data/config/taggers/<model-id>/` (`labels.json`, `tagger_labels.json|csv|txt` o `selected_tags.csv`) y del
+  tagger activo (`data/config/tagger_labels.*`). Ids del catálogo: `python manage.py studio_tagger --models`.
+  Para WD14 y los v3, copia su `selected_tags.csv` a
+  `data/config/taggers/<id>/selected_tags.csv`; los scripts de canary y PixAI ya escriben `labels.json` en
+  `data/config/taggers/<slug>/`. Después ejecuta `python manage.py studio_tag_core --build` (deja
+  `data/config/tag_core/tags.json`, ignorado por Git) y consulta `--status` o `--status --json`. El core
+  deduplica etiquetas y vocabularios idénticos, normaliza categorías/ratings/kaomoji y sirve
+  `GET /api/tags/search/?q=…&category=…&limit=…&profile=<id>` y `GET /api/tags/status/`; las rutas
+  `/api/booru/tags/` y `/api/booru/status/` son alias. El tagger activo se puede apuntar con
+  `STUDIO_TAGGER_MODEL`/`STUDIO_TAGGER_LABELS`, pero el banco central lee las etiquetas instaladas sin cargar
+  pesos. No se versionan etiquetas ni core; la búsqueda remota de Danbooru sigue usando la API pública y sus
+  credenciales de `secrets.json`. Perfiles de tags y NL se marcan en la respuesta; el formato de paréntesis se
+  escapa en tags y no en frases. Las APIs y Referencia aceptan el id del proyecto y aplican el perfil efectivo
+  (perfil + overrides válidos), incluido un override de dialecto a NL. Si Danbooru falla, la búsqueda devuelve
+  coincidencias locales cuando existen.
+  Validación real local: 107 182 etiquetas → 31 427 tags canónicos en 4 label sets, con los 13 perfiles
+  integrados clasificados (10 de tags/híbridos y 3 NL: SD3/FLUX/Qwen).
 - **Aceleración NPU**: instala **un solo** wheel de ONNX Runtime con proveedor NPU: `onnxruntime-qnn`
   (Qualcomm, HTP/NPU), `onnxruntime-openvino` (Intel; requiere instalar OpenVINO Runtime y cargar
   `Setupvars.bat/sh`; el worker usa `device_type=NPU`; el plugin `onnxruntime-ep-openvino` no está
@@ -372,6 +399,9 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
       HandLandmarker y el ONNX DINOv3 de anomalías); revisa `studio_doctor --json → onnxruntime` para el
       dispositivo/proveedor y `studio_doctor --json → npu` + `studio_smoke → npu_optional` si el host tiene
       NPU (en este equipo no hay; no validado).
+- [ ] Tag Core: etiquetas de taggers en `data/config/taggers/<id>/` (o tagger activo), `studio_tag_core --build`
+      y `--status`; revisa `studio_doctor --json → tag_core` y prueba una búsqueda en el modal con el perfil del
+      proyecto (validado aquí con 107 182 etiquetas → 31 427 tags en 4 label sets y 8 fuentes).
 - [ ] `python scripts/browser_smoke.py --base-url … --project-id … --viewports all` en verde en Edge y
       Firefox; Safari real solo en macOS. Opcional: `scripts/accessibility/` (`a11y-smoke.mjs` y
       `npm run screen-reader` en una sesión de escritorio desbloqueada).

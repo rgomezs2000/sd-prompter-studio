@@ -25,6 +25,7 @@ from studio.services.ort_providers import (
     resolve_onnx_providers,
     resolve_onnx_session_config,
 )
+from studio.services.tag_core import tag_core_status
 from studio.services.tagger import tagger_availability
 from studio.services.reference_analysis import analysis_configured
 from studio.services.repositories import repository_tool_status
@@ -94,6 +95,7 @@ class Command(BaseCommand):
                 "resolved_provider_options": resolve_onnx_session_config(prefs.get("device"))["provider_options"],
             },
             "npu": npu_info(probe_runtime=True),
+            "tag_core": tag_core_status(),
             "analyzers": {
                 "tagger": tagger_availability(),
                 "guides": guide_availability(),
@@ -137,6 +139,16 @@ class Command(BaseCommand):
                 + " -> " + ", ".join(onnx_info.get("resolved_providers") or [])
             )
         tools = report.get("download_tools") or {}
+        tag_core = report.get("tag_core") or {}
+        if tag_core:
+            lines.append(
+                "Tag Core: "
+                f"{tag_core.get('unique_tag_count', 0)} tags canónicos · "
+                f"{tag_core.get('model_count', 0)} modelos · "
+                f"{tag_core.get('label_set_count', 0)} label sets · "
+                f"fuente={tag_core.get('loaded_from', 'memory')} · "
+                f"persistido={'sí' if tag_core.get('persisted') else 'no'}"
+            )
         npu_report = report.get("npu") or {}
         if npu_report:
             npu_parts = ["sí" if npu_report.get("available") else "no"]
