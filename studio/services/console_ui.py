@@ -423,7 +423,9 @@ class ConsoleUI:
         if label:
             self.current = str(label)
             self._render(force=True)
-        env_map = dict(os.environ if env is None else env)
+        env_map = dict(os.environ)
+        if env:
+            env_map.update({str(key): str(value) for key, value in env.items() if value is not None})
         env_map["PYTHONUNBUFFERED"] = "1"
         if self.notebook:
             env_map["STUDIO_CONSOLE_PLAIN"] = "1"

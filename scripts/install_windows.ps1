@@ -40,5 +40,5 @@ if ($Extras -or $env:STUDIO_EXTRAS -eq "1") { $RunnerArgs += "--extras" }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Host ""
 Write-Host "Instalación completa. Para arrancar:"
-Write-Host "  .\scripts\start_windows.ps1   (o doble clic en start-sd-prompter.bat)"
-Write-Host "Para actualizar: .\scripts\update_windows.ps1"
+Write-Host "  .\start-sd-prompter.bat   (doble clic o consola)"
+Write-Host "Para actualizar: .\update-sd-prompter.bat"

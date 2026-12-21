@@ -27,6 +27,7 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 
 from studio.services.console_ui import ConsoleCommandError, ConsoleUI
+from studio.services.setup_steps import pip_environment
 
 
 def _find_git() -> str | None:
@@ -191,16 +192,17 @@ class Command(BaseCommand):
                 ui.info("El código ya está al día.")
 
     def _update_dependencies(self, ui: ConsoleUI, root: str) -> None:
+        pip_env = pip_environment(Path(root))
         with ui.phase("Actualizar dependencias (requirements.txt)"):
-            ui.run(_pip_command("-r", str(Path(root) / "requirements.txt")), cwd=root, check=True)
+            ui.run(_pip_command("-r", str(Path(root) / "requirements.txt")), cwd=root, check=True, env=pip_env)
         extras = Path(root) / "requirements-extra.txt"
         if _has_requirements(extras):
             with ui.phase("Actualizar dependencias adicionales (requirements-extra.txt)"):
-                ui.run(_pip_command("-r", str(extras)), cwd=root, check=True)
+                ui.run(_pip_command("-r", str(extras)), cwd=root, check=True, env=pip_env)
         prod = Path(root) / "requirements-prod.txt"
         if prod.exists():
             with ui.phase("Actualizar dependencias de producción (requirements-prod.txt)"):
-                ui.run(_pip_command("-r", str(prod)), cwd=root, check=True)
+                ui.run(_pip_command("-r", str(prod)), cwd=root, check=True, env=pip_env)
 
     def _verify(self, ui: ConsoleUI, root: str) -> None:
         with ui.phase("Reconstruir estáticos y verificar"):

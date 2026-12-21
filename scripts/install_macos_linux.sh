@@ -33,5 +33,5 @@ fi
 "$PYTHON" scripts/setup_runner.py "${RUNNER_ARGS[@]}"
 echo ""
 echo "Instalación completa. Para arrancar:"
-echo "  ./scripts/start_macos_linux.sh   (o doble clic en start-sd-prompter.command en macOS)"
-echo "Para actualizar: ./scripts/update_macos_linux.sh"
+echo "  Linux: ./start-sd-prompter.sh   ·   macOS: ./start-sd-prompter.command"
+echo "Para actualizar: Linux ./update-sd-prompter.sh · macOS ./update-sd-prompter.command"

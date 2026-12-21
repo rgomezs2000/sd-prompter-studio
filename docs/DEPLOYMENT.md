@@ -75,7 +75,9 @@ Los argumentos se reenvían al script interno; por ejemplo `install-sd-prompter.
 `./install-sd-prompter.sh --extras` o `./update-sd-prompter.sh --dry-run`.
 
 Los instaladores no actualizan pip por sí solos para evitar descargas innecesarias; si se necesita,
-ejecuta `python -m pip install --upgrade pip` en el `.venv`. Los cuadernos muestran un panel por celda
+ejecuta `python -m pip install --upgrade pip` en el `.venv`. En entornos Windows Store donde el Python del
+`.venv` no tenga permisos sobre `%TEMP%`/`%LOCALAPPDATA%`, el instalador configura el temporal y la caché
+de pip dentro del proyecto (`data/.tmp/pip` y `data/.pip-cache`) para evitar cuelgues. Los cuadernos muestran un panel por celda
 con estado, barra de progreso, consola y resumen de avisos/errores; Colab/Kaggle usan formularios nativos
 `#@param` y Lightning usa formularios ipywidgets. Si un comando falla, el panel queda en estado **Con
 errores** y se muestran los últimos avisos/errores (también en el stdout de la consola local).

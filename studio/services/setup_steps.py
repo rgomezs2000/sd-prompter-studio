@@ -35,10 +35,33 @@ class Step:
     command: Optional[List[str]] = None
     message: str = ""
     check: bool = True
+    env: Optional[dict[str, str]] = None
 
 
 def project_root() -> Path:
     return Path(__file__).resolve().parents[2]
+
+
+def pip_environment(root: Optional[Path] = None) -> dict[str, str]:
+    """Writable temp/cache directories for pip, inside the project.
+
+    Some Windows Store venv interpreters cannot write to the user's normal
+    ``%TEMP%``/``%LOCALAPPDATA%``.  Running pip with a project-local temp and
+    cache avoids a silent hang or PermissionError while installing dependencies;
+    the same environment is also useful in restricted/ephemeral notebooks.
+    """
+
+    root = Path(root or project_root()).resolve()
+    temp_dir = root / "data" / ".tmp" / "pip"
+    cache_dir = root / "data" / ".pip-cache"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return {
+        "TEMP": str(temp_dir),
+        "TMP": str(temp_dir),
+        "TMPDIR": str(temp_dir),
+        "PIP_CACHE_DIR": str(cache_dir),
+    }
 
 
 def _active_requirements(path: Path) -> bool:
@@ -106,12 +129,14 @@ def dependency_steps(
     if skip_deps:
         return []
     steps: List[Step] = []
+    pip_env = pip_environment(root)
     if upgrade_pip:
         steps.append(
             Step(
                 "run",
                 "Actualizar pip",
                 [python, "-m", "pip", "install", "--upgrade", "--no-input", *_PIP_FLAGS, "pip"],
+                env=pip_env,
             )
         )
     requirements = root / "requirements.txt"
@@ -122,6 +147,7 @@ def dependency_steps(
             "run",
             "Instalar dependencias (requirements.txt)",
             [python, "-m", "pip", "install", "--no-input", *_PIP_FLAGS, "-r", str(requirements)],
+            env=pip_env,
         )
     )
     if extras:
@@ -132,13 +158,21 @@ def dependency_steps(
                     "run",
                     "Instalar dependencias adicionales (requirements-extra.txt)",
                     [python, "-m", "pip", "install", "--no-input", *_PIP_FLAGS, "-r", str(extra_requirements)],
+                    env=pip_env,
                 )
             )
         else:
             steps.append(Step("info", "Dependencias adicionales", message="requirements-extra.txt no tiene paquetes activos."))
     for parts in parse_package_specs(extra_packages):
         label = "Instalar extra: " + " ".join(parts)
-        steps.append(Step("run", label[:120], [python, "-m", "pip", "install", "--no-input", *_PIP_FLAGS, *parts]))
+        steps.append(
+            Step(
+                "run",
+                label[:120],
+                [python, "-m", "pip", "install", "--no-input", *_PIP_FLAGS, *parts],
+                env=pip_env,
+            )
+        )
     return steps
 
 
@@ -186,7 +220,7 @@ def _run_plan(ui: ConsoleUI, root: Path, steps: Sequence[Step]) -> None:
             elif step.kind == "warning":
                 ui.warning(step.message)
             elif step.kind == "run" and step.command:
-                ui.run(step.command, cwd=str(root), check=step.check)
+                ui.run(step.command, cwd=str(root), check=step.check, env=step.env)
             else:
                 raise RuntimeError(f"Paso de instalación no reconocido: {step.kind}")
 

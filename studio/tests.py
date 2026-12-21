@@ -2658,6 +2658,7 @@ class ConsoleUISetupTests(StudioTestBase):
         self.assertEqual(len(steps), 2)
         self.assertTrue(any("requirements.txt" in " ".join(step.command or []) for step in steps))
         self.assertTrue(any((step.command or [])[-1:] == ["numpy"] for step in steps))
+        self.assertTrue(all(step.env and "PIP_CACHE_DIR" in step.env for step in steps))
         components = component_steps(python=sys.executable, root=root, component_urls=urls)
         self.assertEqual(len(components), 2)
         self.assertIn("studio_fetch", " ".join(components[0].command or []))
@@ -2688,6 +2689,27 @@ class ConsoleUISetupTests(StudioTestBase):
         ):
             text = (Path(settings.BASE_DIR) / rel).read_text(encoding="utf-8")
             self.assertIn("ConsoleUI", text, rel)
+
+    def test_pip_environment_is_project_local_and_merged(self):
+        from .services.console_ui import ConsoleUI
+        from .services.setup_steps import pip_environment
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = pip_environment(root)
+            for key in ("TEMP", "TMP", "TMPDIR", "PIP_CACHE_DIR"):
+                self.assertIn(key, env)
+                self.assertTrue(Path(env[key]).is_dir(), f"{key} no existe")
+                self.assertTrue(Path(env[key]).is_relative_to(root.resolve()), key)
+            buffer = io.StringIO()
+            ui = ConsoleUI("Entorno", notebook=False, stream=buffer, total=1)
+            with ui.phase("Variables"):
+                ui.run(
+                    [sys.executable, "-c", "import os; print('ENV_OK=' + os.environ.get('STUDIO_TEST_ENV', ''))"],
+                    env={"STUDIO_TEST_ENV": "ok"},
+                    check=True,
+                )
+            self.assertIn("ENV_OK=ok", buffer.getvalue())
 
     def test_cross_platform_direct_entrypoints(self):
         base = Path(settings.BASE_DIR)
