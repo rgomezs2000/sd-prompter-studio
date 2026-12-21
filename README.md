@@ -51,6 +51,20 @@ La versión de desarrollo **0.1.0** ya es ejecutable. Incluye:
 - **CI**: `.github/workflows/ci.yml` ejecuta tests en Ubuntu/Windows, `collectstatic`, `studio_doctor`, `studio_smoke` y `node --check`, más un job Docker (build + arranque + health + `studio_smoke`); la última ejecución verde (Ubuntu, Windows y Docker) está en la pestaña Actions y se actualiza con cada push. `scripts/browser_smoke.py` pasó en Edge y Firefox con los 5 viewports (40 páginas cada uno; Firefox en Windows limita los dos más estrechos a 500 px); el arnés `scripts/accessibility/` añade axe-core multi-motor y NVDA real (ver `docs/DEPLOYMENT.md`).
 - Las pruebas actuales son 242 y cubren ausencia de base de datos/login, render de páginas, compilación, overrides de perfil y de checkpoint, defaults de receta y detección NoobAI (nombre y metadatos SAFETENSORS), planificador de páginas, prompting regional (máscara + modo Matrix con `ADDCOL`/`ADDROW` + Forge Couple Advanced/Mask + región sobre silueta en el editor), body sliders (tags ponderados y frases NL), taxonomía ampliada (categorías/opciones extra con flags `adult`/`extreme`, aviso en SFW y bloqueo de menores con opciones adultas), contenido extremo con descargo adicional versionado (API + persistencia + gate), embarazo en SFW, seguridad de contenido, conversión, importación, catálogo (incluida la paginación server-side), exportación multi-interfaz (workflow ComfyUI determinista con LoRA/embeddings/ControlNet, plantillas hires/regional/regional_mask/img2img/inpaint/upscale y receta SwarmUI), historial de taxonomía (instantáneas, diff y restauración, con límite) y editor estructurado de taxonomía, tokens, NSFW, previsualizaciones adultas, diagnóstico, cola de descargas con pausa/reanudación Range, modo worker de la cola (`studio_queue_worker`, control cross-process y recuperación de trabajos huérfanos), descargas por API de CivitAI/Hugging Face/GitHub/GitLab/Bitbucket/Internet Archive con tokens y puerta de edad, resolución de enlaces compartidos de Drive/Dropbox con confirmación de Drive, guardado/borrado de tokens de proveedor y el campo de token del Hub, recorte guiado de referencia y capas de guía (mapa de bordes Sobel determinista, disponibilidad de profundidad/pose y rechazo claro sin extras), tagger local (etiquetas CSV/JSON/TXT, preprocesado, worker subprocess y disponibilidad), catálogo y perfiles de taggers (`wd14`/`timm_bgr`/`pixai`, umbrales por etiqueta/categoría, separación de ratings, NCHW y conversión timm/PixAI), Tag Core canónico (normalización/alias/kaomoji, ratings separados, dedupe de vocabularios y label sets, merge local+Danbooru, formato por perfil y overrides de checkpoint/proyecto, CLI/APIs/UI y tagger de Referencia), atributos del Tag Core en el editor (catálogo visual/browse, búsqueda, texto libre, selección/reordenar/quitar, guardado y recarga, compilado en tags/NL con dedupe, rechazo de ratings y regla de seguridad), motores de descarga externos (selección auto/aria2c/wget/gdown, gdown para Drive, respaldo al motor interno y cola con herramienta simulada), accesibilidad (nombres accesibles, etiquetas DataTables, contraste, arnés Playwright/axe y Guidepup), proveedores ONNX Runtime (auto/CPU/CUDA/ROCm/OpenVINO/CoreML/NPU (QNN/VitisAI/OpenVINO/CoreML/CANN/RKNPU)/TPU con caída CPU y opciones NPU), analizadores locales de manos (MediaPipe HandLandmarker, 21 landmarks, subprocess) y de anomalías anatómicas (ONNX DINOv3, umbrales documentados, subprocess) integrados en Diagnóstico, integración PhotoSwipe, detección de entorno y exposición local/túnel, `studio_start`/`studio_serve` con vigilante de padre, `studio_secrets` y `studio_fetch`, `studio_update --dry-run`, `requirements-extra.txt`, validez de los cuadernos Colab/Kaggle/Lightning.ai, taxonomía editable, descifrado por imagen (heurística local y adaptador VLM simulado), diagnóstico de entorno, WhiteNoise en modo producción y clonado real de un repositorio Mercurial local.
 
+## Licencia
+
+**Unlicense (dominio público).** Copyright (c) 2026 Roger Gomez.
+
+Roger Gomez dedica al dominio público, en la medida permitida por la ley, **todo el material original del sistema SD Prompter Studio**: código fuente, pruebas, plantillas HTML, CSS, JavaScript, traducciones, documentación, taxonomía integrada, perfiles de modelo, presets de calidad/negativos, prompts de ejemplo, scripts, cuadernos y archivos de instalación, contenedor y despliegue. No se exige atribución ni pago de regalías.
+
+No entran en esa dedicación los componentes de terceros (Django, Bootstrap, jQuery, DataTables, SweetAlert2, PhotoSwipe, Mercurial, ONNX Runtime, MediaPipe, PyTorch, etc.), los pesos/etiquetas de modelos, los datos de Danbooru ni el contenido que cree, descargue o almacene el usuario; cada uno conserva su propia licencia o términos.
+
+- [LICENSE](LICENSE): texto oficial de la Unlicense.
+- [NOTICE.md](NOTICE.md): alcance completo del sistema, exclusiones y marcas.
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): resumen de dependencias y herramientas de terceros.
+
+El software se ofrece «AS IS», sin garantía de ningún tipo. Este resumen es informativo y no constituye asesoría legal.
+
 ## Stack
 
 Python 3.12+, Django 5.2 LTS, plantillas Django, HTML5, Bootstrap 5, CSS3, jQuery 3, AJAX/JSON, SweetAlert2, jQuery DataTables, Pillow, requests, psutil, WhiteNoise y Mercurial (paquete Python). Subversion es opcional mediante el cliente `svn`.
@@ -209,6 +223,9 @@ studio/
   views.py                páginas server-rendered
 docs/BRIEF.md             brief funcional
 docs/IMPLEMENTATION.md    estado y siguientes fases
+LICENSE                   texto oficial de la Unlicense
+NOTICE.md                 alcance completo del sistema y exclusiones
+THIRD_PARTY_NOTICES.md    resumen de licencias de terceros
 ```
 
 ## Seguridad y NSFW
