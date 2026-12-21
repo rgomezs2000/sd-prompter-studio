@@ -183,6 +183,27 @@
     </div>
 
     <div class="studio-card mb-3">
+      <div class="card-header"><i class="bi bi-layout-wtf me-1"></i>{% tr "settings.page_render" %}</div>
+      <div class="card-body">
+        <p class="small text-body-secondary">{% tr "settings.page_render_hint" %}</p>
+        <div class="row g-2">
+          <div class="col-12 col-md-5">
+            <label class="form-label" for="settings-page-render-backend">{% tr "settings.page_render_backend" %}</label>
+            <select class="form-select" id="settings-page-render-backend">
+              <option value="disabled">{% tr "settings.page_render_backend_disabled" %}</option>
+              <option value="a1111">{% tr "settings.page_render_backend_a1111" %}</option>
+            </select>
+          </div>
+          <div class="col-12 col-md-7">
+            <label class="form-label" for="settings-a1111-url">{% tr "settings.a1111_url" %}</label>
+            <input class="form-control" id="settings-a1111-url" type="url" placeholder="http://127.0.0.1:7860/" autocomplete="off">
+          </div>
+        </div>
+        <p class="small text-body-secondary mt-2 mb-0">{% tr "settings.a1111_url_hint" %}</p>
+      </div>
+    </div>
+
+    <div class="studio-card mb-3">
       <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
         <span><i class="bi bi-eye me-1"></i>{% tr "settings.content" %}</span>
         <span class="badge text-bg-secondary" id="nsfw-status-badge">—</span>

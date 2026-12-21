@@ -53,6 +53,7 @@ def ensure_dirs() -> None:
         settings.STUDIO_DIAGNOSTICS_DIR,
         settings.STUDIO_TMP_DIR,
         settings.STUDIO_EXPORT_DIR,
+        settings.STUDIO_PAGE_RENDERS_DIR,
         settings.STUDIO_CONFIG_DIR / "languages",
         settings.STUDIO_ASSETS_DIR / "previews",
         settings.STUDIO_ASSETS_DIR / "references",

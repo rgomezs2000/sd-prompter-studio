@@ -58,6 +58,7 @@ from .services.hub import download_url, provider_list, register_local_path, reso
 from .services.i18n import available_languages
 from .services.importers import extract_image_metadata, import_analysis
 from .services.pages import normalize_pages
+from .services.page_render import list_page_renders, load_page_render, render_page_image
 from .services.parser import estimate_tokens
 from .services.profile_overrides import apply_profile_overrides, normalize_profile_overrides
 from .services.profiles import PROFILE_MAP, interface_list, profile_list
@@ -908,6 +909,81 @@ def api_project_swarmui(request, project_id: str):
         )
     result = send_swarmui_preset(project, compiled, compiled.get("recipe") or {})
     return JsonResponse({"ok": True, **result})
+
+
+@require_POST
+@json_api(("POST",))
+def api_project_page_render(request, project_id: str):
+    """Render one comic page panel-by-panel through the configured A1111/Forge API."""
+    safe_project_id(project_id)
+    project = load_project(project_id)
+    data = parse_json(request)
+    candidate = deepcopy(project)
+    incoming = {
+        key: value
+        for key, value in (data.get("project") if isinstance(data.get("project"), dict) else {}).items()
+        if key in PROJECT_UPDATE_FIELDS
+    }
+    if incoming:
+        _check_project_type(incoming)
+        if "profile_overrides" in incoming:
+            incoming["profile_overrides"] = normalize_profile_overrides(incoming["profile_overrides"])
+        if "pages" in incoming:
+            incoming["pages"] = normalize_pages(incoming["pages"])
+        if "regions" in incoming:
+            incoming["regions"] = normalize_regions(incoming["regions"])
+        if "artists" in incoming:
+            incoming["artists"] = _normalize_artists(incoming["artists"])
+        if "core_attributes" in incoming:
+            incoming["core_attributes"] = normalize_core_attributes(incoming["core_attributes"])
+        candidate.update(incoming)
+        candidate["id"] = project_id
+        if "profile_overrides" in incoming:
+            apply_profile_overrides(
+                PROFILE_MAP.get(candidate.get("profile")) or PROFILE_MAP["sdxl"],
+                candidate["profile_overrides"],
+            )
+    gate = _project_request_gate(candidate, request)
+    if gate:
+        return gate
+    page_id = str(data.get("page_id") or "").strip()
+    result = render_page_image(candidate, page_id, preferences=load_settings())
+    return JsonResponse({"ok": True, "render": result})
+
+
+@require_GET
+@json_api(("GET",))
+def api_project_page_renders(request, project_id: str):
+    safe_project_id(project_id)
+    project = load_project(project_id)
+    gate = _project_request_gate(project, request)
+    if gate:
+        return gate
+    return JsonResponse({"ok": True, "renders": list_page_renders(project_id)})
+
+
+@require_GET
+def api_page_render_image(request, project_id: str, render_id: str):
+    try:
+        safe_project_id(project_id)
+        project = load_project(project_id)
+    except (ValueError, FileNotFoundError):
+        raise Http404("Render no encontrado.")
+    gate = _project_request_gate(project, request)
+    if gate:
+        return gate
+    try:
+        metadata, image_path = load_page_render(project_id, render_id)
+    except FileNotFoundError:
+        raise Http404("Render no encontrado.")
+    download = request.GET.get("download") == "1"
+    filename = f"page-{int(metadata.get('page_index') or 1):02d}.png"
+    return FileResponse(
+        open(image_path, "rb"),
+        content_type="image/png",
+        as_attachment=download,
+        filename=filename,
+    )
 
 
 # ---------------------------------------------------------------------------

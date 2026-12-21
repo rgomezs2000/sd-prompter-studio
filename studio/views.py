@@ -14,6 +14,7 @@ from .services.hardware import hardware_report, low_memory_active, platform_note
 from .services.hub import provider_list
 from .services.i18n import available_languages
 from .services.pages import PAGE_LAYOUTS
+from .services.page_render import page_render_availability
 from .services.profiles import interface_list, profile_list
 from .services.repositories import repository_provider_choices, repository_tool_status
 from .services.reference_analysis import analysis_configured
@@ -71,6 +72,7 @@ def project_detail(request, project_id: str):
         profiles=profile_list(),
         interfaces=interface_list(),
         page_layouts=PAGE_LAYOUTS,
+        page_render=page_render_availability(),
         taxonomy_version=get_taxonomy_version(),
         low_memory_active=low_memory_active(load_settings()),
     )

@@ -103,6 +103,7 @@ STUDIO_REFERENCE_DIR = STUDIO_DATA_DIR / "references"
 STUDIO_DIAGNOSTICS_DIR = STUDIO_DATA_DIR / "diagnostics"
 STUDIO_TMP_DIR = STUDIO_DATA_DIR / "tmp"
 STUDIO_EXPORT_DIR = STUDIO_DATA_DIR / "exports"
+STUDIO_PAGE_RENDERS_DIR = STUDIO_DATA_DIR / "page_renders"
 
 # Upload limits are checked again in code.  Asset files can be large.
 DATA_UPLOAD_MAX_MEMORY_SIZE = int(os.environ.get("STUDIO_UPLOAD_MEMORY_LIMIT", 512 * 1024 * 1024))
@@ -143,6 +144,8 @@ STUDIO_DEFAULT_SETTINGS = {
     "extreme_consent": False,
     "extreme_consent_version": "",
     "swarmui_url": "",
+    "page_render_backend": "disabled",
+    "a1111_url": "",
     "max_download_mb": 0,
     "download_engine": "auto",
     "comfy_extensions_enabled": False,

@@ -52,6 +52,13 @@ urlpatterns = [
     path("api/projects/<str:project_id>/compile/", api_views.api_project_compile, name="api_project_compile"),
     path("api/projects/<str:project_id>/export/", api_views.api_project_export, name="api_project_export"),
     path("api/projects/<str:project_id>/swarmui/", api_views.api_project_swarmui, name="api_project_swarmui"),
+    path("api/projects/<str:project_id>/pages/render/", api_views.api_project_page_render, name="api_project_page_render"),
+    path("api/projects/<str:project_id>/pages/renders/", api_views.api_project_page_renders, name="api_project_page_renders"),
+    path(
+        "api/projects/<str:project_id>/pages/renders/<str:render_id>/image/",
+        api_views.api_page_render_image,
+        name="api_page_render_image",
+    ),
     path("api/convert/", api_views.api_convert, name="api_convert"),
     path("api/prompts/analyze/", api_views.api_prompt_analyze, name="api_prompt_analyze"),
     path("api/import/parse/", api_views.api_import_parse, name="api_import_parse"),

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
@@ -68,6 +69,7 @@ class StudioTestBase(SimpleTestCase):
             STUDIO_DIAGNOSTICS_DIR=root / "diagnostics",
             STUDIO_TMP_DIR=root / "tmp",
             STUDIO_EXPORT_DIR=root / "exports",
+            STUDIO_PAGE_RENDERS_DIR=root / "page_renders",
         )
         cls.override.enable()
         ensure_dirs()
@@ -92,6 +94,7 @@ class StudioTestBase(SimpleTestCase):
             settings.STUDIO_DIAGNOSTICS_DIR,
             settings.STUDIO_TMP_DIR,
             settings.STUDIO_EXPORT_DIR,
+            settings.STUDIO_PAGE_RENDERS_DIR,
         ):
             if path.exists():
                 shutil.rmtree(path)
@@ -633,6 +636,188 @@ class PagePlannerTests(StudioTestBase):
         self.assertEqual(export.json()["code"], "export_blocked")
 
 
+class PageRenderTests(StudioTestBase):
+    def _project_with_pages(self) -> tuple[dict, dict]:
+        return PagePlannerTests._project_with_pages(self)
+
+    def _encode_png(self, color=(200, 30, 30), size=(64, 64)) -> str:
+        buffer = io.BytesIO()
+        Image.new("RGB", size, color).save(buffer, format="PNG")
+        return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+    def test_page_render_settings_availability_and_ui_controls(self):
+        from .services.page_render import page_render_availability
+
+        save_settings({"page_render_backend": "bogus", "a1111_url": "not-a-url"})
+        prefs = load_settings()
+        self.assertEqual(prefs["page_render_backend"], "disabled")
+        self.assertEqual(prefs["a1111_url"], "")
+        project, _ = self._project_with_pages()
+        page = self.client.get(f"/projects/{project['id']}/")
+        self.assertContains(page, 'data-page-render-available="false"')
+        self.assertContains(page, "El render final de páginas está desactivado")
+
+        save_settings({"page_render_backend": "a1111", "a1111_url": "http://127.0.0.1:7860/"})
+        info = page_render_availability()
+        self.assertTrue(info["available"])
+        self.assertEqual(info["backend"], "a1111")
+        page = self.client.get(f"/projects/{project['id']}/")
+        self.assertContains(page, 'data-page-render-available="true"')
+        self.assertContains(page, "El render final de páginas está configurado")
+        settings_page = self.client.get("/settings/")
+        self.assertContains(settings_page, 'id="settings-page-render-backend"')
+        self.assertContains(settings_page, 'id="settings-a1111-url"')
+        project_js = Path(settings.BASE_DIR, "studio", "static", "studio", "project.js").read_text(encoding="utf-8")
+        for marker in ("renderPage", "data-render-page", "pageRender", "pageRenderResultHtml"):
+            self.assertIn(marker, project_js)
+
+    def test_page_render_service_sends_prompts_and_composes_final_png(self):
+        from .services.page_render import load_page_render, render_page_image
+
+        project, _ = self._project_with_pages()
+        response = self.put_json(
+            f"/api/projects/{project['id']}/",
+            {
+                "recipe": {
+                    "checkpoint": "C:\\models\\comic.safetensors",
+                    "sampler": "DPM++ 2M",
+                    "scheduler": "Karras",
+                    "steps": 30,
+                    "cfg": 5.5,
+                    "seed": 1234,
+                    "vae": "Automatic",
+                }
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        saved = response.json()["project"]
+        save_settings({"page_render_backend": "a1111", "a1111_url": "http://127.0.0.1:7860/"})
+        backend_response = Mock(status_code=200)
+        backend_response.json.return_value = {"images": [self._encode_png()]}
+        with patch("studio.services.page_render.requests.post", return_value=backend_response) as fake_post:
+            result = render_page_image(saved, "pg1", preferences=load_settings(), width=600, height=800)
+        self.assertEqual(fake_post.call_count, 2)
+        first_args, first_kwargs = fake_post.call_args_list[0]
+        first_payload = first_kwargs["json"]
+        second_payload = fake_post.call_args_list[1].kwargs["json"]
+        self.assertEqual(first_args[0], "http://127.0.0.1:7860/sdapi/v1/txt2img")
+        self.assertIn("blue hair", first_payload["prompt"])
+        self.assertIn("in a forest", first_payload["prompt"])
+        self.assertNotIn("blue hair", second_payload["prompt"])
+        self.assertIn("a castle", second_payload["prompt"])
+        self.assertEqual(first_payload["steps"], 30)
+        self.assertEqual(first_payload["cfg_scale"], 5.5)
+        self.assertEqual(first_payload["sampler_name"], "DPM++ 2M")
+        self.assertEqual(first_payload["scheduler"], "Karras")
+        self.assertEqual(first_payload["seed"], 1234)
+        self.assertEqual(first_payload["override_settings"]["sd_model_checkpoint"], "comic")
+        self.assertNotIn("sd_vae", first_payload["override_settings"])
+        self.assertEqual(first_payload["width"] % 8, 0)
+        self.assertEqual(first_payload["height"] % 8, 0)
+        self.assertGreaterEqual(min(first_payload["width"], first_payload["height"]), 256)
+        self.assertLessEqual(max(first_payload["width"], first_payload["height"]), 1024)
+        self.assertEqual(result["panel_count"], 2)
+        self.assertIn("/pages/renders/", result["image_url"])
+        metadata, image_path = load_page_render(saved["id"], result["render_id"])
+        self.assertEqual(metadata["page_id"], "pg1")
+        self.assertEqual(len(metadata["panels"]), 2)
+        final_image = Image.open(image_path).convert("RGB")
+        self.assertEqual(final_image.size, (600, 800))
+        self.assertEqual(final_image.getpixel((98, 162)), (200, 30, 30))
+
+    def test_page_render_surfaces_backend_http_error(self):
+        from .services.page_render import render_page_image
+
+        _, project = self._project_with_pages()
+        save_settings({"page_render_backend": "a1111", "a1111_url": "http://127.0.0.1:7860/"})
+        backend_response = Mock(status_code=404)
+        backend_response.text = "missing"
+        with patch("studio.services.page_render.requests.post", return_value=backend_response):
+            with self.assertRaisesRegex(ValueError, "404"):
+                render_page_image(project, "pg1", preferences=load_settings(), width=600, height=800)
+
+    def test_page_render_api_requires_backend_and_serves_image(self):
+        project, _ = self._project_with_pages()
+        disabled = self.post_json(f"/api/projects/{project['id']}/pages/render/", {"page_id": "pg1"})
+        self.assertEqual(disabled.status_code, 400, disabled.content)
+        self.assertIn("render", disabled.json()["error"].lower())
+        save_settings({"page_render_backend": "a1111", "a1111_url": "http://127.0.0.1:7860/"})
+        backend_response = Mock(status_code=200)
+        backend_response.json.return_value = {"images": [self._encode_png()]}
+        with patch("studio.services.page_render.requests.post", return_value=backend_response):
+            response = self.post_json(f"/api/projects/{project['id']}/pages/render/", {"page_id": "pg1"})
+        self.assertEqual(response.status_code, 200, response.content)
+        render = response.json()["render"]
+        fetched = self.client.get(render["image_url"])
+        self.assertEqual(fetched.status_code, 200)
+        self.assertEqual(fetched["Content-Type"], "image/png")
+        image_bytes = b"".join(fetched.streaming_content)
+        self.assertTrue(image_bytes.startswith(b"\x89PNG"))
+        download = self.client.get(render["download_url"])
+        self.assertEqual(download.status_code, 200)
+        self.assertIn("attachment", download["Content-Disposition"])
+        listing = self.client.get(f"/api/projects/{project['id']}/pages/renders/")
+        self.assertEqual(listing.status_code, 200, listing.content)
+        renders = listing.json()["renders"]
+        self.assertEqual(renders[0]["render_id"], render["render_id"])
+        self.assertEqual(renders[0]["image_url"], render["image_url"])
+        missing = self.post_json(f"/api/projects/{project['id']}/pages/render/", {})
+        self.assertEqual(missing.status_code, 400, missing.content)
+
+        from .services.storage import load_project, save_project
+
+        stored = load_project(project["id"])
+        stored["content_mode"] = "nsfw"
+        save_project(stored)
+        gated = self.post_json(f"/api/projects/{project['id']}/pages/render/", {"page_id": "pg1"})
+        self.assertEqual(gated.status_code, 403, gated.content)
+        self.assertEqual(gated.json()["code"], "nsfw_gate_required")
+
+    def test_page_render_api_uses_unsaved_project_candidate(self):
+        from copy import deepcopy
+
+        project, saved = self._project_with_pages()
+        save_settings({"page_render_backend": "a1111", "a1111_url": "http://127.0.0.1:7860/"})
+        pages = deepcopy(saved["pages"])
+        pages[0]["panels"][0]["prompt"] = "unsaved forest marker"
+        backend_response = Mock(status_code=200)
+        backend_response.json.return_value = {"images": [self._encode_png()]}
+        with patch("studio.services.page_render.requests.post", return_value=backend_response) as fake_post:
+            response = self.post_json(
+                f"/api/projects/{project['id']}/pages/render/",
+                {"page_id": "pg1", "project": {"pages": pages}},
+            )
+        self.assertEqual(response.status_code, 200, response.content)
+        first_payload = fake_post.call_args_list[0].kwargs["json"]
+        self.assertIn("unsaved forest marker", first_payload["prompt"])
+        stored = self.client.get(f"/api/projects/{project['id']}/").json()["project"]
+        self.assertEqual(stored["pages"][0]["panels"][0]["prompt"], "in a forest")
+
+    def test_page_render_refuses_blocked_panels_before_calling_backend(self):
+        from .services.page_render import render_page_image
+
+        preferences = {
+            "page_render_backend": "a1111",
+            "a1111_url": "http://127.0.0.1:7860/",
+            "language": "es",
+        }
+        plan = {
+            "pages": [
+                {
+                    "id": "pg1",
+                    "title": "Blocked page",
+                    "panels": [{"index": 1, "compiled": {"blocked": True, "positive": "", "negative": ""}}],
+                }
+            ]
+        }
+        with patch("studio.services.page_render.compile_page_plan", return_value=plan), patch(
+            "studio.services.page_render.requests.post"
+        ) as fake_post:
+            with self.assertRaisesRegex(ValueError, "bloqueados"):
+                render_page_image({"id": "p1"}, "pg1", preferences=preferences)
+        fake_post.assert_not_called()
+
+
 class RegionalPromptingTests(StudioTestBase):
     def _project_with_regions(self) -> tuple[dict, dict]:
         project = self.create_project(title="Regional plan")
@@ -780,6 +965,31 @@ class RegionalPromptingTests(StudioTestBase):
         self.assertEqual(mask_plan["adapter"]["file"], "regions/forge_couple_mask.json")
         self.assertEqual(mask_manifest["regional_prompting"]["adapter"], "regions/forge_couple_mask.json")
         self.assertEqual(mask_manifest["regional_prompting"]["backend"], "forge_couple_mask")
+
+    def test_swarmui_region_backend_export(self):
+        project, saved = self._project_with_regions()
+        saved.setdefault("recipe", {})["regional_backend"] = "swarmui_region"
+        updated = self.put_json(f"/api/projects/{project['id']}/", saved)
+        self.assertEqual(updated.status_code, 200, updated.content)
+        response = self.client.get(f"/api/projects/{project['id']}/export/")
+        self.assertEqual(response.status_code, 200, response.content)
+        archive = zipfile.ZipFile(io.BytesIO(response.content))
+        names = set(archive.namelist())
+        self.assertIn("regions/swarmui_prompt.txt", names)
+        self.assertIn("regions/swarmui_negative.txt", names)
+        prompt = archive.read("regions/swarmui_prompt.txt").decode("utf-8")
+        self.assertIn("<region:0,0,0.5,1,1.2> forest", prompt)
+        self.assertIn("<region:0.5,0,0.5,0.5,1> castle", prompt)
+        self.assertNotIn("(forest:1.2)", prompt)
+        plan = json.loads(archive.read("regions.json"))
+        self.assertEqual(plan["backend"], "swarmui_region")
+        self.assertEqual(plan["adapter"]["file"], "regions/swarmui_prompt.txt")
+        self.assertEqual(plan["adapter"]["type"], "swarmui-region-syntax")
+        self.assertTrue(any("SwarmUI" in warning and "negativos por región" in warning for warning in plan["warnings"]))
+        manifest = json.loads(archive.read("manifest.json"))
+        self.assertEqual(manifest["regional_prompting"]["backend"], "swarmui_region")
+        self.assertEqual(manifest["regional_prompting"]["adapter"], "regions/swarmui_prompt.txt")
+        self.assertEqual(manifest["regional_prompting"]["prompt_file"], "regions/swarmui_prompt.txt")
 
     def test_matrix_layout_clusters_columns_and_rows(self):
         from .services.regions import _matrix_layout, _matrix_prompt

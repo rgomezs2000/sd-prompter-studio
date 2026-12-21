@@ -292,6 +292,20 @@ def build_region_export(project: dict, compiled: dict, recipe: dict | None = Non
     use_base = bool(base_prompt)
     prompt_parts = ([base_prompt] if use_base else []) + region_prompt_texts
     combined_prompt = " BREAK ".join(prompt_parts)
+    swarmui_parts = ([base_prompt] if use_base else []) + [
+        f"<region:{region['x']:.5g},{region['y']:.5g},{region['width']:.5g},{region['height']:.5g},{region['weight']:g}> {prompt}"
+        for region, prompt in zip(regions, region_prompt_plain)
+    ]
+    swarmui_prompt = " ".join(part for part in swarmui_parts if part).strip()
+    swarmui_notes = [
+        "La sintaxis regional de SwarmUI es nativa del parser de prompts; este adaptador es experimental y solo exporta un prompt de handoff (el Studio no ejecuta SwarmUI).",
+        "Pega regions/swarmui_prompt.txt en la caja de prompt de SwarmUI; el prompt global se conserva y cada región usa su caja, fuerza y prompt local.",
+        "Revisa la sintaxis en tu versión de SwarmUI; según su documentación las regiones pequeñas pueden ignorarse.",
+    ]
+    if any(_clean_prompt(region.get("negative")) for region in regions):
+        warnings.append(
+            "La sintaxis regional de SwarmUI no admite negativos por región; regions/swarmui_prompt.txt usa el negativo global."
+        )
     mask_bytes = _region_mask_image(regions, width, height)
     mask_file = "regions/regional_mask.png"
     adapter_file = "regions/a1111_regional_prompter.json"
@@ -587,7 +601,9 @@ def build_region_export(project: dict, compiled: dict, recipe: dict | None = Non
     backend = str(recipe.get("regional_backend") or "regional_prompter").strip().lower()
     if backend == "forge_couple_advanced":
         backend = "forge_couple"
-    if backend not in {"regional_prompter", "forge_couple", "forge_couple_mask"}:
+    if backend == "swarmui":
+        backend = "swarmui_region"
+    if backend not in {"regional_prompter", "forge_couple", "forge_couple_mask", "swarmui_region"}:
         warnings.append(f"Backend regional desconocido '{backend}'; se usa Regional Prompter.")
         backend = "regional_prompter"
     regional_descriptor = plan["adapter"]
@@ -608,10 +624,20 @@ def build_region_export(project: dict, compiled: dict, recipe: dict | None = Non
         "negative_file": "regions/forge_couple_negative.txt",
         "mask_files": sorted(mask_files),
     }
+    swarmui_descriptor = {
+        "file": "regions/swarmui_prompt.txt",
+        "type": "swarmui-region-syntax",
+        "status": "experimental",
+        "prompt_file": "regions/swarmui_prompt.txt",
+        "negative_file": "regions/swarmui_negative.txt",
+        "syntax": "<region:x,y,width,height,strength> prompt",
+        "notes": swarmui_notes,
+    }
     plan["adapters"] = {
         "regional_prompter": regional_descriptor,
         "forge_couple": forge_descriptor,
         "forge_couple_mask": forge_mask_descriptor,
+        "swarmui_region": swarmui_descriptor,
     }
     if backend == "forge_couple":
         plan["adapter"] = forge_descriptor
@@ -619,6 +645,9 @@ def build_region_export(project: dict, compiled: dict, recipe: dict | None = Non
     elif backend == "forge_couple_mask":
         plan["adapter"] = forge_mask_descriptor
         warnings.append("Backend regional seleccionado: Forge Couple (Mask). Usa regions/forge_couple_prompt.txt como prompt principal.")
+    elif backend == "swarmui_region":
+        plan["adapter"] = swarmui_descriptor
+        warnings.append("Backend regional seleccionado: SwarmUI <region:...>. Pega regions/swarmui_prompt.txt en SwarmUI; el negativo global va en regions/swarmui_negative.txt.")
     plan["backend"] = backend
     plan["warnings"] = warnings + reasoning
     files = {
@@ -632,6 +661,8 @@ def build_region_export(project: dict, compiled: dict, recipe: dict | None = Non
         "regions/forge_couple_mask.json": (json.dumps(forge_mask, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
         "regions/forge_couple_prompt.txt": (couple_prompt + "\n").encode("utf-8"),
         "regions/forge_couple_negative.txt": (negative_prompt + "\n").encode("utf-8"),
+        "regions/swarmui_prompt.txt": (swarmui_prompt + "\n").encode("utf-8"),
+        "regions/swarmui_negative.txt": (negative_prompt + "\n").encode("utf-8"),
     }
     files.update(mask_files)
     return {"plan": plan, "adapter": adapter, "matrix_adapter": matrix_adapter, "files": files, "warnings": warnings}
