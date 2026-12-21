@@ -18,7 +18,7 @@
 #            # TPU (Cloud TPU VM): consulta la matriz de la release (TorchTPU o JAX).
 
 # --- Analizadores opcionales de imagen (necesitan 8 GB+ recomendados) ------
-# Tagger local (WD14) en worker separado (`manage.py studio_tagger`):
+# Tagger local (ONNX) en worker separado (`manage.py studio_tagger`):
 # onnxruntime  # CPU; usa onnxruntime-gpu si instalas torch CUDA (ver arriba)
 # onnxruntime-gpu  # variante CUDA para los workers ONNX; Configuración →
 #                  # dispositivo=cuda. No validada en este equipo (solo CPU).
@@ -27,8 +27,23 @@
 # numpy        # se instala con onnxruntime; se lista para claridad
 #   Modelo ONNX: define STUDIO_TAGGER_MODEL o coloca data/config/tagger_model.onnx
 #     (p. ej. SmilingWolf/wd-v1-4-moat-tagger-v2: model.onnx + selected_tags.csv;
-#      el worker detecta NHWC/NCHW y aplica padding blanco + BGR 0-255)
-#   Etiquetas: data/config/tagger_labels.csv (formato WD14 selected_tags.csv) o .json/.txt
+#      el worker detecta NHWC/NCHW y aplica perfil wd14/timm_bgr/pixai)
+#   Catálogo consultable: python manage.py studio_tagger --models
+#   Conversión (solo al preparar ONNX; no la necesita el worker): torch torchvision
+#   timm safetensors onnx huggingface_hub
+#     - SmilingWolf/wd-eva02-large-tagger-v3 y wd-vit-large-tagger-v3:
+#       ONNX oficial (1,26 GB) + selected_tags.csv (10861), perfil wd14.
+#     - ashen-sensored/wd-eva02-tagger-2026-canary: safetensors timm (16473 tags);
+#       script scripts/convert_timm_tagger.py (torch/timm/safetensors/onnx) ->
+#       ONNX 1,25 GB + labels.json, perfil timm_bgr, umbral 0.6094.
+#     - pixai-labs/pixai-tagger-v1.0: el repo oficial no publica ONNX; usar
+#       scripts/prepare_pixai_tagger.py --onnx-repo nocturna/pixai-tagger-v1.0-onnx
+#       (conversión comunitaria FP16 de 982 MB ya validada) -> labels.json con
+#       umbrales por categoría, perfil pixai.
+#   Etiquetas: data/config/tagger_labels.csv (WD14 selected_tags.csv) o .json/.txt;
+#     los .json admiten profile.preprocess (wd14/timm_bgr/pixai), profile.thresholds,
+#     profile.default_threshold y threshold por etiqueta. Los ratings (categoría 9 o
+#     "rating") se devuelven aparte y no se añaden a los tags del prompt.
 # Mapas de profundidad y pose en worker separado (`manage.py studio_guide`):
 # onnxruntime  # mapa de profundidad: modelo ONNX (STUDIO_DEPTH_MODEL o
 #              # data/config/depth_model.onnx) + numpy

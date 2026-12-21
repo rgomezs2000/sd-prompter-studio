@@ -106,6 +106,27 @@ Resultados verificados con una fotografía real y los workers:
   `wd-swinv2-tagger-v3` (467 MB, 10861 etiquetas, NHWC) con el mismo worker; sobre la foto de prueba
   devolvieron `solo` 0.9717, `1girl` 0.9463, `brown_hair` 0.8903 y `1girl` 0.971, `solo` 0.9589,
   `realistic` 0.8799 (~9 s por imagen en CPU).
+- **WD EVA02-Large y ViT-Large v3 (ONNX oficial)**: `SmilingWolf/wd-eva02-large-tagger-v3` y
+  `SmilingWolf/wd-vit-large-tagger-v3` (1,26 GB, 10 861 etiquetas, NHWC 448). Inferencia real en CPU:
+  ~18,5 s y ~19,8 s; `1girl` 0.9874/0.9954, `solo` 0.9361/0.9716, `realistic` 0.9525/0.9412. Las etiquetas
+  de rating (`general` 0.9801/0.7323…) se separan de los tags del prompt.
+- **WD EVA02 tagger 2026 canary**: el repo oficial `ashen-sensored/wd-eva02-tagger-2026-canary` solo publica
+  safetensors timm (1,28 GB, 16 473 tags). `scripts/convert_timm_tagger.py` lo convirtió a ONNX (1,25 GB) y
+  generó `labels.json` con perfil `timm_bgr` y umbral 0,6094; inferencia real ~18,3 s, etiquetas coherentes
+  (`photorealistic` 0.9794, `realistic` 0.9763, `3d` 0.9464…) y ratings aparte.
+- **PixAI Tagger v1.0**: el repo oficial `pixai-labs/pixai-tagger-v1.0` usa código custom de Transformers
+  (486 M parámetros, 30 877 tags, 1008×1008) y no publica ONNX. `scripts/prepare_pixai_tagger.py` tomó el
+  `config.json` oficial para las etiquetas y umbrales por categoría (general 0.17, character 0.27, style
+  0.15, copyright 0.24, meta 0.17, rating 0.41) y se validó con la conversión ONNX comunitaria
+  `nocturna/pixai-tagger-v1.0-onnx` (FP16, 982 MB; requiere indicarla explícitamente). Inferencia real:
+  ~76,3 s en CPU, entrada NCHW 1×3×1008×1008, `photo_(medium)` 0.9905, `off-topic` 0.9494, `solo` 0.9427…
+  y ratings (`rating:g` 0.8609…) aparte. Es una ruta ONNX verificada, no una conversión propia del modelo
+  oficial; el perfil deja constancia de la procedencia.
+- **Perfiles de tagger**: las etiquetas JSON admiten `profile.preprocess` (`wd14`/`timm_bgr`/`pixai`),
+  `profile.thresholds`, `profile.default_threshold` y `threshold` por etiqueta; `studio_tagger --models`
+  muestra el catálogo. El bug de dimensiones NCHW (usaba índices NHWC para alto/ancho) se detectó con el
+  canary y quedó corregido; el timeout del worker pasó a 300 s para modelos grandes. Los ratings de
+  categoría 9/`rating` ya no contaminan los tags que se añaden al prompt.
 - **Profundidad alternativa**: Depth Anything V2 base cuantizado (102 MB, salida 1024×576 en ~23 s) y
   Depth Anything small fp32 (99 MB, ~10 s), ambos mediante `STUDIO_DEPTH_MODEL`.
 - **Pose alternativa**: `pose_landmarker_full.task` (9,4 MB) con MediaPipe Tasks y mapa 1024×576 (~13 s);
@@ -272,8 +293,14 @@ arrancan `studio_start` con túnel (`google.colab.kernel.proxyPort`, `LIGHTNING_
 Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-extra.txt`:
 
 - **Tagger local**: `onnxruntime` + `numpy`, `STUDIO_TAGGER_MODEL` (o `data/config/tagger_model.onnx`) y etiquetas
-  (`STUDIO_TAGGER_LABELS` o `data/config/tagger_labels.csv|.json|.txt`). Prueba: `python manage.py studio_tagger --check`.
-  Usa WD14 ONNX (p. ej. `SmilingWolf/wd-v1-4-moat-tagger-v2`); detecta NHWC/NCHW y preprocesa en BGR 0–255 con padding blanco.
+  (`STUDIO_TAGGER_LABELS` o `data/config/tagger_labels.csv|.json|.txt`). Prueba: `python manage.py studio_tagger --check`;
+  catálogo: `python manage.py studio_tagger --models`. Perfiles de preprocesado `wd14`/`timm_bgr`/`pixai`,
+  detección NHWC/NCHW, ratings separados y umbrales por etiqueta/categoría en etiquetas JSON. Modelos
+  validados: WD14 moat/ViT v1.4/SwinV2 v3, EVA02-Large/ViT-Large v3 ONNX, canary (safetensors→ONNX con
+  `scripts/convert_timm_tagger.py`) y PixAI v1.0 (etiquetas/umbrales oficiales + ONNX comunitario mediante
+  `scripts/prepare_pixai_tagger.py --onnx-repo nocturna/pixai-tagger-v1.0-onnx`). El repo oficial de PixAI
+  no publica ONNX; el perfil generado registra la procedencia. Los scripts de conversión necesitan
+  torch/timm/safetensors/onnx solo al preparar archivos; el worker final solo usa onnxruntime + numpy.
 - **Profundidad**: `onnxruntime` + `numpy` y `STUDIO_DEPTH_MODEL` (o `data/config/depth_model.onnx`);
   Depth Anything V2 small (`onnx-community/depth-anything-v2-small`, `onnx/model_quantized.onnx`).
 - **Pose**: `mediapipe` + `numpy` y, para MediaPipe Tasks (MediaPipe 1.5+), `.task` en
@@ -297,9 +324,10 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
   licencia DINOv3 del repositorio de origen antes de redistribuir pesos.
 - Comprueba la disponibilidad: `python manage.py studio_guide --check`, `studio_hands --check`,
   `studio_anatomy --check` y `studio_doctor --json`.
-- **Validado aquí con extras y modelos reales** (WD14 moat, WD14 ViT v1.4 y SwinV2 v3, Depth Anything
-  V2 small/base, MediaPipe 1.5 Tasks PoseLandmarker lite/full, HandLandmarker, el ONNX DINOv3 de anomalías y
-  MediaPipe legacy 0.10.21) y con modelos sintéticos; revalida con los modelos/versiones de tu host.
+- **Validado aquí con extras y modelos reales** (WD14 moat, WD14 ViT v1.4 y SwinV2 v3, EVA02-Large/ViT-Large v3
+  ONNX, EVA02 canary 2026, PixAI Tagger v1.0 con ONNX comunitario, Depth Anything V2 small/base, MediaPipe 1.5
+  Tasks PoseLandmarker lite/full, HandLandmarker, el ONNX DINOv3 de anomalías y MediaPipe legacy 0.10.21) y con
+  modelos sintéticos; revalida con los modelos/versiones de tu host.
 
 ## 7. Checklist de publicación
 
@@ -317,11 +345,12 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
       comprobar `studio_doctor --json → download_tools` y que las herramientas estén en `PATH` o en
       `STUDIO_ARIA2C_BIN`/`STUDIO_WGET_BIN`/`STUDIO_GDOWN_BIN` (validado aquí con aria2c 1.37.0, wget 1.25.0 y gdown 7.0.0).
 - [ ] Licencias y términos de proveedores revisados; tokens revocados si se compartieron.
-- [ ] Analizadores: `studio_tagger --check`, `studio_guide --check`, `studio_hands --check` y
-      `studio_anatomy --check` disponibles con los modelos/versiones reales del host (validado aquí con WD14
-      moat/ViT v1.4/SwinV2 v3, Depth Anything V2 small/base, MediaPipe 1.5 Tasks lite/full, MediaPipe legacy
-      0.10.21, HandLandmarker y el ONNX DINOv3 de anomalías); revisa `studio_doctor --json → onnxruntime`
-      para el dispositivo/proveedor.
+- [ ] Analizadores: `studio_tagger --check`, `studio_tagger --models`, `studio_guide --check`,
+      `studio_hands --check` y `studio_anatomy --check` disponibles con los modelos/versiones reales del host
+      (validado aquí con WD14 moat/ViT v1.4/SwinV2 v3, EVA02-Large/ViT-Large v3, EVA02 canary 2026, PixAI
+      v1.0, Depth Anything V2 small/base, MediaPipe 1.5 Tasks lite/full, MediaPipe legacy 0.10.21,
+      HandLandmarker y el ONNX DINOv3 de anomalías); revisa `studio_doctor --json → onnxruntime` para el
+      dispositivo/proveedor.
 - [ ] `python scripts/browser_smoke.py --base-url … --project-id … --viewports all` en verde en Edge y
       Firefox; Safari real solo en macOS. Opcional: `scripts/accessibility/` (`a11y-smoke.mjs` y
       `npm run screen-reader` en una sesión de escritorio desbloqueada).
@@ -346,6 +375,11 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
 - **Aceleración**: GPU DirectML real se probó con `onnxruntime-directml` en la iGPU Intel UHD (tagger y
   profundidad funcionales, más lentos que CPU); CUDA/ROCm/OpenVINO/CoreML y **TPU real** no se han validado
   porque este host no tiene ese hardware. La matriz de hardware sigue tratando TPU como destino remoto.
+- **Tagger PixAI**: la ruta validada usa la conversión ONNX comunitaria de `nocturna` (FP16) junto al config
+  oficial para etiquetas/umbrales; no se ejecutó el checkpoint oficial con `trust_remote_code` (1,95 GB,
+  poca RAM libre) ni se reprodujo esa conversión FP16 desde cero. El perfil generado registra la procedencia.
+- **Canary EVA02 2026**: la model card publica un umbral global P=R 0,6094, no umbrales por etiqueta; se usó
+  ese umbral por defecto. La conversión timm→ONNX es propia (`scripts/convert_timm_tagger.py`).
 - Anatomía: el tagger DINOv3 (ONNX) está validado con una muestra defectuosa y comparado con PyTorch, pero
   no se ha ejecutado en GPU/TPU ni se ha validado el pase de recorte de rostro de la model card o un conjunto
   amplio de imágenes; sus etiquetas son indicios y pueden aparecer falsos positivos/negativos. Manos/anatomía

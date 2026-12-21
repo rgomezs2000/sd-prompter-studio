@@ -4888,6 +4888,37 @@ class TaggerBackendTests(StudioTestBase):
         self.assertTrue(available["available"])
         self.assertEqual(available["reason"], "")
 
+    def test_availability_rejects_unknown_preprocess_profile(self):
+        from .services import tagger
+
+        self._install_fake_model()
+        labels_path = Path(settings.STUDIO_CONFIG_DIR) / "tagger_labels.json"
+        labels_path.write_text(
+            json.dumps({"profile": {"preprocess": "unknown"}, "labels": [{"name": "smile"}]}),
+            encoding="utf-8",
+        )
+        with patch("studio.services.tagger._onnx_available", return_value=True):
+            availability = tagger.tagger_availability()
+        self.assertFalse(availability["available"])
+        self.assertIn("preprocesado", availability["reason"])
+
+    def test_analyze_tags_omits_threshold_to_use_worker_profile(self):
+        from .services import tagger
+
+        self._install_fake_model()
+        with patch("studio.services.tagger._onnx_available", return_value=True), patch(
+            "studio.services.tagger.subprocess.run"
+        ) as fake_run:
+            fake_run.return_value = Mock(
+                returncode=0,
+                stdout='{"tags": ["smile"], "details": []}',
+                stderr="",
+            )
+            tagger.analyze_tags(b"image")
+        command = fake_run.call_args.args[0]
+        self.assertNotIn("--threshold", command)
+        self.assertEqual(command[command.index("--limit") + 1], "50")
+
     def test_analyze_tags_runs_worker_subprocess(self):
         from .services import tagger
 
@@ -4921,7 +4952,7 @@ class TaggerBackendTests(StudioTestBase):
             with self.assertRaises(ValueError) as context:
                 tagger.analyze_tags(b"image")
             self.assertIn("Falta el modelo", str(context.exception))
-            fake_run.side_effect = subprocess.TimeoutExpired(cmd="studio_tagger", timeout=180)
+            fake_run.side_effect = subprocess.TimeoutExpired(cmd="studio_tagger", timeout=300)
             with self.assertRaises(ValueError) as timeout_context:
                 tagger.analyze_tags(b"image")
             self.assertIn("demasiado", str(timeout_context.exception))
@@ -4972,6 +5003,229 @@ class TaggerBackendTests(StudioTestBase):
         self.assertEqual(result["tags"], ["smile"])
         self.assertEqual(result["details"][0]["score"], 0.9)
         self.assertEqual(result["labels"], 2)
+
+    def test_label_profile_and_category_metadata(self):
+        from .services.tagger import load_label_profile, load_labels
+
+        base = Path(settings.STUDIO_CONFIG_DIR)
+        labels_path = base / "profile_labels.json"
+        labels_path.write_text(
+            json.dumps(
+                {
+                    "profile": {"preprocess": "pixai", "thresholds": {"general": 0.2}, "default_threshold": 0.4},
+                    "labels": [
+                        {"name": "cat", "category": "general"},
+                        {"name": "general", "category": "9"},
+                        {"name": "style", "category": "style", "threshold": 0.1},
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        labels = load_labels(labels_path)
+        self.assertEqual(labels[0]["category_label"], "general")
+        self.assertEqual(labels[1]["category_label"], "rating")
+        self.assertEqual(labels[2]["threshold"], 0.1)
+        profile = load_label_profile(labels_path)
+        self.assertEqual(profile["preprocess"], "pixai")
+        self.assertEqual(profile["thresholds"], {"general": 0.2})
+        self.assertEqual(profile["default_threshold"], 0.4)
+        bad = base / "bad_profile.json"
+        bad.write_text(json.dumps({"profile": {"preprocess": "unknown"}, "labels": ["smile"]}), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            load_label_profile(bad)
+
+    def test_tagger_input_values_profiles(self):
+        from .services.tagger import tagger_input_values
+
+        buffer = io.BytesIO()
+        Image.new("RGB", (4, 4), (255, 0, 0)).save(buffer, format="PNG")
+        timm = tagger_input_values(buffer.getvalue(), size=8, preprocess="timm_bgr")
+        self.assertEqual(len(timm), 8 * 8 * 3)
+        self.assertEqual(timm[:3], [-1.0, -1.0, 1.0])
+        buffer = io.BytesIO()
+        Image.new("RGB", (8, 4), (255, 0, 0)).save(buffer, format="PNG")
+        pixai = tagger_input_values(buffer.getvalue(), size=8, preprocess="pixai")
+        self.assertEqual(len(pixai), 8 * 8 * 3)
+        self.assertEqual(pixai[:3], [-1.0, -1.0, -1.0])
+        self.assertEqual(pixai[(2 * 8) * 3 : (2 * 8) * 3 + 3], [1.0, -1.0, -1.0])
+        with self.assertRaises(ValueError):
+            tagger_input_values(buffer.getvalue(), size=8, preprocess="desconocido")
+
+    def test_run_onnx_inference_uses_profile_thresholds_and_excludes_ratings(self):
+        from .services import tagger
+
+        self._install_fake_model()
+        buffer = io.BytesIO()
+        Image.new("RGB", (4, 4), (128, 128, 128)).save(buffer, format="PNG")
+        labels_path = Path(settings.STUDIO_CONFIG_DIR) / "tagger_labels.json"
+        labels_path.write_text(
+            json.dumps(
+                {
+                    "profile": {"preprocess": "pixai", "thresholds": {"general": 0.2}},
+                    "labels": [
+                        {"name": "general", "category": "9"},
+                        {"name": "cat", "category": "general"},
+                        {"name": "dog", "category": "general", "threshold": 0.8},
+                        {"name": "style", "category": "style"},
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+        class FakeArray:
+            def __init__(self, data):
+                self._data = list(data)
+                self.size = len(self._data)
+
+            def reshape(self, *shape):
+                return self
+
+            def __len__(self):
+                return len(self._data)
+
+            def __getitem__(self, index):
+                return self._data[index]
+
+        class FakeNumpy:
+            float32 = float
+
+            def asarray(self, value, dtype=None):
+                return FakeArray(value)
+
+        class FakeSession:
+            def __init__(self, path, providers=None):
+                self.path = path
+
+            def get_inputs(self):
+                return [Mock(name="pixels")]
+
+            def run(self, output_names, feed):
+                return [[0.95, 0.6, 0.7, 0.4]]
+
+            def get_providers(self):
+                return ["CPUExecutionProvider"]
+
+        fake_ort = types.SimpleNamespace(InferenceSession=FakeSession)
+        with patch("studio.services.tagger._onnx_available", return_value=True), patch(
+            "studio.services.tagger._labels_path", return_value=labels_path
+        ), patch.dict(sys.modules, {"numpy": FakeNumpy(), "onnxruntime": fake_ort}):
+            result = tagger.run_onnx_inference(buffer.getvalue(), limit=10)
+        self.assertEqual(result["tags"], ["cat", "style"])
+        self.assertEqual(result["ratings"][0]["name"], "general")
+        self.assertEqual(result["threshold_mode"], "profile")
+        self.assertEqual(result["preprocess"], "pixai")
+        self.assertEqual(result["details"][0]["threshold"], 0.2)
+        self.assertNotIn("general", result["tags"])
+
+    def test_run_onnx_inference_reads_nchw_spatial_dimensions(self):
+        from .services import tagger
+
+        self._install_fake_model()
+        buffer = io.BytesIO()
+        Image.new("RGB", (4, 4), (128, 128, 128)).save(buffer, format="PNG")
+
+        class FakeArray:
+            def __init__(self, data):
+                self._data = list(data)
+                self.size = len(self._data)
+
+            def reshape(self, *shape):
+                return self
+
+            def transpose(self, *axes):
+                return self
+
+            def __getitem__(self, index):
+                return self._data[index]
+
+        class FakeNumpy:
+            float32 = float
+
+            def asarray(self, value, dtype=None):
+                return FakeArray(value)
+
+        class FakeSession:
+            def __init__(self, path, providers=None):
+                self.path = path
+
+            def get_inputs(self):
+                return [Mock(name="pixels", shape=[1, 3, 16, 16])]
+
+            def run(self, output_names, feed):
+                return [[0.9, 0.2]]
+
+            def get_providers(self):
+                return ["CPUExecutionProvider"]
+
+        fake_ort = types.SimpleNamespace(InferenceSession=FakeSession)
+        with patch("studio.services.tagger._onnx_available", return_value=True), patch.dict(
+            sys.modules, {"numpy": FakeNumpy(), "onnxruntime": fake_ort}
+        ):
+            result = tagger.run_onnx_inference(buffer.getvalue(), threshold=0.5)
+        self.assertEqual(result["tags"], ["smile"])
+        self.assertEqual(result["input_layout"], "NCHW")
+
+    def test_script_label_builders(self):
+        import importlib.util
+
+        def load_script(name: str):
+            path = Path(settings.BASE_DIR) / "scripts" / name
+            spec = importlib.util.spec_from_file_location(f"studio_script_{path.stem}", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+
+        pixai = load_script("prepare_pixai_tagger.py")
+        labels = pixai.build_labels(
+            {
+                "tags": ["solo", "1girl", "rating:g", "rating:s"],
+                "tags_split": [["general", 2], ["rating", 2]],
+                "category_best_threshold": {"general": 0.17, "rating": 0.41},
+            }
+        )
+        self.assertEqual([item["name"] for item in labels], ["solo", "1girl", "rating:g", "rating:s"])
+        self.assertEqual([item["category"] for item in labels], ["general", "general", "rating", "rating"])
+        self.assertEqual(labels[0]["threshold"], 0.17)
+        self.assertEqual(labels[2]["threshold"], 0.41)
+        with self.assertRaises(ValueError):
+            pixai.build_labels({"tags": ["a"], "tags_split": [["general", 2]]})
+
+        timm_script = load_script("convert_timm_tagger.py")
+        base = Path(settings.STUDIO_CONFIG_DIR)
+        csv_path = base / "conversion_tags.csv"
+        csv_path.write_text("tag_id,name,category,count\n1,smile,0,10\n2,solo,0,8\n3,general,9,7\n", encoding="utf-8")
+        converted = timm_script.read_labels(csv_path)
+        self.assertEqual([item["name"] for item in converted], ["smile", "solo", "general"])
+        self.assertEqual(converted[2]["category_label"], "rating")
+
+    def test_studio_tagger_models_command_lists_requested_repos(self):
+        from io import StringIO
+
+        output = StringIO()
+        call_command("studio_tagger", "--models", stdout=output)
+        payload = json.loads(output.getvalue())
+        self.assertTrue(payload["ok"])
+        repos = {item["repo"] for item in payload["models"]}
+        self.assertIn("SmilingWolf/wd-eva02-large-tagger-v3", repos)
+        self.assertIn("SmilingWolf/wd-vit-large-tagger-v3", repos)
+        self.assertIn("ashen-sensored/wd-eva02-tagger-2026-canary", repos)
+        self.assertIn("pixai-labs/pixai-tagger-v1.0", repos)
+        by_repo = {item["repo"]: item for item in payload["models"]}
+        for repo in (
+            "SmilingWolf/wd-eva02-large-tagger-v3",
+            "SmilingWolf/wd-vit-large-tagger-v3",
+            "ashen-sensored/wd-eva02-tagger-2026-canary",
+            "pixai-labs/pixai-tagger-v1.0",
+        ):
+            self.assertTrue(by_repo[repo]["validated"], repo)
+        self.assertEqual(by_repo["ashen-sensored/wd-eva02-tagger-2026-canary"]["preprocess"], "timm_bgr")
+        self.assertEqual(by_repo["pixai-labs/pixai-tagger-v1.0"]["preprocess"], "pixai")
+        self.assertIn("wd14", payload["preprocess_profiles"])
+        self.assertIn("pixai", payload["preprocess_profiles"])
 
     def test_studio_tagger_check_command(self):
         from io import StringIO
