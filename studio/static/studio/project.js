@@ -32,6 +32,19 @@
   };
 
   var tagBankProfileInfo = null;
+  var coreAttributeCategory = "general";
+  var coreAttributeResults = [];
+  var coreAttributeRequestSeq = 0;
+
+  function tagCoreProfileParams() {
+    var params = [
+      "profile=" + encodeURIComponent(state.project.profile || ""),
+      "project=" + encodeURIComponent(state.project.id || "")
+    ];
+    var overrides = tagBankOverridesParam();
+    if (overrides) params.push(overrides.replace(/^&/, ""));
+    return params.join("&");
+  }
 
   function tagBankOverridesParam() {
     var source = state.project.profile_overrides || {};
@@ -2057,6 +2070,7 @@
       raw_positive: state.project.raw_positive,
       raw_negative: state.project.raw_negative,
       negative: state.project.negative,
+      core_attributes: state.project.core_attributes || [],
       weights: state.project.weights,
       profile_overrides: collectProfileOverrides(),
       pages: state.project.pages || [],
@@ -2588,12 +2602,9 @@
     var box = document.getElementById("tag-bank-status");
     if (!box) return;
     try {
-      var profile = state.project.profile || "";
-      var project = state.project.id || "";
-      var overrides = tagBankOverridesParam();
       var data = await window.Studio.apiFetch(
         "GET",
-        window.STUDIO.urls.tagCoreStatus + "?profile=" + encodeURIComponent(profile) + "&project=" + encodeURIComponent(project) + overrides
+        window.STUDIO.urls.tagCoreStatus + "?" + tagCoreProfileParams()
       );
       applyTagBankProfileInfo(data.profile);
       var remoteConfigured = Boolean(data.remote && data.remote.configured);
@@ -2700,10 +2711,7 @@
     container.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>' + ESC(T("common.loading", "Loading…"));
     try {
       var categoryValue = category ? category.value : "general";
-      var profile = state.project.profile || "";
-      var project = state.project.id || "";
-      var overrides = tagBankOverridesParam();
-      var url = window.STUDIO.urls.tagCoreSearch + "?q=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(categoryValue) + "&limit=25&profile=" + encodeURIComponent(profile) + "&project=" + encodeURIComponent(project) + overrides;
+      var url = window.STUDIO.urls.tagCoreSearch + "?q=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(categoryValue) + "&limit=25&" + tagCoreProfileParams();
       var data = await window.Studio.apiFetch("GET", url);
       applyTagBankProfileInfo(data.profile);
       if (data.remote && data.remote.error) {
@@ -2751,6 +2759,414 @@
         searchTagBank();
       }
     });
+  }
+
+  // ---------------------------------------------------------------------
+  // Tag Core attributes (editor "Atributos" tab)
+  // ---------------------------------------------------------------------
+
+  function coreAttributeLabelFromKey(key) {
+    return String(key || "").replace(/_/g, " ");
+  }
+
+  function coreAttributeNormalizedText(text) {
+    return String(text || "").trim().toLowerCase().replace(/_/g, " ").replace(/\s+/g, " ");
+  }
+
+  function coreAttributeFormatCount(value) {
+    var number = Number(value) || 0;
+    if (number >= 1000000) return (number / 1000000).toFixed(1).replace(/\.0$/, "") + "M";
+    if (number >= 1000) return (number / 1000).toFixed(1).replace(/\.0$/, "") + "K";
+    return String(number);
+  }
+
+  function normalizeCoreAttributesState() {
+    if (!Array.isArray(state.project.core_attributes)) state.project.core_attributes = [];
+    var seen = {};
+    var normalized = [];
+    state.project.core_attributes.forEach(function (item) {
+      if (!item || typeof item !== "object") return;
+      var key = String(item.key || "").trim();
+      var text = String(item.text || "").trim();
+      if (key) {
+        var category = String(item.category || item.category_name || "general").trim().toLowerCase() || "general";
+        var label = String(item.label || coreAttributeLabelFromKey(key)).trim();
+        var identity = "key:" + key;
+        if (seen[identity]) return;
+        seen[identity] = true;
+        normalized.push({ key: key, category: category, label: label });
+      } else if (text) {
+        text = text.replace(/\s+/g, " ");
+        var customId = "text:" + coreAttributeNormalizedText(text);
+        if (seen[customId]) return;
+        seen[customId] = true;
+        normalized.push({ text: text, label: String(item.label || text).trim(), custom: true });
+      }
+    });
+    state.project.core_attributes = normalized.slice(0, 80);
+  }
+
+  function coreAttributeCategoryLabel(category) {
+    return T("project.tag_cat_" + category, category || "general");
+  }
+
+  function coreAttributeTone(item) {
+    return item.key ? "core-attr-tone-" + String(item.category || "general") : "core-attr-tone-custom";
+  }
+
+  function coreAttributeLabel(item) {
+    if (item.key) return String(item.label || coreAttributeLabelFromKey(item.key));
+    return String(item.label || item.text || "");
+  }
+
+  function coreAttributeCategoryText(item) {
+    return item.key ? coreAttributeCategoryLabel(item.category) : T("project.core_attributes_custom_badge", "Text");
+  }
+
+  function renderCoreAttributesSelected() {
+    var container = document.getElementById("core-attributes-selected");
+    if (!container) return;
+    var attributes = state.project.core_attributes || [];
+    var countBadge = document.getElementById("core-attributes-count");
+    if (countBadge) {
+      countBadge.textContent = T("project.core_attributes_count", "{count} / {max}")
+        .replace("{count}", String(attributes.length))
+        .replace("{max}", "80");
+    }
+    var clearButton = document.getElementById("core-attributes-clear");
+    if (clearButton) clearButton.disabled = attributes.length === 0;
+    if (!attributes.length) {
+      container.innerHTML = '<span class="text-body-secondary small">' + ESC(T("project.core_attributes_selected_empty", "No attributes selected yet.")) + "</span>";
+      return;
+    }
+    var moveUp = T("project.core_attributes_move_up", "Move up");
+    var moveDown = T("project.core_attributes_move_down", "Move down");
+    var removeLabel = T("project.core_attributes_remove", "Remove");
+    container.innerHTML = attributes.map(function (item, index) {
+      var label = coreAttributeLabel(item);
+      var disabledUp = index === 0 ? " disabled" : "";
+      var disabledDown = index === attributes.length - 1 ? " disabled" : "";
+      return '<div class="core-attribute-chip ' + ESC(coreAttributeTone(item)) + '">' +
+        '<span class="core-attribute-chip-dot" aria-hidden="true"></span>' +
+        '<span class="core-attribute-chip-label">' + ESC(label) + "</span>" +
+        '<span class="core-attribute-chip-category">' + ESC(coreAttributeCategoryText(item)) + "</span>" +
+        '<span class="core-attribute-chip-actions">' +
+        '<button type="button" class="btn btn-sm btn-outline-secondary" data-core-attribute-action="up" data-core-attribute-index="' + index + '" aria-label="' + ESC(moveUp + ": " + label) + '" title="' + ESC(moveUp) + '"' + disabledUp + '><i class="bi bi-arrow-up" aria-hidden="true"></i></button>' +
+        '<button type="button" class="btn btn-sm btn-outline-secondary" data-core-attribute-action="down" data-core-attribute-index="' + index + '" aria-label="' + ESC(moveDown + ": " + label) + '" title="' + ESC(moveDown) + '"' + disabledDown + '><i class="bi bi-arrow-down" aria-hidden="true"></i></button>' +
+        '<button type="button" class="btn btn-sm btn-outline-danger" data-core-attribute-action="remove" data-core-attribute-index="' + index + '" aria-label="' + ESC(removeLabel + ": " + label) + '" title="' + ESC(removeLabel) + '"><i class="bi bi-x-lg" aria-hidden="true"></i></button>' +
+        "</span></div>";
+    }).join("");
+  }
+
+  function coreAttributeSelectedKeySet() {
+    var map = {};
+    (state.project.core_attributes || []).forEach(function (item) {
+      if (item.key) map[item.key] = true;
+    });
+    return map;
+  }
+
+  function renderCoreAttributeResults(tags) {
+    var container = document.getElementById("core-attributes-results");
+    if (!container) return;
+    if (!tags.length) {
+      container.innerHTML = '<div class="text-body-secondary small">' + ESC(T("project.core_attributes_empty", "No local attributes here. Type to search.")) + "</div>";
+      return;
+    }
+    var selected = coreAttributeSelectedKeySet();
+    container.innerHTML = tags.map(function (tag, index) {
+      var key = String(tag.key || tag.name || "");
+      var label = String(tag.display || tag.name || key);
+      var category = String(tag.category_name || "general");
+      var prompt = String(tag.prompt || "");
+      var isSelected = Boolean(selected[key]);
+      var metaParts = [coreAttributeCategoryLabel(category)];
+      if (tag.source_summary) metaParts.push(String(tag.source_summary));
+      if (Number(tag.count) > 0) metaParts.push(coreAttributeFormatCount(tag.count));
+      return '<button type="button" class="core-attribute-card ' + ESC(coreAttributeTone({ key: key, category: category })) + (isSelected ? " selected" : "") + '" data-core-attribute-result="' + index + '" aria-pressed="' + (isSelected ? "true" : "false") + '">' +
+        '<span class="core-attribute-card-top"><span class="core-attribute-dot" aria-hidden="true"></span><span class="core-attribute-name">' + ESC(label) + '</span><span class="core-attribute-check" aria-hidden="true"><i class="bi bi-check2"></i></span></span>' +
+        '<span class="core-attribute-prompt">' + ESC(prompt) + "</span>" +
+        '<span class="core-attribute-meta">' + ESC(metaParts.join(" · ")) + "</span>" +
+        "</button>";
+    }).join("");
+  }
+
+  function setCoreAttributeSummary(text) {
+    var el = document.getElementById("core-attributes-result-summary");
+    if (el) el.textContent = text || "";
+  }
+
+  function syncCoreAttributeResultCards() {
+    var selected = coreAttributeSelectedKeySet();
+    document.querySelectorAll("#core-attributes-results [data-core-attribute-result]").forEach(function (card) {
+      var index = Number(card.getAttribute("data-core-attribute-result"));
+      var tag = coreAttributeResults[index];
+      var isSelected = Boolean(tag && selected[String(tag.key || tag.name || "")]);
+      card.classList.toggle("selected", isSelected);
+      card.setAttribute("aria-pressed", isSelected ? "true" : "false");
+    });
+  }
+
+  function focusCoreAttributeAction(index, preferred) {
+    var order = preferred === "up" ? ["up", "down", "remove"] : preferred === "down" ? ["down", "up", "remove"] : ["remove", "down", "up"];
+    for (var i = 0; i < order.length; i += 1) {
+      var button = document.querySelector(
+        '#core-attributes-selected [data-core-attribute-action="' + order[i] + '"][data-core-attribute-index="' + index + '"]'
+      );
+      if (button && !button.disabled) {
+        button.focus();
+        return;
+      }
+    }
+    var customInput = document.getElementById("core-attributes-custom-input");
+    if (customInput) customInput.focus();
+  }
+
+  function refreshCoreAttributes() {
+    var input = document.getElementById("core-attributes-search");
+    var container = document.getElementById("core-attributes-results");
+    if (!input || !container) return;
+    var query = String(input.value || "").trim();
+    var sequence = ++coreAttributeRequestSeq;
+    if (query.length === 1) {
+      container.innerHTML = '<div class="text-body-secondary small">' + ESC(T("project.core_attributes_min_query", "Type at least 2 characters; leave empty to browse.")) + "</div>";
+      setCoreAttributeSummary("");
+      return;
+    }
+    container.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>' + ESC(T("common.loading", "Loading…"));
+    setCoreAttributeSummary(T("common.loading", "Loading…"));
+    var useSearch = query.length >= 2;
+    var url = useSearch
+      ? window.STUDIO.urls.tagCoreSearch + "?q=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(coreAttributeCategory) + "&limit=24&" + tagCoreProfileParams()
+      : window.STUDIO.urls.tagCoreBrowse + "?category=" + encodeURIComponent(coreAttributeCategory) + "&limit=24&" + tagCoreProfileParams();
+    window.Studio.apiFetch("GET", url).then(function (data) {
+      if (sequence !== coreAttributeRequestSeq) return;
+      coreAttributeResults = data.tags || [];
+      renderCoreAttributeResults(coreAttributeResults);
+      if (useSearch) {
+        setCoreAttributeSummary(T("project.core_attributes_search_summary", "{count} results").replace("{count}", String(coreAttributeResults.length)));
+      } else {
+        var total = data.local && typeof data.local.category_tag_count === "number" ? data.local.category_tag_count : coreAttributeResults.length;
+        setCoreAttributeSummary(
+          T("project.core_attributes_browse_summary", "Showing {shown} of {total} local attributes. Type to search Danbooru too.")
+            .replace("{shown}", String(coreAttributeResults.length))
+            .replace("{total}", Number(total).toLocaleString())
+        );
+      }
+      if (data.remote && data.remote.error) window.Studio.toast("warning", data.remote.error);
+    }).catch(function (error) {
+      if (sequence !== coreAttributeRequestSeq) return;
+      coreAttributeResults = [];
+      container.innerHTML = '<div class="alert alert-danger py-2 mb-0">' + ESC(error.message) + "</div>";
+      setCoreAttributeSummary("");
+    });
+  }
+
+  function toggleCoreAttributeFromResult(tag) {
+    if (!tag) return;
+    var key = String(tag.key || tag.name || "").trim();
+    if (!key) return;
+    if (!Array.isArray(state.project.core_attributes)) state.project.core_attributes = [];
+    var attributes = state.project.core_attributes;
+    var existing = -1;
+    for (var i = 0; i < attributes.length; i += 1) {
+      if (attributes[i] && attributes[i].key === key) { existing = i; break; }
+    }
+    if (existing !== -1) {
+      attributes.splice(existing, 1);
+      markDirty();
+      renderCoreAttributesSelected();
+      syncCoreAttributeResultCards();
+      return;
+    }
+    if (attributes.length >= 80) {
+      window.Studio.toast("warning", T("project.core_attributes_limit", "You can save up to 80 attributes."));
+      return;
+    }
+    var label = String(tag.display || tag.name || key);
+    var normalizedLabel = coreAttributeNormalizedText(label);
+    var duplicate = attributes.some(function (item) {
+      return coreAttributeNormalizedText(coreAttributeLabel(item)) === normalizedLabel;
+    });
+    if (duplicate) {
+      window.Studio.toast("warning", T("project.core_attributes_duplicate", "That attribute is already selected."));
+      return;
+    }
+    attributes.push({
+      key: key,
+      category: String(tag.category_name || "general"),
+      label: label
+    });
+    markDirty();
+    renderCoreAttributesSelected();
+    syncCoreAttributeResultCards();
+  }
+
+  function moveCoreAttribute(index, delta) {
+    var attributes = state.project.core_attributes || [];
+    var target = index + delta;
+    if (index < 0 || index >= attributes.length || target < 0 || target >= attributes.length) return;
+    var item = attributes.splice(index, 1)[0];
+    attributes.splice(target, 0, item);
+    markDirty();
+    renderCoreAttributesSelected();
+  }
+
+  function removeCoreAttribute(index) {
+    var attributes = state.project.core_attributes || [];
+    if (index < 0 || index >= attributes.length) return;
+    attributes.splice(index, 1);
+    markDirty();
+    renderCoreAttributesSelected();
+    syncCoreAttributeResultCards();
+  }
+
+  function addCustomCoreAttribute() {
+    var input = document.getElementById("core-attributes-custom-input");
+    if (!input) return;
+    var text = String(input.value || "").trim().replace(/\s+/g, " ");
+    if (!text) {
+      window.Studio.toast("warning", T("project.core_attributes_custom_empty", "Write a free-text attribute first."));
+      input.focus();
+      return;
+    }
+    if (text.length > 240) {
+      window.Studio.toast("warning", T("project.core_attributes_text_limit", "Free-text attributes support up to 240 characters."));
+      return;
+    }
+    if (!Array.isArray(state.project.core_attributes)) state.project.core_attributes = [];
+    var attributes = state.project.core_attributes;
+    if (attributes.length >= 80) {
+      window.Studio.toast("warning", T("project.core_attributes_limit", "You can save up to 80 attributes."));
+      return;
+    }
+    var normalized = coreAttributeNormalizedText(text);
+    var duplicate = attributes.some(function (item) {
+      return coreAttributeNormalizedText(coreAttributeLabel(item)) === normalized;
+    });
+    if (duplicate) {
+      window.Studio.toast("warning", T("project.core_attributes_duplicate", "That attribute is already selected."));
+      return;
+    }
+    attributes.push({ text: text, label: text, custom: true });
+    input.value = "";
+    markDirty();
+    renderCoreAttributesSelected();
+    syncCoreAttributeResultCards();
+    window.Studio.toast("success", T("project.core_attributes_custom_added", "Free-text attribute added."));
+    input.focus();
+  }
+
+  function clearCoreAttributes() {
+    state.project.core_attributes = [];
+    markDirty();
+    renderCoreAttributesSelected();
+    syncCoreAttributeResultCards();
+  }
+
+  function initCoreAttributes() {
+    var tab = document.getElementById("tab-attributes");
+    if (!tab) return;
+    normalizeCoreAttributesState();
+    renderCoreAttributesSelected();
+
+    var search = document.getElementById("core-attributes-search");
+    var results = document.getElementById("core-attributes-results");
+    var selected = document.getElementById("core-attributes-selected");
+    var customInput = document.getElementById("core-attributes-custom-input");
+    var customAdd = document.getElementById("core-attributes-custom-add");
+    var clearButton = document.getElementById("core-attributes-clear");
+    var filters = tab.querySelectorAll(".core-attribute-filter");
+    var timer = null;
+
+    filters.forEach(function (button) {
+      button.addEventListener("click", function () {
+        coreAttributeCategory = button.getAttribute("data-attribute-category") || "general";
+        filters.forEach(function (other) {
+          var active = other === button;
+          other.classList.toggle("active", active);
+          other.setAttribute("aria-pressed", active ? "true" : "false");
+        });
+        refreshCoreAttributes();
+      });
+    });
+    if (search) {
+      search.addEventListener("input", function () {
+        clearTimeout(timer);
+        timer = setTimeout(refreshCoreAttributes, 250);
+      });
+      search.addEventListener("keydown", function (event) {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          clearTimeout(timer);
+          refreshCoreAttributes();
+        }
+      });
+    }
+    if (results) {
+      results.addEventListener("click", function (event) {
+        var card = event.target.closest("[data-core-attribute-result]");
+        if (!card) return;
+        var index = Number(card.getAttribute("data-core-attribute-result"));
+        toggleCoreAttributeFromResult(coreAttributeResults[index]);
+      });
+    }
+    if (selected) {
+      selected.addEventListener("click", function (event) {
+        var button = event.target.closest("[data-core-attribute-action]");
+        if (!button) return;
+        var index = Number(button.getAttribute("data-core-attribute-index"));
+        var action = button.getAttribute("data-core-attribute-action");
+        if (action === "up") {
+          moveCoreAttribute(index, -1);
+          focusCoreAttributeAction(index - 1, "up");
+        } else if (action === "down") {
+          moveCoreAttribute(index, 1);
+          focusCoreAttributeAction(index + 1, "down");
+        } else if (action === "remove") {
+          removeCoreAttribute(index);
+          var remaining = (state.project.core_attributes || []).length;
+          if (remaining > 0) focusCoreAttributeAction(Math.min(index, remaining - 1), "remove");
+          else {
+            var input = document.getElementById("core-attributes-custom-input");
+            if (input) input.focus();
+          }
+        }
+      });
+    }
+    if (customAdd) customAdd.addEventListener("click", addCustomCoreAttribute);
+    if (customInput) {
+      customInput.addEventListener("keydown", function (event) {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          addCustomCoreAttribute();
+        }
+      });
+    }
+    if (clearButton) {
+      clearButton.addEventListener("click", function () {
+        if (!(state.project.core_attributes || []).length) return;
+        if (window.Swal) {
+          window.Swal.fire({
+            icon: "warning",
+            title: T("project.core_attributes_clear_title", "Remove all attributes?"),
+            text: T("project.core_attributes_clear_text", "The selected core and free-text attributes will be removed from this project."),
+            showCancelButton: true,
+            confirmButtonText: T("project.core_attributes_clear", "Clear"),
+            cancelButtonText: T("common.cancel", "Cancel"),
+            confirmButtonColor: "#dc3545"
+          }).then(function (result) {
+            if (result.isConfirmed) clearCoreAttributes();
+          });
+        } else {
+          clearCoreAttributes();
+        }
+      });
+    }
+    document.addEventListener("shown.bs.tab", function (event) {
+      if (event.target && event.target.getAttribute("data-bs-target") === "#tab-attributes") refreshCoreAttributes();
+    });
+    refreshCoreAttributes();
   }
 
   function initPromptReader() {
@@ -3035,6 +3451,7 @@
     if (!Array.isArray(state.project.pages)) state.project.pages = [];
     if (!Array.isArray(state.project.regions)) state.project.regions = [];
     if (!Array.isArray(state.project.artists)) state.project.artists = [];
+    if (!Array.isArray(state.project.core_attributes)) state.project.core_attributes = [];
     normalizeLayers();
     state.project.characters.forEach(function (character) {
       if (!character.id) character.id = "c" + Math.random().toString(36).slice(2, 10);
@@ -3056,6 +3473,7 @@
     if (checkpointField) checkpointField.addEventListener("change", applyCheckpointDefaults);
     bindActionButtons();
     initTagBank();
+    initCoreAttributes();
     initPromptReader();
     initQualityControls();
     initArtists();

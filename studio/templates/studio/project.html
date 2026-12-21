@@ -130,6 +130,7 @@
       <div class="card-header">
         <ul class="nav nav-tabs card-header-tabs" id="project-tabs" role="tablist">
           <li class="nav-item" role="presentation"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-scene" type="button" role="tab"><i class="bi bi-image me-1"></i>{% tr "project.scene" %}</button></li>
+          <li class="nav-item" role="presentation"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-attributes" type="button" role="tab"><i class="bi bi-palette2 me-1"></i>{% tr "project.core_attributes" %}</button></li>
           <li class="nav-item" role="presentation"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-characters" type="button" role="tab"><i class="bi bi-people me-1"></i>{% tr "project.characters" %}</button></li>
           <li class="nav-item" role="presentation"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-recipe" type="button" role="tab"><i class="bi bi-sliders me-1"></i>{% tr "project.recipe" %}</button></li>
           <li class="nav-item" role="presentation"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-silhouette" type="button" role="tab"><i class="bi bi-person-bounding-box me-1"></i>{% tr "project.silhouette" %}</button></li>
@@ -219,6 +220,57 @@
                   <label class="form-check-label" for="use-break">{% tr "project.use_break" %}</label>
                 </div>
               </div>
+            </div>
+          </div>
+
+          <div class="tab-pane fade" id="tab-attributes" role="tabpanel">
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+              <div>
+                <div class="studio-section-title mb-0">{% tr "project.core_attributes_title" %}</div>
+                <p class="small text-body-secondary mb-0">{% tr "project.core_attributes_hint" %}</p>
+              </div>
+              <span class="badge text-bg-secondary" id="core-attributes-count">0</span>
+            </div>
+            <div class="core-attributes-layout">
+              <section class="core-attributes-panel" aria-labelledby="core-attributes-selected-title">
+                <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+                  <h6 class="mb-0" id="core-attributes-selected-title"><i class="bi bi-check2-square me-1" aria-hidden="true"></i>{% tr "project.core_attributes_selected" %}</h6>
+                  <button class="btn btn-sm btn-danger" id="core-attributes-clear" type="button" disabled><i class="bi bi-trash me-1" aria-hidden="true"></i>{% tr "project.core_attributes_clear" %}</button>
+                </div>
+                <div id="core-attributes-selected" class="core-attributes-selected"></div>
+                <p class="small text-body-secondary mt-2 mb-0">{% tr "project.core_attributes_order_hint" %}</p>
+              </section>
+              <section class="core-attributes-panel" aria-labelledby="core-attributes-custom-title">
+                <h6 class="mb-1" id="core-attributes-custom-title"><i class="bi bi-pencil-square me-1" aria-hidden="true"></i>{% tr "project.core_attributes_custom_title" %}</h6>
+                <p class="small text-body-secondary mb-2">{% tr "project.core_attributes_custom_hint" %}</p>
+                <label class="visually-hidden" for="core-attributes-custom-input">{% tr "project.core_attributes_custom_input_label" %}</label>
+                <div class="input-group input-group-sm">
+                  <input class="form-control" id="core-attributes-custom-input" type="text" maxlength="240" autocomplete="off" placeholder="{% tr "project.core_attributes_custom_placeholder" %}">
+                  <button class="btn btn-outline-accent" id="core-attributes-custom-add" type="button"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>{% tr "project.core_attributes_custom_add" %}</button>
+                </div>
+              </section>
+            </div>
+            <div class="core-attributes-picker mt-3">
+              <div class="d-flex flex-column flex-xl-row gap-2 align-items-xl-center mb-2">
+                <div class="input-group input-group-sm flex-grow-1">
+                  <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+                  <label class="visually-hidden" for="core-attributes-search">{% tr "project.core_attributes_search" %}</label>
+                  <input class="form-control" id="core-attributes-search" type="search" autocomplete="off" placeholder="{% tr "project.core_attributes_search_placeholder" %}">
+                </div>
+                <div class="core-attributes-filters" role="group" aria-label="{% tr "project.core_attributes_filter_label" %}">
+                  <button class="btn btn-sm btn-outline-secondary core-attribute-filter core-attr-tone-general active" data-attribute-category="general" type="button" aria-pressed="true"><i class="bi bi-grid me-1" aria-hidden="true"></i>{% tr "project.tag_cat_general" %}</button>
+                  <button class="btn btn-sm btn-outline-secondary core-attribute-filter core-attr-tone-style" data-attribute-category="style" type="button" aria-pressed="false"><i class="bi bi-palette me-1" aria-hidden="true"></i>{% tr "project.tag_cat_style" %}</button>
+                  <button class="btn btn-sm btn-outline-secondary core-attribute-filter core-attr-tone-character" data-attribute-category="character" type="button" aria-pressed="false"><i class="bi bi-person-badge me-1" aria-hidden="true"></i>{% tr "project.tag_cat_character" %}</button>
+                  <button class="btn btn-sm btn-outline-secondary core-attribute-filter core-attr-tone-copyright" data-attribute-category="copyright" type="button" aria-pressed="false"><i class="bi bi-bookmark-star me-1" aria-hidden="true"></i>{% tr "project.tag_cat_copyright" %}</button>
+                  <button class="btn btn-sm btn-outline-secondary core-attribute-filter core-attr-tone-artist" data-attribute-category="artist" type="button" aria-pressed="false"><i class="bi bi-brush me-1" aria-hidden="true"></i>{% tr "project.tag_cat_artist" %}</button>
+                  <button class="btn btn-sm btn-outline-secondary core-attribute-filter core-attr-tone-meta" data-attribute-category="meta" type="button" aria-pressed="false"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>{% tr "project.tag_cat_meta" %}</button>
+                </div>
+              </div>
+              <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 small text-body-secondary mb-2">
+                <span id="core-attributes-result-summary" aria-live="polite"></span>
+                <span>{% tr "project.core_attributes_profile_hint" %}</span>
+              </div>
+              <div id="core-attributes-results" class="core-attribute-grid"></div>
             </div>
           </div>
 

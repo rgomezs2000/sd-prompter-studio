@@ -4238,6 +4238,191 @@ class ProfileVariantTests(StudioTestBase):
             self.assertIn(variant, ids)
 
 
+class CoreAttributeTests(StudioTestBase):
+    def setUp(self):
+        super().setUp()
+        from .services import tag_core
+
+        tag_core.clear_core_cache()
+
+    def tearDown(self):
+        from .services import tag_core
+
+        tag_core.clear_core_cache()
+        super().tearDown()
+
+    def _install_core_labels(self):
+        from .services import tag_core
+
+        folder = Path(settings.STUDIO_CONFIG_DIR) / "taggers" / "wd-eva02-large-tagger-v3"
+        folder.mkdir(parents=True, exist_ok=True)
+        labels = [
+            {"name": "smile", "category": "general", "count": 100},
+            {"name": "long_hair", "category": "general", "count": 50},
+            {"name": "ganyu_(genshin_impact)", "category": "character", "count": 30},
+            {"name": "watercolor", "category": "style", "count": 20},
+        ]
+        (folder / "labels.json").write_text(json.dumps({"labels": labels}), encoding="utf-8")
+        tag_core.build_core(persist=True)
+        tag_core.clear_core_cache()
+
+    def test_normalize_core_attributes_deduplicates_and_rejects_ratings(self):
+        from .services import tag_core
+
+        attributes = tag_core.normalize_core_attributes(
+            [
+                {"key": "long_hair", "category": "general", "label": "ignored label"},
+                {"key": "long hair", "category": "general"},
+                {"text": "long hair"},
+                {"text": "soft rim light"},
+                "custom comma, phrase",
+            ]
+        )
+        self.assertEqual(
+            attributes,
+            [
+                {"key": "long_hair", "category": "general", "label": "long hair"},
+                {"text": "soft rim light", "label": "soft rim light", "custom": True},
+                {"text": "custom comma, phrase", "label": "custom comma, phrase", "custom": True},
+            ],
+        )
+        with self.assertRaises(ValueError):
+            tag_core.normalize_core_attributes([{"key": "general", "category": "rating"}])
+        with self.assertRaises(ValueError):
+            tag_core.normalize_core_attributes([{"text": "x" * 241}])
+        with self.assertRaises(ValueError):
+            tag_core.normalize_core_attributes("not a list")
+        tagged = tag_core.format_core_attribute(
+            attributes[0], {"dialect": "tags", "tag_bank_compatible": True}
+        )
+        self.assertEqual(tagged, "long hair")
+        escaped = tag_core.format_core_attribute(
+            {"key": "ganyu_(genshin_impact)", "category": "character"},
+            {"dialect": "tags", "tag_bank_compatible": True},
+        )
+        self.assertEqual(escaped, "ganyu \\(genshin impact\\)")
+        phrase = tag_core.format_core_attribute(
+            {"key": "ganyu_(genshin_impact)", "category": "character"},
+            {"dialect": "nl", "tag_bank_compatible": False},
+        )
+        self.assertEqual(phrase, "ganyu (genshin impact)")
+        self.assertEqual(
+            tag_core.format_core_attribute({"text": "soft rim light"}, {"dialect": "nl"}), "soft rim light"
+        )
+
+    def test_project_attributes_roundtrip_and_compiler_formatting(self):
+        from .services import tag_core
+
+        project = self.create_project(profile="sdxl_illustrious")
+        response = self.put_json(
+            f"/api/projects/{project['id']}/",
+            {
+                "profile": "sdxl_illustrious",
+                "core_attributes": [
+                    {"key": "ganyu_(genshin_impact)", "category": "character"},
+                    {"key": "long_hair", "category": "general", "label": "ignored"},
+                    {"text": "soft rim light"},
+                ],
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        saved = response.json()["project"]
+        self.assertEqual(
+            [item.get("label") for item in saved["core_attributes"]],
+            ["ganyu (genshin impact)", "long hair", "soft rim light"],
+        )
+        compiled = compile_project(saved)
+        self.assertFalse(compiled["blocked"])
+        self.assertIn("ganyu \\(genshin impact\\)", compiled["positive"])
+        self.assertIn("long hair", compiled["positive"])
+        self.assertIn("soft rim light", compiled["positive"])
+        self.assertIn("attributes", {segment["id"] for segment in compiled["segments"]})
+
+        compile_response = self.post_json(
+            f"/api/projects/{project['id']}/compile/",
+            {
+                "project": {
+                    "core_attributes": [
+                        {"key": "ganyu_(genshin_impact)", "category": "character"},
+                        {"text": "api compile check"},
+                    ]
+                }
+            },
+        )
+        self.assertEqual(compile_response.status_code, 200, compile_response.content)
+        self.assertIn("ganyu \\(genshin impact\\)", compile_response.json()["positive"])
+        self.assertIn("api compile check", compile_response.json()["positive"])
+
+        nl_saved = dict(saved, profile_overrides={"dialect": "nl"})
+        nl_compiled = compile_project(nl_saved)
+        self.assertFalse(nl_compiled["blocked"])
+        self.assertEqual(nl_compiled["profile"], "sdxl_illustrious")
+        self.assertIn("ganyu (genshin impact)", nl_compiled["positive"])
+        self.assertNotIn("ganyu \\(", nl_compiled["positive"])
+
+        dedupe_project = dict(
+            saved,
+            raw_positive="1girl, soft rim light",
+            core_attributes=[
+                {"key": "1girl", "category": "general"},
+                {"key": "long_hair", "category": "general"},
+                {"text": "soft rim light"},
+            ],
+        )
+        deduped = compile_project(dedupe_project)
+        self.assertEqual(deduped["positive"].count("1girl"), 1)
+        self.assertEqual(deduped["positive"].count("soft rim light"), 1)
+        self.assertIn("long hair", deduped["positive"])
+        nl_dedupe = dict(
+            saved,
+            profile="flux",
+            raw_positive="soft rim light",
+            core_attributes=[{"text": "soft rim light"}, {"text": "new phrase"}],
+        )
+        nl_deduped = compile_project(nl_dedupe)
+        self.assertEqual(nl_deduped["positive"].count("soft rim light"), 1)
+        self.assertIn("new phrase", nl_deduped["positive"])
+
+        bad = self.put_json(
+            f"/api/projects/{project['id']}/",
+            {"profile": "sdxl_illustrious", "core_attributes": [{"key": "general", "category": "rating"}]},
+        )
+        self.assertEqual(bad.status_code, 400, bad.content)
+
+        unsafe = dict(saved, content_mode="nsfw")
+        unsafe["core_attributes"] = [{"text": "child"}]
+        blocked = compile_project(unsafe)
+        self.assertTrue(blocked["blocked"])
+        self.assertIn("minor_raw_prompt", {item["code"] for item in blocked["diagnostics"]})
+
+    def test_core_browse_api_and_editor_surface(self):
+        self._install_core_labels()
+        response = self.client.get("/api/tags/browse/?category=character&limit=10&profile=flux")
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = response.json()
+        self.assertTrue(payload["browse"])
+        self.assertFalse(payload["remote"]["used"])
+        self.assertGreaterEqual(payload["local"]["category_tag_count"], 1)
+        self.assertEqual(payload["profile"]["dialect"], "nl")
+        self.assertEqual(payload["tags"][0]["name"], "ganyu_(genshin_impact)")
+        self.assertEqual(payload["tags"][0]["prompt"], "ganyu (genshin impact)")
+        general = self.client.get("/api/tags/browse/?category=general&limit=50&profile=sdxl_illustrious")
+        self.assertEqual(general.status_code, 200, general.content)
+        by_name = {tag["name"]: tag for tag in general.json()["tags"]}
+        self.assertEqual(by_name["smile"]["prompt"], "smile")
+        self.assertEqual(by_name["watercolor"]["category_name"], "style")
+
+        project = self.create_project(profile="sdxl_illustrious")
+        page = self.client.get(f"/projects/{project['id']}/")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'data-bs-target="#tab-attributes"')
+        self.assertContains(page, 'id="core-attributes-search"')
+        self.assertContains(page, 'id="core-attributes-custom-input"')
+        self.assertContains(page, 'id="core-attributes-results"')
+        self.assertContains(page, 'data-attribute-category="character"')
+        self.assertContains(page, "tagCoreBrowse")
+
+
 class TagCoreTests(StudioTestBase):
     def setUp(self):
         super().setUp()

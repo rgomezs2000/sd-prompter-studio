@@ -23,6 +23,7 @@ urlpatterns = [
     path("api/booru/status/", api_views.api_booru_status, name="api_booru_status"),
     path("api/booru/tags/", api_views.api_booru_tags, name="api_booru_tags"),
     path("api/tags/status/", api_views.api_tags_status, name="api_tags_status"),
+    path("api/tags/browse/", api_views.api_tags_browse, name="api_tags_browse"),
     path("api/tags/search/", api_views.api_tags_search, name="api_tags_search"),
     path("api/negatives/presets/", api_views.api_negative_presets, name="api_negative_presets"),
     path("api/hub/link/", api_views.api_hub_link, name="api_hub_link"),

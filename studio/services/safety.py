@@ -248,6 +248,14 @@ def validate_safety(project: dict) -> list[dict]:
         str(project.get(key) or "")
         for key in ("raw_positive", "raw_negative", "negative")
     )
+    attribute_text = " ".join(
+        str(item.get(name) or "")
+        for item in (project.get("core_attributes") or [])
+        if isinstance(item, dict)
+        for name in ("text", "label", "key")
+    )
+    if attribute_text:
+        raw_text = (raw_text + " " + attribute_text).strip()
     if MINOR_TAG_PATTERNS.search(raw_text):
         diagnostics.append(
             {

@@ -44,7 +44,13 @@ from .services.guides import build_guide, guide_availability
 from .services.hardware import hardware_report, low_memory_active
 from .services.hardware_matrix import matrix_report
 from .services.booru import booru_status
-from .services.tag_core import enrich_tagger_result, search_tag_bank, tag_core_status
+from .services.tag_core import (
+    browse_tag_bank,
+    enrich_tagger_result,
+    normalize_core_attributes,
+    search_tag_bank,
+    tag_core_status,
+)
 from .services.links import detect_link, resolve_link_via_api
 from .services.negatives import negative_presets
 from .services.recipe_import import parse_recipe_import
@@ -125,6 +131,7 @@ PROJECT_UPDATE_FIELDS = {
     "raw_negative",
     "negative",
     "artists",
+    "core_attributes",
     "weights",
     "profile_overrides",
     "use_break",
@@ -201,6 +208,7 @@ def _check_project_type(data: dict) -> dict:
         "raw_negative": str,
         "negative": str,
         "artists": list,
+        "core_attributes": list,
         "weights": dict,
         "profile_overrides": dict,
         "use_break": bool,
@@ -443,6 +451,24 @@ def _tag_search_response(request) -> JsonResponse:
 @json_api(("GET",))
 def api_tags_search(request):
     return _tag_search_response(request)
+
+
+@require_GET
+@json_api(("GET",))
+def api_tags_browse(request):
+    category = request.GET.get("category") or "general"
+    try:
+        limit = int(request.GET.get("limit") or 24)
+    except (TypeError, ValueError):
+        limit = 24
+    profile, overrides = _profile_context(request)
+    result = browse_tag_bank(
+        category=category,
+        limit=limit,
+        profile_id=profile,
+        profile_overrides=overrides,
+    )
+    return JsonResponse({"ok": True, "provider": "tag-core", **result})
 
 
 @require_GET
@@ -788,6 +814,8 @@ def api_project_detail(request, project_id: str):
         raise ValueError("Rating de contenido inválido.")
     if "artists" in incoming:
         incoming["artists"] = _normalize_artists(incoming["artists"])
+    if "core_attributes" in incoming:
+        incoming["core_attributes"] = normalize_core_attributes(incoming["core_attributes"])
     candidate = deepcopy(current)
     candidate.update(incoming)
     candidate["id"] = project_id
@@ -824,6 +852,8 @@ def api_project_compile(request, project_id: str):
             incoming["regions"] = normalize_regions(incoming["regions"])
         if "artists" in incoming:
             incoming["artists"] = _normalize_artists(incoming["artists"])
+        if "core_attributes" in incoming:
+            incoming["core_attributes"] = normalize_core_attributes(incoming["core_attributes"])
         candidate.update(incoming)
         if "profile_overrides" in incoming:
             apply_profile_overrides(PROFILE_MAP.get(candidate.get("profile")) or PROFILE_MAP["sdxl"], candidate["profile_overrides"])

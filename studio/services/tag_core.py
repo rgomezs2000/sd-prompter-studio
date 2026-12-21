@@ -42,6 +42,8 @@ TAG_CORE_SCHEMA_VERSION = 1
 TAG_CORE_SUBDIR = "tag_core"
 TAG_CORE_FILENAME = "tags.json"
 DEFAULT_PREPROCESS = "wd14"
+MAX_CORE_ATTRIBUTES = 80
+MAX_CORE_ATTRIBUTE_TEXT = 240
 
 CATEGORY_NAMES = ("general", "artist", "copyright", "character", "style", "meta", "rating")
 SEARCH_CATEGORIES = ("general", "character", "copyright", "artist", "meta", "style")
@@ -307,6 +309,24 @@ def _format_key_for_info(key: str, category: str, profile: dict) -> tuple[str, b
     return phrase_for_key(key), False
 
 
+def format_core_attribute(attribute: dict, profile: dict) -> str:
+    """Format one project attribute for an already-resolved effective profile."""
+    if not isinstance(attribute, dict):
+        return ""
+    key = str(attribute.get("key") or "").strip()
+    if not key:
+        return str(attribute.get("text") or "").strip()
+    category = canonical_category(attribute.get("category", ""))
+    if category == "rating":
+        return ""
+    effective = profile if "tag_bank_compatible" in profile else {
+        **profile,
+        "tag_bank_compatible": str(profile.get("dialect") or "tags") in {"tags", "hybrid"},
+    }
+    canonical = canonical_key(key, category)
+    return _format_key_for_info(canonical, category, effective)[0]
+
+
 def format_key_for_profile(
     key: str,
     category: str,
@@ -318,6 +338,68 @@ def format_key_for_profile(
 
 def _normalize_alias(name: str) -> str:
     return re.sub(r"\s+", " ", str(name or "").strip().lower().replace("_", " "))
+
+
+def normalize_core_attributes(items) -> list[dict]:
+    """Validate selected project attributes, keeping canonical core keys.
+
+    Core attributes store a canonical key/category/label; free-text attributes
+    store text.  Ratings are rejected, duplicate labels are collapsed and the
+    selection order is preserved because it is the prompt order.
+    """
+    if items in (None, "", []):
+        return []
+    if not isinstance(items, list):
+        raise ValueError("Los atributos del core deben ser una lista.")
+    result: list[dict] = []
+    seen_keys: set[str] = set()
+    seen_labels: set[str] = set()
+    for raw in items:
+        if isinstance(raw, str):
+            key = ""
+            custom_text = raw
+        elif isinstance(raw, dict):
+            key = str(raw.get("key") or "").strip()
+            custom_text = "" if key else str(raw.get("text") or "").strip()
+        else:
+            raise ValueError("Cada atributo debe ser texto u objeto.")
+        if key:
+            category = canonical_category(raw.get("category") or raw.get("category_name") or "general")
+            if category == "rating":
+                raise ValueError("Los ratings no se pueden usar como atributos de prompt.")
+            if category not in SEARCH_CATEGORIES:
+                category = "general"
+            canonical = canonical_key(key, category)
+            if not canonical:
+                continue
+            if len(canonical) > MAX_CORE_ATTRIBUTE_TEXT:
+                raise ValueError(
+                    f"Cada atributo admite hasta {MAX_CORE_ATTRIBUTE_TEXT} caracteres."
+                )
+            label = display_name(canonical)
+            label_key = _normalize_alias(label)
+            if canonical in seen_keys or label_key in seen_labels:
+                continue
+            seen_keys.add(canonical)
+            seen_labels.add(label_key)
+            item = {"key": canonical, "category": category, "label": label}
+        elif custom_text:
+            text = re.sub(r"\s+", " ", custom_text).strip()
+            if len(text) > MAX_CORE_ATTRIBUTE_TEXT:
+                raise ValueError(
+                    f"Cada atributo de texto admite hasta {MAX_CORE_ATTRIBUTE_TEXT} caracteres."
+                )
+            label_key = _normalize_alias(text)
+            if label_key in seen_labels:
+                continue
+            seen_labels.add(label_key)
+            item = {"text": text, "label": text, "custom": True}
+        else:
+            continue
+        if len(result) >= MAX_CORE_ATTRIBUTES:
+            raise ValueError(f"Puedes guardar hasta {MAX_CORE_ATTRIBUTES} atributos por proyecto.")
+        result.append(item)
+    return result
 
 
 def label_entry(name: str, category="", *, category_label_value="", threshold=None, count=None) -> dict:
@@ -944,6 +1026,55 @@ def search_tag_bank(
     }
 
 
+def browse_tag_bank(
+    *,
+    category: str = "general",
+    limit: int = 24,
+    profile_id: str | None = None,
+    profile_overrides: dict | list | None = None,
+) -> dict:
+    """Return popular local canonical attributes for the editor's visual picker."""
+    requested = str(category or "general").strip().lower()
+    if requested not in SEARCH_CATEGORIES:
+        requested = "general"
+    try:
+        limit_value = max(1, min(60, int(limit or 24)))
+    except (TypeError, ValueError):
+        limit_value = 24
+    core = get_core()
+    profile = profile_info(profile_id, profile_overrides)
+    items = [
+        tag
+        for tag in core.get("tags", [])
+        if tag.get("category") != "rating" and _matches_category(tag, requested)
+    ]
+    items.sort(key=lambda tag: (-int(tag.get("count") or 0), str(tag.get("key") or "")))
+    return {
+        "tags": [
+            _tag_payload(tag, profile, remote=False, count=int(tag.get("count") or 0))
+            for tag in items[:limit_value]
+        ],
+        "browse": True,
+        "query": "",
+        "category": requested,
+        "categories": {name: CATEGORY_IDS.get(name, 0) for name in SEARCH_CATEGORIES},
+        "category_labels": CATEGORY_LABELS,
+        "profile": profile,
+        "remote": {
+            "provider": "danbooru",
+            "used": False,
+            "configured": _danbooru_configured(),
+            "error": "",
+            "base_url": _danbooru_base(),
+        },
+        "local": {
+            "tag_count": int(core.get("stats", {}).get("unique_tag_count") or 0),
+            "model_count": int(core.get("stats", {}).get("model_count") or 0),
+            "category_tag_count": len(items),
+        },
+    }
+
+
 def _danbooru_configured() -> bool:
     try:
         from .booru import danbooru_configured
@@ -1094,6 +1225,7 @@ __all__ = [
     "DANBOORU_CATEGORY_IDS",
     "TAG_CORE_SCHEMA_VERSION",
     "build_core",
+    "browse_tag_bank",
     "canonical_category",
     "canonical_key",
     "category_label",
@@ -1102,12 +1234,14 @@ __all__ = [
     "discover_sources",
     "display_name",
     "enrich_tagger_result",
+    "format_core_attribute",
     "format_key_for_profile",
     "get_core",
     "is_rating_label",
     "label_entry",
     "load_label_profile",
     "load_labels",
+    "normalize_core_attributes",
     "phrase_for_key",
     "profile_compatibility",
     "profile_info",

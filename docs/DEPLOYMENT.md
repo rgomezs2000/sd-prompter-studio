@@ -326,7 +326,8 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
   `data/config/taggers/<slug>/`. Después ejecuta `python manage.py studio_tag_core --build` (deja
   `data/config/tag_core/tags.json`, ignorado por Git) y consulta `--status` o `--status --json`. El core
   deduplica etiquetas y vocabularios idénticos, normaliza categorías/ratings/kaomoji y sirve
-  `GET /api/tags/search/?q=…&category=…&limit=…&profile=<id>` y `GET /api/tags/status/`; las rutas
+  `GET /api/tags/search/?q=…&category=…&limit=…&profile=<id>`, `GET /api/tags/browse/?category=…&limit=…` y
+  `GET /api/tags/status/`; las rutas
   `/api/booru/tags/` y `/api/booru/status/` son alias. El tagger activo se puede apuntar con
   `STUDIO_TAGGER_MODEL`/`STUDIO_TAGGER_LABELS`, pero el banco central lee las etiquetas instaladas sin cargar
   pesos. No se versionan etiquetas ni core; la búsqueda remota de Danbooru sigue usando la API pública y sus
@@ -336,6 +337,14 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
   de dialecto a NL. Si Danbooru falla, la búsqueda devuelve coincidencias locales cuando existen.
   Validación real local: 107 182 etiquetas → 31 427 tags canónicos en 4 label sets, con los 13 perfiles
   integrados clasificados (10 de tags/híbridos y 3 NL: SD3/FLUX/Qwen).
+- **Atributos del Tag Core en el editor**: la pestaña **Atributos** del proyecto usa el catálogo local
+  (`/api/tags/browse/`) y la búsqueda del core para ofrecer tarjetas visuales por categoría con fuente,
+  recuento y prompt formateado; permite filtrar, buscar, añadir texto libre, reordenar con flechas, quitar,
+  limpiar y ver el contador (máximo 80). Los elegidos se guardan en `core_attributes` del proyecto y el
+  compilador los añade al bloque `attributes`, omitiendo los que ya están en el prompt y respetando el perfil
+  efectivo (tags escapados o frase NL). Los ratings se rechazan y la regla dura de seguridad revisa también
+  los atributos de texto libre. Verificado en Chromium: catálogo, búsqueda real, guardado, recarga y
+  compilación sin duplicar un tag ya presente.
 - **Aceleración NPU**: instala **un solo** wheel de ONNX Runtime con proveedor NPU: `onnxruntime-qnn`
   (Qualcomm, HTP/NPU), `onnxruntime-openvino` (Intel; requiere instalar OpenVINO Runtime y cargar
   `Setupvars.bat/sh`; el worker usa `device_type=NPU`; el plugin `onnxruntime-ep-openvino` no está
@@ -402,6 +411,8 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
 - [ ] Tag Core: etiquetas de taggers en `data/config/taggers/<id>/` (o tagger activo), `studio_tag_core --build`
       y `--status`; revisa `studio_doctor --json → tag_core` y prueba una búsqueda en el modal con el perfil del
       proyecto (validado aquí con 107 182 etiquetas → 31 427 tags en 4 label sets y 8 fuentes).
+- [ ] Atributos del editor: abre la pestaña **Atributos**, añade una tarjeta y un texto libre, guarda y recarga;
+      compila y comprueba que el bloque `attributes` usa el formato del perfil y no duplica tags existentes.
 - [ ] `python scripts/browser_smoke.py --base-url … --project-id … --viewports all` en verde en Edge y
       Firefox; Safari real solo en macOS. Opcional: `scripts/accessibility/` (`a11y-smoke.mjs` y
       `npm run screen-reader` en una sesión de escritorio desbloqueada).

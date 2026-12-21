@@ -16,6 +16,7 @@ from .parser import estimate_tokens, normalise_tag, split_top_level
 from .profile_overrides import apply_profile_overrides
 from .profiles import PROFILE_MAP, get_interface, get_profile, profile_defaults
 from .safety import is_sexual_content, validate_safety
+from .tag_core import canonical_category, format_core_attribute
 from .taxonomy import CATEGORY_MAP, CATEGORY_ORDER, OPTION_MAP, get_category, get_option
 
 WEIGHT_PATTERN = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
@@ -287,6 +288,28 @@ def _ordered_scene_options(project: dict) -> list[str]:
     )
 
 
+def _core_attribute_prompts(project: dict, profile: dict, diagnostics: list[dict]) -> list[str]:
+    """Selected Tag Core attributes and free-text attributes in prompt order."""
+    raw = project.get("core_attributes") or []
+    if not isinstance(raw, list):
+        return []
+    prompts: list[str] = []
+    for index, item in enumerate(raw):
+        if isinstance(item, str):
+            item = {"text": item}
+        if not isinstance(item, dict):
+            _diag(diagnostics, "warning", "attribute_invalid", f"Atributo inválido en la posición {index + 1}; se ignora.")
+            continue
+        key = str(item.get("key") or "").strip()
+        if key and canonical_category(item.get("category", "")) == "rating":
+            _diag(diagnostics, "warning", "attribute_rating_skipped", f"El rating '{key}' no se usa como atributo de prompt.")
+            continue
+        prompt = format_core_attribute(item, profile)
+        if prompt:
+            prompts.append(prompt)
+    return _dedupe(prompts)
+
+
 def _compile_tags(project: dict, profile: dict, diagnostics: list[dict]) -> tuple[list[dict], list[str]]:
     """Return ordered blocks of tags and the negative tags."""
     blocks: list[dict] = []
@@ -404,6 +427,21 @@ def _compile_tags(project: dict, profile: dict, diagnostics: list[dict]) -> tupl
         if triggers or adapters:
             blocks.append({"id": "adapters", "tags": _dedupe(triggers) + adapters})
 
+    attribute_tags = _core_attribute_prompts(project, profile, diagnostics)
+    if attribute_tags:
+        existing_tags = {
+            normalise_tag(tag)
+            for block in blocks
+            for tag in block.get("tags") or []
+        }
+        attribute_tags = [tag for tag in attribute_tags if normalise_tag(tag) not in existing_tags]
+        if attribute_tags:
+            insert_at = 0
+            for index, block in enumerate(blocks):
+                if block.get("id") in {"quality", "artists"}:
+                    insert_at = index + 1
+            blocks.insert(insert_at, {"id": "attributes", "tags": attribute_tags})
+
     negative: list[str] = []
     if profile.get("supports_negative"):
         negative.extend(profile.get("negative_defaults", []) or [])
@@ -498,6 +536,25 @@ def _compile_nl(project: dict, profile: dict, diagnostics: list[dict]) -> tuple[
                     triggers.append(trigger.strip())
         if triggers:
             blocks.append({"id": "triggers", "phrases": [", ".join(_dedupe(triggers))]})
+
+    attribute_phrases = _core_attribute_prompts(project, profile, diagnostics)
+    if attribute_phrases:
+        existing_phrases: set[str] = set()
+        for block in blocks:
+            for phrase in block.get("phrases") or []:
+                for part in split_top_level(str(phrase)):
+                    key = normalise_tag(part)
+                    if key:
+                        existing_phrases.add(key)
+        attribute_phrases = [
+            phrase for phrase in attribute_phrases if normalise_tag(phrase) not in existing_phrases
+        ]
+        if attribute_phrases:
+            insert_at = 0
+            for index, block in enumerate(blocks):
+                if block.get("id") in {"quality", "artists"}:
+                    insert_at = index + 1
+            blocks.insert(insert_at, {"id": "attributes", "phrases": [", ".join(attribute_phrases)]})
 
     negative: list[str] = []
     if profile.get("supports_negative"):
