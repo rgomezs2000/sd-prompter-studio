@@ -370,14 +370,23 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
   «Analizar manos localmente» solo habilitada si el modelo está presente; el proceso web no carga MediaPipe.
 - **Anatomía (anomalías)**: `onnxruntime` + `numpy` y `data/config/anomaly_tagger.onnx`,
   `anomaly_labels.json` y `anomaly_meta.json` (o `STUDIO_ANATOMY_MODEL/LABELS/META`). El modelo es el
-  tagger de anomalías PixlVault/PixlStash (DINOv3 ViT-B/16, 576×576, 1876 etiquetas; se informan las 14
-  etiquetas documentadas de la model card y sus umbrales; el resto son etiquetas descriptivas auxiliares).
-  El worker `studio_anatomy --check` comprueba la disponibilidad y `studio_anatomy --image …` devuelve
-  etiquetas activadas y puntuaciones. Para obtener el ONNX: `scripts/convert_anatomy_tagger.py` (requiere
-  torch/torchvision/transformers/safetensors/onnx solo al convertir; descarga el checkpoint de Hugging Face
-  y escribe los tres archivos en `data/config`). El modelo no está validado en fotografías, usa una sola
-  pasada de imagen completa (sin recorte de rostro) y sus etiquetas son indicios, no veredictos; revisa la
-  licencia DINOv3 del repositorio de origen antes de redistribuir pesos.
+  tagger de anomalías PixlVault/PixlStash (DINOv3 ViT-B/16, 576×576, 1876 etiquetas). Se informan las 14
+  etiquetas documentadas de la model card y 32 etiquetas extendidas de defecto ya presentes en el vocabulario
+  del modelo para pies, manos, cara, cabello, ropa, accesorios, cuerpo, objetos y artefactos; las etiquetas
+  descriptivas y las etiquetas extendidas se marcan como pista de baja prioridad (`documented=false`), no como
+  veredicto. El worker `studio_anatomy --check` comprueba la disponibilidad y `studio_anatomy --image …`
+  devuelve etiquetas activadas y puntuaciones. Para obtener el ONNX: `scripts/convert_anatomy_tagger.py`
+  (requiere torch/torchvision/transformers/safetensors/onnx solo al convertir; descarga el checkpoint de
+  Hugging Face y escribe los tres archivos en `data/config`). El modelo no está validado en fotografías, usa
+  una sola pasada de imagen completa (sin recorte de rostro) y sus etiquetas son indicios, no veredictos;
+  revisa la licencia DINOv3 del repositorio de origen antes de redistribuir pesos.
+- **Plan de corrección del Diagnóstico**: `studio/services/corrections.py` agrupa los hallazgos técnicos, de
+  manos, anatomía y VLM por área, propone negativos/refuerzos positivos y acciones de retry/inpaint, y expone
+  la cobertura de las áreas. La UI permite copiar etiquetas y, con un proyecto seleccionado en el Diagnóstico,
+  aplicar los negativos a su campo Negativo con `POST /api/diagnosis/apply/` (dedupe y puerta NSFW). No edita ni
+  regenera la imagen. El VLM externo debe estar configurado y marcado para cubrir ropa, accesorios, cabello,
+  etc. con lenguaje natural; el modelo local extendido solo da pistas. Los presets de negativos añaden pies,
+  piel, cabello, accesorios y objetos.
 - Comprueba la disponibilidad: `python manage.py studio_guide --check`, `studio_hands --check`,
   `studio_anatomy --check` y `studio_doctor --json`.
 - **Validado aquí con extras y modelos reales** (WD14 moat, WD14 ViT v1.4 y SwinV2 v3, EVA02-Large/ViT-Large v3
@@ -401,6 +410,10 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
       comprobar `studio_doctor --json → download_tools` y que las herramientas estén en `PATH` o en
       `STUDIO_ARIA2C_BIN`/`STUDIO_WGET_BIN`/`STUDIO_GDOWN_BIN` (validado aquí con aria2c 1.37.0, wget 1.25.0 y gdown 7.0.0).
 - [ ] Licencias y términos de proveedores revisados; tokens revocados si se compartieron.
+- [ ] Diagnóstico: prueba manos, anatomía local (incluidas etiquetas extendidas de pies/ropa/cabello/cara/
+      accesorios) y VLM opcional; genera un informe, revisa el plan de corrección, copia negativos y aplica a un
+      proyecto desde el selector (comprobado en este equipo con `woman_hands.jpg`/`ai_bad_hand.jpg` en local y
+      con la UI de Chromium; VLM externo depende del endpoint configurado).
 - [ ] Analizadores: `studio_tagger --check`, `studio_tagger --models`, `studio_guide --check`,
       `studio_hands --check` y `studio_anatomy --check` disponibles con los modelos/versiones reales del host
       (validado aquí con WD14 moat/ViT v1.4/SwinV2 v3, EVA02-Large/ViT-Large v3, EVA02 canary 2026, PixAI
@@ -448,5 +461,7 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
   ese umbral por defecto. La conversión timm→ONNX es propia (`scripts/convert_timm_tagger.py`).
 - Anatomía: el tagger DINOv3 (ONNX) está validado con una muestra defectuosa y comparado con PyTorch, pero
   no se ha ejecutado en GPU/TPU ni se ha validado el pase de recorte de rostro de la model card o un conjunto
-  amplio de imágenes; sus etiquetas son indicios y pueden aparecer falsos positivos/negativos. Manos/anatomía
-  no infieren identidad ni edad.
+  amplio de imágenes; sus etiquetas (documentadas y extendidas) son indicios y pueden aparecer falsos
+  positivos/negativos. Las etiquetas extendidas son de prioridad informativa y no se han validado una por una
+  contra un corpus etiquetado; úsalas como pistas. Manos/anatomía no infieren identidad ni edad. El plan de
+  corrección no modifica la imagen: solo sugiere prompts/acciones y, si se pide, añade negativos al proyecto.

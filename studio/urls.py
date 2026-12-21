@@ -59,6 +59,7 @@ urlpatterns = [
     path("api/import/apply/", api_views.api_import_apply, name="api_import_apply"),
     path("api/import/recipe/", api_views.api_import_recipe, name="api_import_recipe"),
     path("api/diagnose/", api_views.api_diagnose, name="api_diagnose"),
+    path("api/diagnosis/apply/", api_views.api_diagnosis_apply, name="api_diagnosis_apply"),
     path("api/diagnostics/<str:image_id>/", api_views.api_diagnosis_get, name="api_diagnosis_get"),
     path("api/diagnostics/<str:image_id>/image/", api_views.api_diagnosis_image, name="api_diagnosis_image"),
     path("api/reference/analyze/", api_views.api_reference_analyze, name="api_reference_analyze"),

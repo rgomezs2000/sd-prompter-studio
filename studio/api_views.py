@@ -1101,6 +1101,47 @@ def api_diagnose(request):
 
 @require_POST
 @json_api(("POST",))
+def api_diagnosis_apply(request):
+    """Apply diagnosis negative tags to an existing project (never auto-injected)."""
+    data = parse_json(request)
+    project_id = str(data.get("project_id") or "").strip()
+    if not project_id:
+        raise ValueError("Selecciona un proyecto de destino.")
+    project = load_project(project_id)
+    gate = _project_request_gate(project, request)
+    if gate:
+        return gate
+    submitted = data.get("negative_tags") or []
+    if not isinstance(submitted, list):
+        raise ValueError("negative_tags debe ser una lista.")
+    clean: list[str] = []
+    seen: set[str] = set()
+    for value in submitted[:100]:
+        tag = " ".join(str(value or "").split())[:240]
+        if tag and tag.casefold() not in seen:
+            seen.add(tag.casefold())
+            clean.append(tag)
+    existing = str(project.get("negative") or "").replace("\n", ",")
+    existing_parts = [part.strip() for part in existing.split(",") if part.strip()]
+    existing_keys = {part.casefold() for part in existing_parts}
+    additions = [tag for tag in clean if tag.casefold() not in existing_keys]
+    if additions:
+        project["negative"] = ", ".join(existing_parts + additions)
+    save_project(project)
+    return JsonResponse(
+        {
+            "ok": True,
+            "project_id": project_id,
+            "project_title": str(project.get("title") or ""),
+            "added": additions,
+            "applied": len(additions),
+            "negative": str(project.get("negative") or ""),
+        }
+    )
+
+
+@require_POST
+@json_api(("POST",))
 def api_reference_analyze(request):
     uploaded = request.FILES.get("image")
     if not uploaded:

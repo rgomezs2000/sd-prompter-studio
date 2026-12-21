@@ -29,26 +29,80 @@ from django.conf import settings
 WORKER_TIMEOUT_SECONDS = 240
 DEFAULT_IMAGE_SIZE = 576
 
-ANATOMY_TAG_INFO = {
-    "bad anatomy": {"es": "Anatomía incorrecta", "en": "Bad anatomy", "severity": "warning"},
-    "malformed hand": {"es": "Mano malformada", "en": "Malformed hand", "severity": "warning"},
-    "malformed foot": {"es": "Pie malformado", "en": "Malformed foot", "severity": "warning"},
-    "malformed eyes": {"es": "Ojos malformados", "en": "Malformed eyes", "severity": "warning"},
-    "malformed teeth": {"es": "Dientes malformados", "en": "Malformed teeth", "severity": "warning"},
-    "waxy skin": {"es": "Piel cerosa", "en": "Waxy skin", "severity": "warning"},
-    "flux chin": {"es": "Mentón tipo FLUX", "en": "FLUX chin", "severity": "warning"},
-    "incorrect reflection": {"es": "Reflejo incorrecto", "en": "Incorrect reflection", "severity": "warning"},
-    "missing nipples": {"es": "Pezones ausentes", "en": "Missing nipples", "severity": "warning"},
-    "malformed nipples": {"es": "Pezones malformados", "en": "Malformed nipples", "severity": "warning"},
-    "silicone breasts": {"es": "Pecho tipo silicona", "en": "Silicone breasts", "severity": "warning"},
-    "noise": {"es": "Ruido", "en": "Noise", "severity": "info"},
-    "watermark": {"es": "Marca de agua", "en": "Watermark", "severity": "info"},
-    "blocky": {"es": "Bloques/compresión visible", "en": "Blocky", "severity": "info"},
+ANATOMY_AREA_INFO = {
+    "hands": {"es": "Manos", "en": "Hands"},
+    "feet": {"es": "Pies", "en": "Feet"},
+    "face": {"es": "Cara", "en": "Face"},
+    "hair": {"es": "Cabello", "en": "Hair"},
+    "clothing": {"es": "Ropa", "en": "Clothing"},
+    "accessories": {"es": "Accesorios", "en": "Accessories"},
+    "body": {"es": "Cuerpo y anatomía", "en": "Body and anatomy"},
+    "objects": {"es": "Objetos", "en": "Objects"},
+    "artifacts": {"es": "Artefactos y texto", "en": "Artifacts and text"},
+    "other": {"es": "Otros", "en": "Other"},
 }
-# The 14 documented anomaly tags from the model card. The model's labels file
-# also contains 1800+ descriptive tags with default thresholds; those are
-# auxiliary training signals and must not be reported as anomalies.
+
+ANATOMY_TAG_INFO = {
+    "bad anatomy": {"es": "Anatomía incorrecta", "en": "Bad anatomy", "severity": "warning", "area": "body"},
+    "malformed hand": {"es": "Mano malformada", "en": "Malformed hand", "severity": "warning", "area": "hands"},
+    "malformed foot": {"es": "Pie malformado", "en": "Malformed foot", "severity": "warning", "area": "feet"},
+    "malformed eyes": {"es": "Ojos malformados", "en": "Malformed eyes", "severity": "warning", "area": "face"},
+    "malformed teeth": {"es": "Dientes malformados", "en": "Malformed teeth", "severity": "warning", "area": "face"},
+    "waxy skin": {"es": "Piel cerosa", "en": "Waxy skin", "severity": "warning", "area": "body"},
+    "flux chin": {"es": "Mentón tipo FLUX", "en": "FLUX chin", "severity": "warning", "area": "face"},
+    "incorrect reflection": {"es": "Reflejo incorrecto", "en": "Incorrect reflection", "severity": "warning", "area": "artifacts"},
+    "missing nipples": {"es": "Pezones ausentes", "en": "Missing nipples", "severity": "warning", "area": "body"},
+    "malformed nipples": {"es": "Pezones malformados", "en": "Malformed nipples", "severity": "warning", "area": "body"},
+    "silicone breasts": {"es": "Pecho tipo silicona", "en": "Silicone breasts", "severity": "warning", "area": "body"},
+    "noise": {"es": "Ruido", "en": "Noise", "severity": "info", "area": "artifacts"},
+    "watermark": {"es": "Marca de agua", "en": "Watermark", "severity": "info", "area": "artifacts"},
+    "blocky": {"es": "Bloques/compresión visible", "en": "Blocky", "severity": "info", "area": "artifacts"},
+}
+# The 14 documented anomaly tags from the model card. The rest of the curated
+# labels below are defect-like labels already present in the model vocabulary;
+# they are reported as extended, lower-confidence hints, never as documented
+# anomaly tags or verdicts. Descriptive labels (hair color, shoes, plain
+# anatomy tags, etc.) are deliberately not reported.
 DOCUMENTED_ANATOMY_TAGS = tuple(ANATOMY_TAG_INFO.keys())
+EXTENDED_ANATOMY_TAG_INFO = {
+    "extra troe": {"es": "Dedo extra en el pie", "en": "Extra toe", "area": "feet"},
+    "malformed face": {"es": "Cara malformada", "en": "Malformed face", "area": "face"},
+    "malformed tongue": {"es": "Lengua malformada", "en": "Malformed tongue", "area": "face"},
+    "cross eyed": {"es": "Ojos bizcos", "en": "Cross-eyed", "area": "face"},
+    "bad teeth": {"es": "Dientes defectuosos", "en": "Bad teeth", "area": "face"},
+    "flux skin": {"es": "Piel tipo FLUX", "en": "FLUX skin", "area": "body"},
+    "asymmetrical hair": {"es": "Cabello asimétrico", "en": "Asymmetrical hair", "area": "hair"},
+    "floating hair": {"es": "Cabello flotante", "en": "Floating hair", "area": "hair"},
+    "bad clothing": {"es": "Ropa defectuosa", "en": "Bad clothing", "area": "clothing"},
+    "ridiculous clothing": {"es": "Ropa ridícula", "en": "Ridiculous clothing", "area": "clothing"},
+    "torn clothes": {"es": "Ropa rasgada", "en": "Torn clothes", "area": "clothing"},
+    "fused jewelry": {"es": "Joyería fusionada", "en": "Fused jewelry", "area": "accessories"},
+    "unworn eyewear": {"es": "Gafas sin colocar", "en": "Unworn eyewear", "area": "accessories"},
+    "awkward fingers": {"es": "Dedos torpes", "en": "Awkward fingers", "area": "hands"},
+    "fused fingers": {"es": "Dedos fusionados", "en": "Fused fingers", "area": "hands"},
+    "extra hand": {"es": "Mano extra", "en": "Extra hand", "area": "hands"},
+    "elongated hands": {"es": "Manos alargadas", "en": "Elongated hands", "area": "hands"},
+    "elongated thumbs": {"es": "Pulgares alargados", "en": "Elongated thumbs", "area": "hands"},
+    "detached hand": {"es": "Mano separada", "en": "Detached hand", "area": "hands"},
+    "bad grip": {"es": "Agarre incorrecto", "en": "Bad grip", "area": "hands"},
+    "wrong grip": {"es": "Agarre equivocado", "en": "Wrong grip", "area": "hands"},
+    "malformed arm": {"es": "Brazo malformado", "en": "Malformed arm", "area": "body"},
+    "elongated arm": {"es": "Brazo alargado", "en": "Elongated arm", "area": "body"},
+    "malformed legs": {"es": "Piernas malformadas", "en": "Malformed legs", "area": "body"},
+    "malformed breast": {"es": "Pecho malformado", "en": "Malformed breast", "area": "body"},
+    "malformed penis": {"es": "Pene malformado", "en": "Malformed penis", "area": "body"},
+    "malformed vagina": {"es": "Vagina malformada", "en": "Malformed vagina", "area": "body"},
+    "ridiculous breasts": {"es": "Pecho ridículo", "en": "Ridiculous breasts", "area": "body"},
+    "malformed object": {"es": "Objeto malformado", "en": "Malformed object", "area": "objects"},
+    "duplicate objects": {"es": "Objetos duplicados", "en": "Duplicate objects", "area": "objects"},
+    "floating objects": {"es": "Objetos flotantes", "en": "Floating objects", "area": "objects"},
+    "malformed text": {"es": "Texto malformado", "en": "Malformed text", "area": "artifacts"},
+}
+ANATOMY_TAG_INFO = {
+    **ANATOMY_TAG_INFO,
+    **{tag: {**info, "severity": "info"} for tag, info in EXTENDED_ANATOMY_TAG_INFO.items()},
+}
+ANALYSIS_ANATOMY_TAGS = tuple(ANATOMY_TAG_INFO.keys())
 
 
 def _module_available(name: str) -> bool:
@@ -116,6 +170,9 @@ def anatomy_availability() -> dict:
         "labels_present": labels_present,
         "meta_present": meta_present,
         "image_size": DEFAULT_IMAGE_SIZE,
+        "areas": list(ANATOMY_AREA_INFO.keys()),
+        "documented_tag_count": len(DOCUMENTED_ANATOMY_TAGS),
+        "extended_tag_count": len(EXTENDED_ANATOMY_TAG_INFO),
         "ram": "8 GB+ recomendados",
         "device": "worker separado (proveedor ONNX según device: auto/cpu/cuda/rocm/xpu/mps/npu/tpu)",
         "worker": "python manage.py studio_anatomy --image <ruta>",
@@ -192,9 +249,24 @@ def analyze_anatomy(image_bytes: bytes) -> dict:
 def anatomy_tag_info(tag: str, language: str = "es") -> dict:
     info = ANATOMY_TAG_INFO.get(tag.lower())
     if not info:
-        return {"label": tag, "severity": "info"}
+        spanish = str(language or "es").lower().startswith("es")
+        return {
+            "label": tag,
+            "severity": "info",
+            "area": "other",
+            "area_label": ANATOMY_AREA_INFO["other"]["es" if spanish else "en"],
+            "documented": False,
+        }
     spanish = str(language or "es").lower().startswith("es")
-    return {"label": info["es"] if spanish else info["en"], "severity": info.get("severity", "warning")}
+    area = str(info.get("area") or "other")
+    area_info = ANATOMY_AREA_INFO.get(area, ANATOMY_AREA_INFO["other"])
+    return {
+        "label": info["es"] if spanish else info["en"],
+        "severity": info.get("severity", "warning"),
+        "area": area,
+        "area_label": area_info["es"] if spanish else area_info["en"],
+        "documented": tag.lower() in DOCUMENTED_ANATOMY_TAGS,
+    }
 
 
 def anatomy_findings(observation: dict, language: str = "es") -> list[dict]:
@@ -210,19 +282,34 @@ def anatomy_findings(observation: dict, language: str = "es") -> list[dict]:
         info = anatomy_tag_info(tag, language)
         score = float(item.get("score") or 0.0)
         threshold = float(item.get("threshold") or 0.0)
+        documented = bool(info.get("documented"))
+        caveat = (
+            "Es un indicio del modelo local de anomalías; no es un veredicto. Revisa la zona manualmente."
+            if spanish
+            else "This is a hint from the local anomaly model, not a verdict. Review the area manually."
+        )
+        if not documented:
+            caveat = (
+                "Etiqueta extendida del vocabulario del modelo (no es una de las 14 anomalías documentadas); "
+                "trátala como indicio de baja prioridad y revisa la zona manualmente."
+                if spanish
+                else "Extended label from the model vocabulary (not one of the 14 documented anomalies); "
+                "treat it as a low-priority hint and review the area manually."
+            )
         findings.append(
             {
                 "severity": info["severity"],
                 "code": "anatomy_" + "".join(ch if ch.isalnum() else "_" for ch in tag.lower()).strip("_"),
                 "title": info["label"],
                 "detail": (
-                    f"Puntuación {score:.2f} (umbral {threshold:.2f}). "
-                    "Es un indicio del modelo local de anomalías; no es un veredicto. Revisa la zona manualmente."
-                    if spanish
-                    else f"Score {score:.2f} (threshold {threshold:.2f}). "
-                    "This is a hint from the local anomaly model, not a verdict. Review the area manually."
+                    f"{('Puntuación' if spanish else 'Score')} {score:.2f} "
+                    f"({('umbral' if spanish else 'threshold')} {threshold:.2f}). {caveat}"
                 ),
                 "source": "local_anomaly_tagger",
+                "area": info.get("area", "other"),
+                "area_label": info.get("area_label", ""),
+                "tag": tag,
+                "documented": documented,
             }
         )
     return findings

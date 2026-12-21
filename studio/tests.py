@@ -3655,6 +3655,253 @@ class SemanticDiagnosisTests(StudioTestBase):
         self.assertIn('form.append("semantic"', diagnose_js)
 
 
+class DiagnosisCorrectionTests(StudioTestBase):
+    def test_extended_anatomy_labels_cover_requested_areas(self):
+        from .services.anatomy import anatomy_findings
+        from .services.anatomy_runtime import summarize_anatomy_scores
+
+        labels = [
+            "malformed foot",
+            "extra troe",
+            "bad clothing",
+            "asymmetrical hair",
+            "fused jewelry",
+            "malformed face",
+        ]
+        summary = summarize_anatomy_scores(labels, [2.0] * len(labels), {label: 0.5 for label in labels})
+        self.assertEqual(len(summary["documented_tags"]), 14)
+        self.assertIn("bad clothing", summary["extended_tags"])
+        self.assertTrue(set(labels).issubset({item["tag"] for item in summary["tags"]}))
+        findings = anatomy_findings({"tags": summary["tags"]}, "es")
+        by_tag = {item["tag"]: item for item in findings}
+        self.assertEqual(by_tag["malformed foot"]["area"], "feet")
+        self.assertTrue(by_tag["malformed foot"]["documented"])
+        self.assertEqual(by_tag["bad clothing"]["area"], "clothing")
+        self.assertFalse(by_tag["bad clothing"]["documented"])
+        self.assertEqual(by_tag["asymmetrical hair"]["area"], "hair")
+        self.assertEqual(by_tag["fused jewelry"]["area"], "accessories")
+        self.assertEqual(by_tag["malformed face"]["area"], "face")
+        self.assertEqual(by_tag["extra troe"]["area"], "feet")
+
+        descriptive = summarize_anatomy_scores(
+            ["shoes", "1girl"], [9.0, 9.0], {"shoes": 0.5, "1girl": 0.5}
+        )
+        self.assertEqual(descriptive["tags"], [])
+        self.assertEqual(descriptive["scores"], [])
+
+    def test_negative_presets_cover_feet_hair_accessories_and_objects(self):
+        from .services.negatives import negative_presets
+
+        groups = {group["id"]: group for group in negative_presets(1)["groups"]}
+        for group_id in ("hair", "accessories", "objects"):
+            self.assertIn(group_id, groups)
+        anatomy_options = {option["id"]: option for option in groups["anatomy"]["options"]}
+        self.assertIn("anatomy_feet", anatomy_options)
+        self.assertIn("anatomy_skin", anatomy_options)
+        self.assertIn("bad feet", anatomy_options["anatomy_feet"]["tags"])
+        self.assertTrue(anatomy_options["anatomy_feet"]["recommended"])
+        self.assertTrue(anatomy_options["anatomy_face"]["recommended"])
+        self.assertIn("floating hair", groups["hair"]["options"][0]["tags"])
+        self.assertIn("fused accessories", groups["accessories"]["options"][0]["tags"])
+
+    def test_build_correction_plan_aggregates_areas_and_tags(self):
+        from .services.corrections import build_correction_plan
+
+        report = {
+            "findings": [
+                {
+                    "severity": "warning",
+                    "code": "blurry",
+                    "title": "Enfoque bajo",
+                    "cause": "Bordes bajos",
+                    "recommendation": "Prueba más pasos o un upscaler.",
+                }
+            ],
+            "hands": {
+                "findings": [
+                    {"severity": "info", "code": "hands_two", "title": "Dos manos", "detail": "normal"},
+                    {"severity": "warning", "code": "hands_multiple", "title": "Tres manos", "detail": "revisa"},
+                ]
+            },
+            "anatomy": {
+                "findings": [
+                    {
+                        "severity": "warning",
+                        "code": "anatomy_malformed_foot",
+                        "title": "Pie malformado",
+                        "detail": "Puntuación alta",
+                        "area": "feet",
+                        "tag": "malformed foot",
+                    },
+                    {
+                        "severity": "info",
+                        "code": "anatomy_bad_clothing",
+                        "title": "Ropa defectuosa",
+                        "detail": "Etiqueta extendida",
+                        "area": "clothing",
+                        "tag": "bad clothing",
+                    },
+                ]
+            },
+            "semantic": {
+                "findings": [
+                    {
+                        "severity": "warning",
+                        "code": "floating_hair",
+                        "title": "Cabello flotante",
+                        "detail": "Mechones sueltos",
+                        "area": "hair",
+                        "negative_tags": ["asymmetrical hair"],
+                        "positive_tags": ["detailed hair"],
+                        "action": "Repinta el cabello",
+                    },
+                    {
+                        "severity": "info",
+                        "code": "wrong_accessory",
+                        "title": "Gafas mal colocadas",
+                        "detail": "Accesorio flotante",
+                        "area": "accessories",
+                        "negative_tags": ["unworn eyewear"],
+                        "positive_tags": [],
+                        "action": "",
+                    },
+                ]
+            },
+        }
+        plan = build_correction_plan(report, "es")
+        self.assertTrue(plan["has_corrections"])
+        self.assertEqual(
+            {area["id"] for area in plan["areas"]},
+            {"hands", "feet", "clothing", "hair", "accessories", "artifacts"},
+        )
+        negative = set(plan["negative_tags"])
+        for tag in ("bad feet", "malformed foot", "bad clothing", "asymmetrical hair", "unworn eyewear", "blurry"):
+            self.assertIn(tag, negative)
+        self.assertIn("detailed hair", plan["positive_tags"])
+        self.assertIn("Repinta el cabello", plan["actions"])
+        self.assertNotIn("hands_two", {item["code"] for item in plan["items"]})
+        self.assertIn("feet", {area["id"] for area in plan["available_areas"]})
+        self.assertIn("clothing", {area["id"] for area in plan["available_areas"]})
+
+    def test_diagnosis_apply_api_merges_negative_tags_and_respects_gate(self):
+        from .services.storage import load_project, save_project
+
+        project = self.create_project(title="Diagnosis target")
+        existing = self.put_json(f"/api/projects/{project['id']}/", {"negative": "existing tag"})
+        self.assertEqual(existing.status_code, 200, existing.content)
+        response = self.post_json(
+            "/api/diagnosis/apply/",
+            {
+                "project_id": project["id"],
+                "negative_tags": ["bad feet", "blurry", "bad feet", "existing tag"],
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["applied"], 2)
+        self.assertEqual(response.json()["negative"], "existing tag, bad feet, blurry")
+        saved = self.client.get(f"/api/projects/{project['id']}/").json()["project"]
+        self.assertEqual(saved["negative"], "existing tag, bad feet, blurry")
+        again = self.post_json(
+            "/api/diagnosis/apply/",
+            {"project_id": project["id"], "negative_tags": ["bad feet", "blurry"]},
+        )
+        self.assertEqual(again.status_code, 200, again.content)
+        self.assertEqual(again.json()["applied"], 0)
+
+        missing = self.post_json("/api/diagnosis/apply/", {"negative_tags": ["x"]})
+        self.assertEqual(missing.status_code, 400, missing.content)
+
+        gated_project = self.create_project(title="Gated diagnosis")
+        stored = load_project(gated_project["id"])
+        stored["content_mode"] = "nsfw"
+        save_project(stored)
+        gated = self.post_json(
+            "/api/diagnosis/apply/",
+            {"project_id": gated_project["id"], "negative_tags": ["bad clothing"]},
+        )
+        self.assertEqual(gated.status_code, 403, gated.content)
+        self.assertEqual(gated.json()["code"], "nsfw_gate_required")
+
+    def test_diagnose_page_and_api_surface_correction_plan(self):
+        project = self.create_project(title="Diagnosis target")
+        page = self.client.get("/diagnose/")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'id="diagnose-project"')
+        self.assertContains(page, 'id="diagnose-correction-wrap"')
+        self.assertContains(page, 'id="diagnose-correction-result"')
+        self.assertContains(page, "Diagnosis target")
+        diagnose_js = Path(settings.BASE_DIR, "studio", "static", "studio", "diagnose.js").read_text(encoding="utf-8")
+        for marker in ("renderCorrectionPlan", "applyCorrectionNegatives", "diagnoseApply", "diagnose-correction-result"):
+            self.assertIn(marker, diagnose_js)
+
+        buffer = io.BytesIO()
+        Image.new("RGB", (96, 96), (70, 90, 110)).save(buffer, format="PNG")
+        upload = SimpleUploadedFile("diagnosis.png", buffer.getvalue(), content_type="image/png")
+        response = self.client.post("/api/diagnose/", {"image": upload})
+        self.assertEqual(response.status_code, 200, response.content)
+        report = response.json()["diagnosis"]
+        plan = report["correction_plan"]
+        self.assertIn("available_areas", plan)
+        self.assertEqual(plan["language"], "es")
+        self.assertEqual(plan["has_corrections"], bool(plan["items"]))
+        area_ids = {item["id"] for item in plan["available_areas"]}
+        for area in ("feet", "face", "hair", "clothing", "accessories", "hands"):
+            self.assertIn(area, area_ids)
+
+    def test_semantic_prompt_covers_areas_and_returns_corrections(self):
+        from .services.diagnosis import analyze_semantics
+
+        save_settings({"vision_endpoint": "http://127.0.0.1:9/v1/chat/completions", "vision_model": "vlm"})
+        save_provider_secrets({"vision_api_key": "key"})
+        response = Mock(status_code=200)
+        response.raise_for_status.return_value = None
+        response.json.return_value = {
+            "choices": [
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "summary": "Ropa y cabello con defectos.",
+                                "findings": [
+                                    {
+                                        "code": "bad_clothing",
+                                        "severity": "warning",
+                                        "title": "Ropa",
+                                        "detail": "Costuras inconsistentes",
+                                        "area": "clothing",
+                                        "negative_tags": ["bad clothing"],
+                                        "positive_tags": ["detailed clothing"],
+                                        "action": "Repinta la prenda",
+                                    },
+                                    {
+                                        "code": "floating hair",
+                                        "severity": "info",
+                                        "title": "Cabello",
+                                        "detail": "Mechones sueltos",
+                                        "negative_tags": "asymmetrical hair, floating hair",
+                                    },
+                                ],
+                            }
+                        )
+                    }
+                }
+            ]
+        }
+        with patch("studio.services.diagnosis.requests.post", return_value=response) as fake_post:
+            result = analyze_semantics(b"img", "PNG", language="es")
+        self.assertEqual(result["error"], "")
+        self.assertEqual(result["findings"][0]["area"], "clothing")
+        self.assertEqual(result["findings"][0]["negative_tags"], ["bad clothing"])
+        self.assertEqual(result["findings"][0]["positive_tags"], ["detailed clothing"])
+        self.assertEqual(result["findings"][0]["action"], "Repinta la prenda")
+        self.assertEqual(result["findings"][1]["area"], "hair")
+        self.assertEqual(result["findings"][1]["negative_tags"], ["asymmetrical hair", "floating hair"])
+        instruction = fake_post.call_args.kwargs["json"]["messages"][1]["content"][0]["text"]
+        for term in ("feet/toes", "face/eyes/teeth", "hair/hairline", "clothing/fabric", "accessories/jewelry", "area"):
+            self.assertIn(term, instruction)
+        self.assertEqual(fake_post.call_args.kwargs["json"]["max_tokens"], 1600)
+
+
 class DownloadSizeLimitTests(StudioTestBase):
     def test_configured_limit_marks_oversized_job_as_error(self):
         data = b"x" * 8192

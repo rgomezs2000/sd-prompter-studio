@@ -27,6 +27,12 @@ NEGATIVE_GROUPS = [
                 "recommended": True,
             },
             {
+                "id": "anatomy_feet",
+                "label": {"es": "Pies y dedos de los pies", "en": "Feet and toes"},
+                "tags": ["bad feet", "malformed feet", "extra toes", "missing toes", "fused toes", "deformed feet", "poorly drawn feet"],
+                "recommended": True,
+            },
+            {
                 "id": "anatomy_limbs",
                 "label": {"es": "Extremidades", "en": "Limbs"},
                 "tags": ["extra limbs", "missing limbs", "malformed limbs", "extra arms", "extra legs"],
@@ -36,6 +42,12 @@ NEGATIVE_GROUPS = [
                 "id": "anatomy_face",
                 "label": {"es": "Rostro", "en": "Face"},
                 "tags": ["bad face", "asymmetrical eyes", "poorly drawn face", "mutated face"],
+                "recommended": True,
+            },
+            {
+                "id": "anatomy_skin",
+                "label": {"es": "Piel y superficie", "en": "Skin and surface"},
+                "tags": ["waxy skin", "plastic skin", "synthetic skin", "over-smoothed skin"],
                 "recommended": False,
             },
             {
@@ -66,6 +78,54 @@ NEGATIVE_GROUPS = [
                 "id": "clothing_folds",
                 "label": {"es": "Pliegues y telas", "en": "Folds and fabric"},
                 "tags": ["bad fabric folds", "inconsistent folds"],
+                "recommended": False,
+            },
+        ],
+    },
+    {
+        "id": "hair",
+        "label": {"es": "Cabello", "en": "Hair"},
+        "options": [
+            {
+                "id": "hair_general",
+                "label": {"es": "Cabello general", "en": "General hair"},
+                "tags": ["bad hair", "floating hair", "asymmetrical hair", "broken hair strands"],
+                "recommended": False,
+            },
+            {
+                "id": "hair_details",
+                "label": {"es": "Detalles y línea del cabello", "en": "Hair details and hairline"},
+                "tags": ["inconsistent hair length", "tangled hair", "hair clipping"],
+                "recommended": False,
+            },
+        ],
+    },
+    {
+        "id": "accessories",
+        "label": {"es": "Accesorios y joyería", "en": "Accessories and jewelry"},
+        "options": [
+            {
+                "id": "accessories_general",
+                "label": {"es": "Accesorios generales", "en": "General accessories"},
+                "tags": ["floating accessories", "fused accessories", "broken jewelry", "mismatched accessories"],
+                "recommended": False,
+            },
+            {
+                "id": "accessories_worn",
+                "label": {"es": "Accesorios mal colocados", "en": "Misplaced accessories"},
+                "tags": ["unworn eyewear", "misplaced glasses", "deformed eyewear"],
+                "recommended": False,
+            },
+        ],
+    },
+    {
+        "id": "objects",
+        "label": {"es": "Objetos y props", "en": "Objects and props"},
+        "options": [
+            {
+                "id": "objects_general",
+                "label": {"es": "Objetos generales", "en": "General objects"},
+                "tags": ["floating objects", "duplicate objects", "malformed objects", "cloned objects"],
                 "recommended": False,
             },
         ],

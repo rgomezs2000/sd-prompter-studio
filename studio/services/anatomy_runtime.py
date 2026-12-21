@@ -9,6 +9,7 @@ import math
 from PIL import Image
 
 from .anatomy import (
+    ANALYSIS_ANATOMY_TAGS,
     DEFAULT_IMAGE_SIZE,
     DOCUMENTED_ANATOMY_TAGS,
     anatomy_labels_path,
@@ -48,7 +49,7 @@ def load_thresholds(path) -> dict[str, float]:
 
 
 def summarize_anatomy_scores(labels: list[str], logits, thresholds: dict[str, float]) -> dict:
-    """Apply sigmoid and report only the model card's documented anomaly tags."""
+    """Apply sigmoid and report the curated documented/extended defect tags."""
     values = [float(value) for value in logits]
     if len(values) != len(labels):
         raise ValueError(f"El modelo de anatomía devolvió {len(values)} valores pero hay {len(labels)} etiquetas.")
@@ -56,7 +57,7 @@ def summarize_anatomy_scores(labels: list[str], logits, thresholds: dict[str, fl
     scores = {labels[index]: probabilities[index] for index in range(len(labels))}
     fired = []
     threshold_scores = []
-    for tag in DOCUMENTED_ANATOMY_TAGS:
+    for tag in ANALYSIS_ANATOMY_TAGS:
         if tag not in scores:
             continue
         threshold = thresholds.get(tag)
@@ -72,6 +73,7 @@ def summarize_anatomy_scores(labels: list[str], logits, thresholds: dict[str, fl
         "labels": len(labels),
         "thresholds": len(threshold_scores),
         "documented_tags": list(DOCUMENTED_ANATOMY_TAGS),
+        "extended_tags": [tag for tag in ANALYSIS_ANATOMY_TAGS if tag not in DOCUMENTED_ANATOMY_TAGS],
         "tags": fired,
         "scores": threshold_scores,
     }

@@ -120,6 +120,13 @@ def diagnose_page(request):
 
     hands_info = hands_availability()
     anatomy_info = anatomy_availability()
+    projects = []
+    for summary in list_projects():
+        try:
+            project = load_project(summary["id"])
+        except (FileNotFoundError, OSError, ValueError):
+            continue
+        projects.append({**summary, "requires_age_gate": is_sexual_content(project)})
     return _render(
         request,
         "studio/diagnose.html",
@@ -127,6 +134,7 @@ def diagnose_page(request):
         hands_reason=hands_info.get("reason", ""),
         anatomy_available=anatomy_info["available"],
         anatomy_reason=anatomy_info.get("reason", ""),
+        projects=projects,
     )
 
 

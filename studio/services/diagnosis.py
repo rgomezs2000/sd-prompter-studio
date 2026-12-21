@@ -23,6 +23,7 @@ from django.conf import settings
 from PIL import Image, ImageChops, ImageFile, ImageFilter, ImageStat, UnidentifiedImageError
 
 from .anatomy import analyze_anatomy, anatomy_availability, anatomy_findings
+from .corrections import AREA_INFO, build_correction_plan, infer_area
 from .hands import analyze_hands, hand_findings, hands_availability
 from .parser import parse_infotext
 from .settings_store import load_secrets, load_settings
@@ -46,6 +47,27 @@ def _finding(severity: str, code: str, title: str, cause: str, recommendation: s
         "recommendation": recommendation,
         "confidence": confidence,
     }
+
+
+def _semantic_tags(value) -> list[str]:
+    if isinstance(value, str):
+        value = value.replace("\n", ",").split(",")
+    if not isinstance(value, (list, tuple)):
+        return []
+    tags: list[str] = []
+    seen: set[str] = set()
+    for item in value[:12]:
+        text = re.sub(r"\s+", " ", str(item or "").strip())[:160]
+        if not text:
+            continue
+        key = text.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        tags.append(text)
+        if len(tags) >= 8:
+            break
+    return tags
 
 
 def _clipped_percent(rgb: Image.Image) -> float:
@@ -329,15 +351,25 @@ def analyze_semantics(image_bytes: bytes, image_format: str = "", *, language: s
         "GIF": "image/gif",
     }.get((image_format or "").upper(), "image/png")
     instruction = (
-        "Analyze this AI-generated image for typical Stable Diffusion defects. "
-        "Focus on hands and fingers, faces, anatomy, text or watermarks, artifacts/corruption, "
-        "composition, lighting and background consistency. Return only a JSON object, without markdown, with shape "
-        '{"summary": "one short English sentence", "findings": [{"code": "short_code", '
-        '"severity": "info|warning|error", "title": "short title", "detail": "one concise explanation"}]}. '
-        "Do not identify people, do not infer age or identity, and do not invent hidden facts."
+        "Analyze this AI-generated image for typical Stable Diffusion defects across the whole image. "
+        "Check every area even when it looks correct: hands/fingers, feet/toes, face/eyes/teeth, hair/hairline, "
+        "clothing/fabric folds/patterns, accessories/jewelry/eyewear/headwear, anatomy/body/proportions, "
+        "objects/props, text/watermarks, composition/framing, lighting/color, background/perspective and "
+        "artifacts/noise. Report only clear, visible defects; do not report intentional style choices and do "
+        "not invent hidden facts. Return only a JSON object, without markdown, with shape "
+        '{"summary": "one short sentence", "findings": [{"code": "short_code", '
+        '"area": "hands|feet|face|hair|clothing|accessories|body|objects|artifacts|composition|lighting|background|other", '
+        '"severity": "info|warning|error", "title": "short title", "detail": "one concise explanation", '
+        '"negative_tags": ["short prompt tags to avoid"], "positive_tags": ["short prompt tags to reinforce"], '
+        '"action": "one practical correction"}]}. '
+        "Use at most 24 findings, keep negative/positive tags short and in English (up to 6 tags per list), "
+        "and avoid duplicate findings. Do not identify people, do not infer age or identity, and do not invent hidden facts."
     )
     if language == "es":
-        instruction += " Los textos de summary/title/detail pueden estar en español."
+        instruction += (
+            " Los campos summary/title/detail/action pueden estar en español; los negative_tags y positive_tags "
+            "deben estar en inglés y ser cortos."
+        )
     body = {
         "model": model,
         "messages": [
@@ -354,7 +386,7 @@ def analyze_semantics(image_bytes: bytes, image_format: str = "", *, language: s
             },
         ],
         "temperature": 0.2,
-        "max_tokens": 700,
+        "max_tokens": 1600,
     }
     headers = {"Content-Type": "application/json"}
     if api_key:
@@ -396,16 +428,29 @@ def analyze_semantics(image_bytes: bytes, image_format: str = "", *, language: s
         if severity not in {"info", "warning", "error"}:
             severity = "info"
         code = re.sub(r"[^a-z0-9_]+", "_", str(item.get("code") or "semantic_finding").lower()).strip("_") or "semantic_finding"
+        title = str(item.get("title") or code)[:200]
+        detail = str(item.get("detail") or "")[:800]
+        area = str(item.get("area") or "").strip().lower()
+        if area not in AREA_INFO:
+            area = infer_area(code + " " + title + " " + detail)
+        area_label = AREA_INFO[area]["es" if language == "es" else "en"]
+        negative_tags = _semantic_tags(item.get("negative_tags"))
+        positive_tags = _semantic_tags(item.get("positive_tags"))
         findings.append(
             {
                 "severity": severity,
                 "code": code[:60],
-                "title": str(item.get("title") or code)[:200],
-                "detail": str(item.get("detail") or "")[:800],
+                "title": title,
+                "detail": detail,
                 "source": "external_vlm",
+                "area": area,
+                "area_label": area_label,
+                "negative_tags": negative_tags,
+                "positive_tags": positive_tags,
+                "action": str(item.get("action") or "")[:400],
             }
         )
-        if len(findings) >= 12:
+        if len(findings) >= 24:
             break
     result["findings"] = findings
     return result
@@ -455,15 +500,20 @@ def analyze_local_anatomy(image_bytes: bytes, *, language: str = "es") -> dict:
     spanish = str(language or "es").lower().startswith("es")
     notes = [
         (
-            "Modelo local de anomalías (DINOv3/PixlVault) en worker separado: etiquetas documentadas como bad anatomy, "
-            "malformed hand/foot/eyes/teeth, waxy skin, etc. Se ejecuta una sola pasada sobre la imagen completa (sin "
-            "recorte de rostro); no está validado en fotografías y sus etiquetas son indicios, no veredictos. "
+            "Modelo local de anomalías (DINOv3/PixlVault) en worker separado: las 14 etiquetas documentadas "
+            "(bad anatomy, malformed hand/foot/eyes/teeth, waxy skin, etc.) se complementan con etiquetas de defecto "
+            "del vocabulario del modelo para manos, pies, cara, cabello, ropa, accesorios, cuerpo, objetos y artefactos "
+            "(por ejemplo bad clothing, malformed face, asymmetrical hair, fused jewelry). Se ejecuta una sola pasada sobre "
+            "la imagen completa (sin recorte de rostro); no está validado en fotografías y sus etiquetas son indicios, "
+            "no veredictos. Las etiquetas extendidas son de prioridad informativa y pueden tener falsos positivos. "
             "'bad anatomy' es una etiqueta genérica de umbral alto y puede omitir defectos."
             if spanish
-            else "Local anomaly model (DINOv3/PixlVault) in a separate worker: documented tags such as bad anatomy, "
-            "malformed hand/foot/eyes/teeth, waxy skin, etc. Runs a single whole-image pass (no face crop); not "
-            "validated on photographs, and its tags are hints, not verdicts. 'bad anatomy' is a catch-all with a "
-            "high threshold and may miss defects."
+            else "Local anomaly model (DINOv3/PixlVault) in a separate worker: the 14 documented labels "
+            "(bad anatomy, malformed hand/foot/eyes/teeth, waxy skin, etc.) are complemented by defect labels from "
+            "the model vocabulary for hands, feet, face, hair, clothing, accessories, body, objects and artifacts "
+            "(for example bad clothing, malformed face, asymmetrical hair, fused jewelry). Runs a single whole-image "
+            "pass (no face crop); not validated on photographs, and its labels are hints, not verdicts. Extended labels "
+            "are informational and may have false positives. 'bad anatomy' is a catch-all with a high threshold and may miss defects."
         )
     ]
     availability = anatomy_availability()
@@ -537,6 +587,7 @@ def diagnose_image_file(
         report["hands"] = analyze_local_hands(path.read_bytes(), language=language)
     if anatomy:
         report["anatomy"] = analyze_local_anatomy(path.read_bytes(), language=language)
+    report["correction_plan"] = build_correction_plan(report, language=language)
     write_json(settings.STUDIO_DIAGNOSTICS_DIR / f"{image_id}.json", report)
     return report
 

@@ -25,6 +25,18 @@
           <label class="form-label" for="diagnose-recipe">{% tr "diagnose.recipe" %}</label>
           <textarea class="form-control" id="diagnose-recipe" rows="3" placeholder="Steps: 20, Sampler: Euler a, CFG scale: 7"></textarea>
         </div>
+        <div class="mb-3">
+          <label class="form-label" for="diagnose-project">{% tr "diagnose.project" %}</label>
+          <select class="form-select" id="diagnose-project">
+            <option value="">{% tr "diagnose.project_placeholder" %}</option>
+            {% for project in projects %}
+              <option value="{{ project.id }}" data-requires-gate="{% if project.requires_age_gate %}true{% else %}false{% endif %}">{{ project.title }}</option>
+            {% empty %}
+              <option value="" disabled>{% tr "diagnose.no_projects" %}</option>
+            {% endfor %}
+          </select>
+          <div class="small text-body-secondary">{% tr "diagnose.project_hint" %}</div>
+        </div>
         <div class="form-check mb-3">
           <input class="form-check-input" type="checkbox" id="diagnose-semantic">
           <label class="form-check-label" for="diagnose-semantic">{% tr "diagnose.semantic" %}</label>
@@ -65,6 +77,10 @@
           <div id="diagnose-semantic-wrap" class="d-none mt-3">
             <div class="studio-section-title">{% tr "diagnose.semantic_title" %}</div>
             <div id="diagnose-semantic-result"></div>
+          </div>
+          <div id="diagnose-correction-wrap" class="d-none mt-3">
+            <div class="studio-section-title">{% tr "diagnose.correction_plan" %}</div>
+            <div id="diagnose-correction-result"></div>
           </div>
           <div class="accordion mt-3" id="diagnose-details">
             <div class="accordion-item">

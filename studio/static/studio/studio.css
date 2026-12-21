@@ -913,6 +913,8 @@ html[data-bs-theme="light"] .text-secondary {
 
 .btn-accent {
   --bs-btn-color: #07111f;
+  --bs-btn-hover-color: #07111f;
+  --bs-btn-active-color: #07111f;
   --bs-btn-bg: var(--studio-accent);
   --bs-btn-border-color: var(--studio-accent);
   --bs-btn-hover-bg: color-mix(in srgb, var(--studio-accent) 86%, white);
@@ -926,6 +928,7 @@ html[data-bs-theme="light"] .text-secondary {
   --bs-btn-hover-bg: var(--studio-accent);
   --bs-btn-hover-border-color: var(--studio-accent);
   --bs-btn-hover-color: #07111f;
+  --bs-btn-active-color: #07111f;
 }
 
 .navbar .nav-link.active {
