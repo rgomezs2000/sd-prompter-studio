@@ -508,6 +508,14 @@ celda de arranque usa un botón y el servidor queda en ejecución hasta interrum
 de parada de Jupyter/VS Code. Al cerrar el lanzador local o detener la celda (Colab/Kaggle) se detienen
 servidor y túnel (vigilante de padre en `studio_serve`). La app no incluye Gradio ni login: protege el túnel.
 
+**Colab, dirección y URL:** `BIND=0.0.0.0` es la dirección de escucha dentro de la VM, no una URL para el
+navegador del usuario. La celda de arranque resuelve `google.colab.kernel.proxyPort(PORT)` en el kernel,
+imprime **URL de Colab (proxy)** y pasa `STUDIO_PROXY_URL` (para que el proceso servidor no dependa de
+`google.colab` en un subproceso) y `STUDIO_CSRF_TRUSTED_ORIGINS` al servidor. Abrí esa URL de proxy;
+`127.0.0.1` y `0.0.0.0` apuntan a la máquina del usuario o a la VM y no sirven desde el navegador local. Si el
+proxy no se resuelve, la alternativa es la celda de túnel `cloudflared`. El Studio no usa Gradio ni su túnel.
+La detección de Colab admite `COLAB_RELEASE_TAG`, así que también funciona en runtimes CPU sin GPU.
+
 ## 6. Analizadores opcionales
 
 Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-extra.txt`:

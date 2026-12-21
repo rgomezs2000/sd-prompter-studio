@@ -7,7 +7,9 @@ Gradio is not part of the Studio stack: the tunnel strategy is:
   (``STUDIO_OPEN_BROWSER=0`` disables it).
 - **Colab / Lightning.ai**: the notebook calls ``proxy_url()`` to resolve the
   environment's own port proxy and passes its origin via
-  ``STUDIO_CSRF_TRUSTED_ORIGINS`` before starting the server.
+  ``STUDIO_CSRF_TRUSTED_ORIGINS`` before starting the server. The notebook can
+  also pass the resolved link through ``STUDIO_PROXY_URL`` so the server child
+  process does not depend on ``google.colab`` being available there.
 - **Kaggle and other hosts without a port proxy**: an optional tunnel is
   started from the backend with the operator's ``cloudflared`` or ``ngrok``
   binary (never auto-installed); the URL is printed and, on a local desktop,
@@ -53,7 +55,7 @@ def wait_until_ready(port: int, timeout: float = 45.0) -> bool:
 def detect_environment() -> str:
     """Return ``colab``, ``kaggle``, ``lightning`` or ``local``."""
     env = os.environ
-    if env.get("COLAB_GPU") or env.get("COLAB_TPU_ADDR"):
+    if env.get("COLAB_GPU") or env.get("COLAB_TPU_ADDR") or env.get("COLAB_RELEASE_TAG"):
         return "colab"
     if env.get("KAGGLE_KERNEL_RUN_TYPE"):
         return "kaggle"
@@ -64,6 +66,9 @@ def detect_environment() -> str:
 
 def proxy_url(port: int) -> str:
     """Resolve the environment's own port proxy (Colab/Lightning) or ``""``."""
+    override = str(os.environ.get("STUDIO_PROXY_URL") or "").strip()
+    if override.startswith(("http://", "https://")):
+        return override
     environment = detect_environment()
     if environment == "colab":
         try:

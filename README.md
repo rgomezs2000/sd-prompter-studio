@@ -184,7 +184,7 @@ La celda **actualizador** ejecuta `git pull --ff-only` y actualiza dependencias 
 
 **No usan Gradio** (el stack es Django): la celda de arranque (`studio_start --open-browser`) conecta el backend con el proxy/túnel e intenta abrir la ventana por defecto:
 
-- **Colab:** el proxy de puertos del propio Colab (`google.colab.kernel.proxyPort(8000)`, activarlo en Environment/Ports); el cuaderno fija `STUDIO_CSRF_TRUSTED_ORIGINS` con el origen del proxy.
+- **Colab:** el proxy de puertos del propio Colab. La celda de arranque resuelve `google.colab.kernel.proxyPort(PORT)` en el kernel, muestra **URL de Colab (proxy)** y pasa `STUDIO_PROXY_URL` y `STUDIO_CSRF_TRUSTED_ORIGINS` al servidor. **Abrí esa URL**, no `http://0.0.0.0:8000` ni `127.0.0.1`: `BIND=0.0.0.0` es solo la dirección de escucha dentro de la VM de Colab. Si el proxy no se resuelve, usá la celda de túnel cloudflared. No hace falta el túnel de Gradio.
 - **Lightning.ai:** la URL del Studio (`LIGHTNING_APP_STATE_URL`), que ya lleva el control de acceso de tu cuenta.
 - **Kaggle y hosts sin proxy:** el backend levanta un **túnel cloudflared** (binario descargado por el cuaderno a `/tmp`; `STUDIO_TUNNEL`, `STUDIO_CLOUDFLARED_BIN`, `STUDIO_NGROK_BIN`) y el arranque imprime/abre la URL `*.trycloudflare.com`. Nunca se instala un binario automáticamente y el túnel se detiene con el proceso.
 

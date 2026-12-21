@@ -2522,20 +2522,51 @@ class LauncherAndUpdateTests(StudioTestBase):
     def test_tunnel_detects_environments(self):
         with patch.dict(
             os.environ,
-            {"COLAB_GPU": "", "COLAB_TPU_ADDR": "", "KAGGLE_KERNEL_RUN_TYPE": "InteractiveSession", "LIGHTNING_APP_STATE_URL": ""},
+            {
+                "COLAB_GPU": "",
+                "COLAB_TPU_ADDR": "",
+                "COLAB_RELEASE_TAG": "",
+                "KAGGLE_KERNEL_RUN_TYPE": "InteractiveSession",
+                "LIGHTNING_APP_STATE_URL": "",
+            },
             clear=False,
         ):
             self.assertEqual(detect_environment(), "kaggle")
+        with patch.dict(
+            os.environ,
+            {
+                "COLAB_GPU": "",
+                "COLAB_TPU_ADDR": "",
+                "COLAB_RELEASE_TAG": "2026.12",
+                "KAGGLE_KERNEL_RUN_TYPE": "",
+                "LIGHTNING_APP_STATE_URL": "",
+            },
+            clear=False,
+        ):
+            self.assertEqual(detect_environment(), "colab")
         with patch.dict(os.environ, {"COLAB_GPU": "1", "KAGGLE_KERNEL_RUN_TYPE": ""}, clear=False):
             self.assertEqual(detect_environment(), "colab")
         with patch.dict(
             os.environ,
-            {"COLAB_GPU": "", "KAGGLE_KERNEL_RUN_TYPE": "", "LIGHTNING_APP_STATE_URL": "https://app.lightning.ai/x"},
+            {
+                "COLAB_GPU": "",
+                "COLAB_RELEASE_TAG": "",
+                "KAGGLE_KERNEL_RUN_TYPE": "",
+                "LIGHTNING_APP_STATE_URL": "https://app.lightning.ai/x",
+            },
             clear=False,
         ):
             self.assertEqual(detect_environment(), "lightning")
         with patch.dict(
-            os.environ, {"COLAB_GPU": "", "KAGGLE_KERNEL_RUN_TYPE": "", "LIGHTNING_APP_STATE_URL": ""}, clear=False
+            os.environ,
+            {
+                "COLAB_GPU": "",
+                "COLAB_RELEASE_TAG": "",
+                "KAGGLE_KERNEL_RUN_TYPE": "",
+                "LIGHTNING_APP_STATE_URL": "",
+                "STUDIO_PROXY_URL": "",
+            },
+            clear=False,
         ):
             self.assertEqual(detect_environment(), "local")
 
@@ -2552,17 +2583,40 @@ class LauncherAndUpdateTests(StudioTestBase):
             self.assertFalse(opener.called)
 
     def test_exposure_report_local_without_tunnel_and_kaggle_with_tunnel(self):
-        with patch.dict(os.environ, {"STUDIO_OPEN_BROWSER": "0"}, clear=False):
+        with patch.dict(
+            os.environ,
+            {"STUDIO_OPEN_BROWSER": "0", "STUDIO_PROXY_URL": "", "COLAB_RELEASE_TAG": ""},
+            clear=False,
+        ):
             report = exposure_report(8123)
             self.assertEqual(report["environment"], "local")
             self.assertEqual(report["public_url"], "http://127.0.0.1:8123/")
             self.assertIsNone(report["tunnel_process"])
         with patch.dict(
-            os.environ, {"KAGGLE_KERNEL_RUN_TYPE": "x", "STUDIO_OPEN_BROWSER": "0"}, clear=False
+            os.environ,
+            {"KAGGLE_KERNEL_RUN_TYPE": "x", "STUDIO_OPEN_BROWSER": "0", "STUDIO_PROXY_URL": "", "COLAB_RELEASE_TAG": ""},
+            clear=False,
         ), patch("studio.services.tunnel.start_tunnel", return_value=("https://abc.trycloudflare.com", None)):
             report = exposure_report(8123)
             self.assertEqual(report["environment"], "kaggle")
             self.assertEqual(report["public_url"], "https://abc.trycloudflare.com")
+        with patch.dict(
+            os.environ,
+            {
+                "COLAB_GPU": "",
+                "COLAB_TPU_ADDR": "",
+                "COLAB_RELEASE_TAG": "2026.12",
+                "KAGGLE_KERNEL_RUN_TYPE": "",
+                "LIGHTNING_APP_STATE_URL": "",
+                "STUDIO_OPEN_BROWSER": "0",
+                "STUDIO_PROXY_URL": "https://abcd.colab.example/",
+            },
+            clear=False,
+        ):
+            report = exposure_report(8123)
+            self.assertEqual(report["environment"], "colab")
+            self.assertEqual(report["proxy_url"], "https://abcd.colab.example/")
+            self.assertEqual(report["public_url"], "https://abcd.colab.example/")
 
     def test_studio_update_dry_run_reports_state(self):
         output = io.StringIO()
@@ -2696,6 +2750,16 @@ class LauncherAndUpdateTests(StudioTestBase):
                 ]
                 self.assertEqual(len(update_cells), 1)
                 self.assertIn("(opcional)", update_cells[0].splitlines()[0])
+                start_cells = [
+                    source
+                    for source in code_by_cell
+                    if source.lstrip().startswith("#@title 5) Arrancar SD Prompter Studio")
+                ]
+                self.assertEqual(len(start_cells), 1)
+                if name == "colab":
+                    self.assertIn("STUDIO_PROXY_URL", start_cells[0])
+                    self.assertIn("proxyPort", start_cells[0])
+                    self.assertIn("STUDIO_CSRF_TRUSTED_ORIGINS", start_cells[0])
             else:
                 self.assertIn("ipywidgets", code_sources)
                 self.assertIn("widget_form", code_sources)

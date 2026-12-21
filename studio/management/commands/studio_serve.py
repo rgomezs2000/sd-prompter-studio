@@ -72,7 +72,8 @@ class Command(BaseCommand):
             tunnel_process = report.get("tunnel_process")
             self.stdout.write("SD Prompter Studio")
             self.stdout.write(f"  Entorno: {report.get('environment')}")
-            self.stdout.write(f"  Local:   {report.get('local_url')}")
+            local_label = "Local:" if report.get("environment") == "local" else "Interno:"
+            self.stdout.write(f"  {local_label} {report.get('local_url')}")
             if report.get("proxy_url"):
                 self.stdout.write(f"  Proxy:   {report.get('proxy_url')}")
             if report.get("tunnel_url"):
