@@ -324,7 +324,14 @@ def format_core_attribute(attribute: dict, profile: dict) -> str:
         "tag_bank_compatible": str(profile.get("dialect") or "tags") in {"tags", "hybrid"},
     }
     canonical = canonical_key(key, category)
-    return _format_key_for_info(canonical, category, effective)[0]
+    prompt = _format_key_for_info(canonical, category, effective)[0]
+    if prompt and category == "artist":
+        if not effective.get("tag_bank_compatible"):
+            return f"in the style of {prompt}"
+        prefix = str(effective.get("artist_prefix") or "")
+        if prefix:
+            return f"{prefix}{prompt}"
+    return prompt
 
 
 def format_key_for_profile(
@@ -873,11 +880,22 @@ def source_summary(tag: dict, *, remote: bool = False) -> str:
     return " · ".join(names)
 
 
-def _tag_payload(tag: dict, profile: dict, *, remote: bool = False, count: int | None = None) -> dict:
+def _tag_payload(
+    tag: dict,
+    profile: dict,
+    *,
+    remote: bool = False,
+    count: int | None = None,
+    attribute: bool = False,
+) -> dict:
     key = str(tag.get("key") or canonical_key(tag.get("name", ""), tag.get("category", "general")))
     category = str(tag.get("category") or "general")
     categories = list(tag.get("categories") or [category])
-    prompt, compatible = _format_key_for_info(key, category, profile)
+    if attribute:
+        prompt = format_core_attribute({"key": key, "category": category}, profile)
+        compatible = category != "rating" and bool(profile.get("tag_bank_compatible"))
+    else:
+        prompt, compatible = _format_key_for_info(key, category, profile)
     actual_count = int(count if count is not None else tag.get("count") or 0)
     return {
         "name": key,
@@ -944,6 +962,7 @@ def search_tag_bank(
     profile_id: str | None = None,
     profile_overrides: dict | list | None = None,
     include_remote: bool = True,
+    attribute: bool = False,
 ) -> dict:
     """Search local canonical tags and Danbooru, deduplicated into one result."""
     query = str(query or "").strip()
@@ -1002,7 +1021,13 @@ def search_tag_bank(
 
     result_items.sort(key=sort_key)
     payloads = [
-        _tag_payload(item, profile, remote=bool(item.get("_remote") or not item.get("models")), count=int(item.get("count") or 0))
+        _tag_payload(
+            item,
+            profile,
+            remote=bool(item.get("_remote") or not item.get("models")),
+            count=int(item.get("count") or 0),
+            attribute=attribute,
+        )
         for item in result_items[:limit_value]
     ]
     return {
@@ -1032,6 +1057,7 @@ def browse_tag_bank(
     limit: int = 24,
     profile_id: str | None = None,
     profile_overrides: dict | list | None = None,
+    attribute: bool = False,
 ) -> dict:
     """Return popular local canonical attributes for the editor's visual picker."""
     requested = str(category or "general").strip().lower()
@@ -1051,7 +1077,13 @@ def browse_tag_bank(
     items.sort(key=lambda tag: (-int(tag.get("count") or 0), str(tag.get("key") or "")))
     return {
         "tags": [
-            _tag_payload(tag, profile, remote=False, count=int(tag.get("count") or 0))
+            _tag_payload(
+                tag,
+                profile,
+                remote=False,
+                count=int(tag.get("count") or 0),
+                attribute=attribute,
+            )
             for tag in items[:limit_value]
         ],
         "browse": True,
@@ -1208,6 +1240,7 @@ def tag_core_search(
     profile_id: str | None = None,
     profile_overrides: dict | list | None = None,
     include_remote: bool = True,
+    attribute: bool = False,
 ) -> dict:
     return search_tag_bank(
         query,
@@ -1216,6 +1249,7 @@ def tag_core_search(
         profile_id=profile_id,
         profile_overrides=profile_overrides,
         include_remote=include_remote,
+        attribute=attribute,
     )
 
 

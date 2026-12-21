@@ -2937,8 +2937,8 @@
     setCoreAttributeSummary(T("common.loading", "Loading…"));
     var useSearch = query.length >= 2;
     var url = useSearch
-      ? window.STUDIO.urls.tagCoreSearch + "?q=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(coreAttributeCategory) + "&limit=24&" + tagCoreProfileParams()
-      : window.STUDIO.urls.tagCoreBrowse + "?category=" + encodeURIComponent(coreAttributeCategory) + "&limit=24&" + tagCoreProfileParams();
+      ? window.STUDIO.urls.tagCoreSearch + "?q=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(coreAttributeCategory) + "&limit=24&attribute=1&" + tagCoreProfileParams()
+      : window.STUDIO.urls.tagCoreBrowse + "?category=" + encodeURIComponent(coreAttributeCategory) + "&limit=24&attribute=1&" + tagCoreProfileParams();
     window.Studio.apiFetch("GET", url).then(function (data) {
       if (sequence !== coreAttributeRequestSeq) return;
       coreAttributeResults = data.tags || [];

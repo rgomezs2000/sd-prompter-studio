@@ -437,6 +437,7 @@ def _tag_search_response(request) -> JsonResponse:
         limit=limit,
         profile_id=profile,
         profile_overrides=overrides,
+        attribute=str(request.GET.get("attribute") or "").strip().lower() in {"1", "true", "on", "yes"},
     )
     return JsonResponse(
         {
@@ -467,6 +468,7 @@ def api_tags_browse(request):
         limit=limit,
         profile_id=profile,
         profile_overrides=overrides,
+        attribute=str(request.GET.get("attribute") or "").strip().lower() in {"1", "true", "on", "yes"},
     )
     return JsonResponse({"ok": True, "provider": "tag-core", **result})
 

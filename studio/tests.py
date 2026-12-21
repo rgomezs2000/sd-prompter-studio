@@ -4261,6 +4261,7 @@ class CoreAttributeTests(StudioTestBase):
             {"name": "long_hair", "category": "general", "count": 50},
             {"name": "ganyu_(genshin_impact)", "category": "character", "count": 30},
             {"name": "watercolor", "category": "style", "count": 20},
+            {"name": "some_artist", "category": "artist", "count": 10},
         ]
         (folder / "labels.json").write_text(json.dumps({"labels": labels}), encoding="utf-8")
         tag_core.build_core(persist=True)
@@ -4308,6 +4309,27 @@ class CoreAttributeTests(StudioTestBase):
         self.assertEqual(phrase, "ganyu (genshin impact)")
         self.assertEqual(
             tag_core.format_core_attribute({"text": "soft rim light"}, {"dialect": "nl"}), "soft rim light"
+        )
+        self.assertEqual(
+            tag_core.format_core_attribute(
+                {"key": "some_artist", "category": "artist"},
+                {"dialect": "tags", "tag_bank_compatible": True, "artist_prefix": "artist:"},
+            ),
+            "artist:some artist",
+        )
+        self.assertEqual(
+            tag_core.format_core_attribute(
+                {"key": "some_artist", "category": "artist"},
+                {"dialect": "hybrid", "tag_bank_compatible": True, "artist_prefix": "@"},
+            ),
+            "@some artist",
+        )
+        self.assertEqual(
+            tag_core.format_core_attribute(
+                {"key": "some_artist", "category": "artist"},
+                {"dialect": "nl", "tag_bank_compatible": False},
+            ),
+            "in the style of some artist",
         )
 
     def test_project_attributes_roundtrip_and_compiler_formatting(self):
@@ -4411,6 +4433,17 @@ class CoreAttributeTests(StudioTestBase):
         by_name = {tag["name"]: tag for tag in general.json()["tags"]}
         self.assertEqual(by_name["smile"]["prompt"], "smile")
         self.assertEqual(by_name["watercolor"]["category_name"], "style")
+        artist = self.client.get(
+            "/api/tags/browse/?category=artist&limit=5&profile=sdxl_noobai&attribute=1"
+        )
+        self.assertEqual(artist.status_code, 200, artist.content)
+        self.assertEqual(artist.json()["tags"][0]["prompt"], "artist:some artist")
+        artist_flux = self.client.get(
+            "/api/tags/browse/?category=artist&limit=5&profile=flux&attribute=1"
+        )
+        self.assertEqual(artist_flux.json()["tags"][0]["prompt"], "in the style of some artist")
+        artist_raw = self.client.get("/api/tags/browse/?category=artist&limit=5&profile=sdxl_noobai")
+        self.assertEqual(artist_raw.json()["tags"][0]["prompt"], "some artist")
 
         project = self.create_project(profile="sdxl_illustrious")
         page = self.client.get(f"/projects/{project['id']}/")
