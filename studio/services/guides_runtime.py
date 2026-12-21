@@ -22,7 +22,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from .guides import GUIDE_MAX_EDGE
-from .ort_providers import resolve_onnx_providers
+from .ort_providers import create_onnx_session
 from .tagger import image_input_values
 
 DEFAULT_DEPTH_SIZE = 518
@@ -86,7 +86,7 @@ def run_depth(image_bytes: bytes, *, size: int = DEFAULT_DEPTH_SIZE, invert: boo
     except Exception as exc:  # noqa: BLE001 - PIL raises several error types
         raise ValueError("La imagen no se pudo leer para el mapa de profundidad.") from exc
     try:
-        session = ort.InferenceSession(str(depth_model_path()), providers=resolve_onnx_providers())
+        session = create_onnx_session(ort, depth_model_path())
         input_name = session.get_inputs()[0].name
         tensor = np.asarray(values_in, dtype=np.float32).reshape(1, 3, size, size)
         outputs = session.run(None, {input_name: tensor})
@@ -131,7 +131,7 @@ def run_pose_onnx(image_bytes: bytes, *, size: int = 512, invert: bool = False) 
     except Exception as exc:  # noqa: BLE001
         raise ValueError("La imagen no se pudo leer para el mapa de pose.") from exc
     try:
-        session = ort.InferenceSession(str(pose_model_path()), providers=resolve_onnx_providers())
+        session = create_onnx_session(ort, pose_model_path())
         input_name = session.get_inputs()[0].name
         tensor = np.asarray(values_in, dtype=np.float32).reshape(1, 3, size, size)
         outputs = session.run(None, {input_name: tensor})

@@ -17,6 +17,22 @@
 #            # Apple MPS (macOS): PyTorch estándar ya trae MPS; no hace falta nada.
 #            # TPU (Cloud TPU VM): consulta la matriz de la release (TorchTPU o JAX).
 
+# --- Aceleración por NPU / acelerador de IA (elige UN wheel de onnxruntime) -
+# No instales a la vez varios paquetes que proporcionan el módulo onnxruntime.
+# onnxruntime-qnn         # Qualcomm Hexagon NPU (Windows ARM64; QNNExecutionProvider,
+#                        # backend HTP/NPU por defecto; requiere QNN/QAIRT runtime)
+# onnxruntime-openvino    # Intel NPU/GPU/CPU (OpenVINOExecutionProvider; con
+#                        # device=npu el worker fuerza device_type=NPU). Requiere
+#                        # instalar OpenVINO Runtime y cargar setupvars.bat/sh (el
+#                        # wheel no incluye openvino.dll; sin él cae a CPU).
+# onnxruntime-vitisai     # AMD Ryzen AI/XDNA (VitisAIExecutionProvider; se instala
+#                        # con el SDK de Ryzen AI, puede requerir config de NPU)
+# onnxruntime             # En macOS arm64 el wheel oficial incluye CoreMLExecutionProvider
+#                        # (Apple Neural Engine; con device=npu se usa CPUAndNeuralEngine)
+# También se soportan CANNExecutionProvider/RKNPUExecutionProvider si el wheel
+# vendor los expone. El worker aplica opciones NPU y, si la sesión NPU falla,
+# reintenta en CPU; Configuración → dispositivo = NPU.
+
 # --- Analizadores opcionales de imagen (necesitan 8 GB+ recomendados) ------
 # Tagger local (ONNX) en worker separado (`manage.py studio_tagger`):
 # onnxruntime  # CPU; usa onnxruntime-gpu si instalas torch CUDA (ver arriba)

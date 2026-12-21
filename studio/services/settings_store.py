@@ -239,7 +239,7 @@ def _normalise(values: dict) -> dict:
         merged["download_concurrency"] = 1
     if merged.get("low_memory") not in {"auto", "on", "off"}:
         merged["low_memory"] = "auto"
-    if merged.get("device") not in {"auto", "cpu", "cuda", "rocm", "xpu", "tpu", "mps"}:
+    if merged.get("device") not in {"auto", "cpu", "cuda", "rocm", "xpu", "mps", "npu", "tpu"}:
         merged["device"] = "auto"
     if merged.get("nsfw_gate") not in {"session", "remember"}:
         merged["nsfw_gate"] = "session"

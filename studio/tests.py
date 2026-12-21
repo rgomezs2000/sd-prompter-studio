@@ -2640,6 +2640,91 @@ class HardwareMatrixTests(StudioTestBase):
         self.assertContains(page, "hardware-matrix")
 
 
+class NpuSupportTests(StudioTestBase):
+    def test_npu_info_requires_hardware_and_runtime(self):
+        from .services import npu
+
+        env = {"STUDIO_NPU_DEVICE": "", "STUDIO_NPU_PROVIDER": ""}
+        with patch("studio.services.npu._detect_npu_devices", return_value=("Intel(R) AI Boost",)), patch(
+            "studio.services.npu._runtime_provider_hints", return_value=("OpenVINOExecutionProvider",)
+        ), patch.dict(os.environ, env, clear=False):
+            info = npu.npu_info()
+        self.assertTrue(info["available"])
+        self.assertTrue(info["detected"])
+        self.assertEqual(info["devices"], ["Intel(R) AI Boost"])
+        self.assertEqual(info["providers"], ["OpenVINOExecutionProvider"])
+        self.assertEqual(info["reason"], "")
+
+        with patch("studio.services.npu._detect_npu_devices", return_value=("AMD IPU Device",)), patch(
+            "studio.services.npu._runtime_provider_hints", return_value=()
+        ), patch.dict(os.environ, env, clear=False):
+            no_runtime = npu.npu_info()
+        self.assertFalse(no_runtime["available"])
+        self.assertIn("hardware NPU", no_runtime["reason"])
+        self.assertIn("wheel", no_runtime["reason"])
+
+        with patch("studio.services.npu._detect_npu_devices", return_value=()), patch(
+            "studio.services.npu._runtime_provider_hints", return_value=("CoreMLExecutionProvider",)
+        ), patch.dict(os.environ, env, clear=False):
+            no_harness = npu.npu_info()
+        self.assertFalse(no_harness["available"])
+        self.assertIn("no se detectó hardware NPU", no_harness["reason"])
+
+    def test_npu_info_runtime_probe_uses_onnxruntime_providers(self):
+        from .services import npu
+
+        probed = (
+            ["QNNExecutionProvider"],
+            ["QNNExecutionProvider", "CPUExecutionProvider"],
+            True,
+        )
+        with patch("studio.services.npu._detect_npu_devices", return_value=("NPU Compute Accelerator Device",)), patch(
+            "studio.services.npu._runtime_provider_hints", return_value=()
+        ), patch("studio.services.npu._onnxruntime_npu_providers", return_value=probed), patch.dict(
+            os.environ, {"STUDIO_NPU_DEVICE": "", "STUDIO_NPU_PROVIDER": ""}, clear=False
+        ):
+            info = npu.npu_info(probe_runtime=True)
+        self.assertTrue(info["available"])
+        self.assertEqual(info["runtime_source"], "onnxruntime")
+        self.assertEqual(info["providers"], ["QNNExecutionProvider"])
+        self.assertEqual(
+            info["onnxruntime_available_providers"],
+            ["QNNExecutionProvider", "CPUExecutionProvider"],
+        )
+
+    def test_matrix_and_settings_include_npu_device(self):
+        from .services.hardware_matrix import matrix_report
+        from .services.settings_store import load_settings, save_settings
+
+        hardware = {
+            "os": "Windows",
+            "machine": "ARM64",
+            "ram": {},
+            "torch": {"available": True, "cuda": False, "rocm": False, "xpu": False, "mps": False},
+            "tpu": {"detected": False},
+            "npu": {
+                "detected": True,
+                "devices": ["NPU Compute Accelerator Device"],
+                "providers": ["QNNExecutionProvider"],
+                "available": True,
+                "reason": "",
+            },
+        }
+        report = matrix_report(hardware)
+        by_id = {row["id"]: row for row in report["devices"]}
+        self.assertTrue(by_id["npu"]["local"])
+        self.assertTrue(by_id["npu"]["supported_on_this_os"])
+        self.assertTrue(by_id["npu"]["available"])
+        hardware["npu"] = {"detected": False, "devices": [], "providers": [], "available": False, "reason": "sin NPU"}
+        unavailable = {row["id"]: row for row in matrix_report(hardware)["devices"]}
+        self.assertFalse(unavailable["npu"]["available"])
+        self.assertEqual(unavailable["npu"]["reason"], "sin NPU")
+        page = self.client.get("/settings/")
+        self.assertContains(page, 'value="npu"')
+        save_settings({"device": "npu"})
+        self.assertEqual(load_settings()["device"], "npu")
+
+
 class GitLabBitbucketProviderTests(StudioTestBase):
     def test_search_gitlab_and_bitbucket_use_tokens(self):
         from .services.hub import search_provider
@@ -3252,35 +3337,88 @@ class LocalAnalyzerTests(StudioTestBase):
         self.assertEqual(english[0]["title"], "Bad anatomy")
 
     def test_onnx_provider_selection_and_worker_usage(self):
-        from .services.ort_providers import normalize_device, resolve_onnx_providers
+        from .services.ort_providers import (
+            normalize_device,
+            resolve_onnx_providers,
+            resolve_onnx_session_config,
+        )
 
         cpu = "CPUExecutionProvider"
         cuda = "CUDAExecutionProvider"
+        qnn = "QNNExecutionProvider"
+        vitis = "VitisAIExecutionProvider"
+        openvino = "OpenVINOExecutionProvider"
+        coreml = "CoreMLExecutionProvider"
         self.assertEqual(normalize_device("bogus"), "auto")
+        self.assertEqual(normalize_device("npu"), "npu")
         self.assertEqual(resolve_onnx_providers("cpu", [cuda, cpu]), [cpu])
         self.assertEqual(resolve_onnx_providers("cuda", [cuda, cpu]), [cuda, cpu])
         self.assertEqual(resolve_onnx_providers("cuda", [cpu]), [cpu])
         self.assertEqual(resolve_onnx_providers("cuda", []), [cpu])
         self.assertEqual(resolve_onnx_providers("auto", [cuda, cpu]), [cuda, cpu])
         self.assertEqual(resolve_onnx_providers("auto", [cpu]), [cpu])
+        self.assertEqual(resolve_onnx_providers("auto", [qnn, cpu]), [qnn, cpu])
         self.assertEqual(
             resolve_onnx_providers("rocm", ["ROCMExecutionProvider", cpu]),
             ["ROCMExecutionProvider", cpu],
         )
         self.assertEqual(
-            resolve_onnx_providers("xpu", ["OpenVINOExecutionProvider", cpu]),
-            ["OpenVINOExecutionProvider", cpu],
+            resolve_onnx_providers("xpu", [openvino, cpu]),
+            [openvino, cpu],
         )
         self.assertEqual(
-            resolve_onnx_providers("mps", ["CoreMLExecutionProvider", cpu]),
-            ["CoreMLExecutionProvider", cpu],
+            resolve_onnx_providers("mps", [coreml, cpu]),
+            [coreml, cpu],
         )
+        self.assertEqual(
+            resolve_onnx_providers("npu", [openvino, qnn, vitis, coreml, cpu]),
+            [qnn, vitis, openvino, coreml, cpu],
+        )
+        self.assertEqual(resolve_onnx_providers("npu", [cuda, cpu]), [cpu])
         # No local ONNX Runtime TPU provider is integrated: it must fall back to CPU.
         self.assertEqual(resolve_onnx_providers("tpu", [cuda, cpu]), [cpu])
+        npu_config = resolve_onnx_session_config("npu", [openvino, cpu])
+        self.assertEqual(npu_config["providers"], [openvino, cpu])
+        self.assertEqual(npu_config["provider_options"], [{"device_type": "NPU"}, {}])
+        coreml_config = resolve_onnx_session_config("npu", [coreml, cpu])
+        self.assertEqual(coreml_config["provider_options"], [{"MLComputeUnits": "CPUAndNeuralEngine"}, {}])
+        self.assertEqual(resolve_onnx_session_config("npu", [cpu])["provider_options"], [{}])
+        # Auto lets the provider choose (OpenVINO AUTO/CoreML ALL/QNN HTP).
+        self.assertEqual(resolve_onnx_session_config("auto", [openvino, cpu])["provider_options"], [{}, {}])
         for name in ("tagger.py", "guides_runtime.py", "anatomy_runtime.py"):
             source = Path(settings.BASE_DIR, "studio", "services", name).read_text(encoding="utf-8")
-            self.assertIn("resolve_onnx_providers", source)
+            self.assertIn("create_onnx_session", source)
             self.assertNotIn('providers=["CPUExecutionProvider"]', source)
+
+    def test_create_onnx_session_falls_back_to_cpu(self):
+        from .services import ort_providers
+
+        calls = []
+
+        class FakeSession:
+            def __init__(self, path, providers=None, provider_options=None):
+                self.path = path
+                self.providers = providers
+                self.provider_options = provider_options
+
+        class FakeOrt:
+            @staticmethod
+            def InferenceSession(path, providers=None, provider_options=None):
+                calls.append((path, providers, provider_options))
+                if "QNNExecutionProvider" in (providers or []):
+                    raise RuntimeError("NPU unavailable")
+                return FakeSession(path, providers=providers, provider_options=provider_options)
+
+        config = {
+            "device": "npu",
+            "providers": ["QNNExecutionProvider", "CPUExecutionProvider"],
+            "provider_options": [{}, {}],
+        }
+        with patch("studio.services.ort_providers.resolve_onnx_session_config", return_value=config):
+            session = ort_providers.create_onnx_session(FakeOrt, "model.onnx")
+        self.assertEqual(session.providers, ["CPUExecutionProvider"])
+        self.assertEqual(calls[0][1], ["QNNExecutionProvider", "CPUExecutionProvider"])
+        self.assertEqual(calls[1][1], ["CPUExecutionProvider"])
 
     def test_anatomy_metadata_helpers(self):
         from .services.anatomy_runtime import load_labels, load_thresholds, summarize_anatomy_scores

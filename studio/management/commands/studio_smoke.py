@@ -22,7 +22,12 @@ from studio.services.hardware import hardware_report
 from studio.services.anatomy import anatomy_availability
 from studio.services.download_tools import download_tools_status
 from studio.services.hands import hands_availability
-from studio.services.ort_providers import onnxruntime_available_providers, resolve_onnx_providers
+from studio.services.npu import npu_info
+from studio.services.ort_providers import (
+    onnxruntime_available_providers,
+    resolve_onnx_providers,
+    resolve_onnx_session_config,
+)
 from studio.services.tagger import tagger_availability
 from studio.services.taxonomy import get_taxonomy, validate_taxonomy
 
@@ -100,7 +105,15 @@ class Command(BaseCommand):
         add(
             "onnxruntime_optional",
             True,
-            f"available={onnxruntime_available_providers()} resolved={resolve_onnx_providers()}",
+            f"available={onnxruntime_available_providers()} resolved={resolve_onnx_providers()} "
+            f"options={resolve_onnx_session_config()['provider_options']}",
+            required=False,
+        )
+        npu = npu_info(probe_runtime=True)
+        add(
+            "npu_optional",
+            True,
+            f"available={npu['available']} devices={npu['devices']} providers={npu['providers']}",
             required=False,
         )
         tools = download_tools_status()

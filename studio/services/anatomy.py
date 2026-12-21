@@ -117,7 +117,7 @@ def anatomy_availability() -> dict:
         "meta_present": meta_present,
         "image_size": DEFAULT_IMAGE_SIZE,
         "ram": "8 GB+ recomendados",
-        "device": "cpu en worker separado (gpu opcional con onnxruntime-gpu)",
+        "device": "worker separado (proveedor ONNX según device: auto/cpu/cuda/rocm/xpu/mps/npu/tpu)",
         "worker": "python manage.py studio_anatomy --image <ruta>",
     }
 

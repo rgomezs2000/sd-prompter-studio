@@ -33,7 +33,7 @@ from pathlib import Path
 from django.conf import settings
 from PIL import Image
 
-from .ort_providers import resolve_onnx_providers
+from .ort_providers import create_onnx_session
 from .tagger_models import PREPROCESS_PROFILES
 
 DEFAULT_SIZE = 448
@@ -127,7 +127,7 @@ def tagger_availability() -> dict:
         "profile": profile,
         "preprocess": preprocess,
         "ram": "8 GB+ recomendados",
-        "device": "cpu en worker separado (gpu opcional con onnxruntime-gpu)",
+        "device": "worker separado (proveedor ONNX según device: auto/cpu/cuda/rocm/xpu/mps/npu/tpu)",
         "worker": "python manage.py studio_tagger --image <ruta>",
     }
 
@@ -431,7 +431,7 @@ def run_onnx_inference(
     except ImportError as exc:
         raise ValueError("El tagger local requiere onnxruntime y numpy (ver requirements-extra.txt).") from exc
     try:
-        session = ort.InferenceSession(str(_model_path()), providers=resolve_onnx_providers())
+        session = create_onnx_session(ort, _model_path())
         input_meta = session.get_inputs()[0]
         input_name = str(getattr(input_meta, "name", "") or "input")
         raw_shape = getattr(input_meta, "shape", None)

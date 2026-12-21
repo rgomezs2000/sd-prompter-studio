@@ -13,6 +13,8 @@ import shutil
 import sys
 from pathlib import Path
 
+from .npu import npu_info
+
 try:
     import psutil
 except ImportError:  # pragma: no cover - optional dependency
@@ -81,6 +83,7 @@ def hardware_report() -> dict:
     machine = platform.machine().lower()
     torch = _torch_info()
     tpu = _tpu_info()
+    npu = npu_info()
     ram = _ram()
     return {
         "os": system,
@@ -92,12 +95,13 @@ def hardware_report() -> dict:
         "disk_free_gb": _disk_free(Path.home()),
         "torch": torch,
         "tpu": tpu,
-        "supported_devices": _supported_devices(system, machine, torch, tpu),
+        "npu": npu,
+        "supported_devices": _supported_devices(system, machine, torch, tpu, npu),
         "local_tpu_supported": system == "Linux",
     }
 
 
-def _supported_devices(system: str, machine: str, torch: dict, tpu: dict) -> list[str]:
+def _supported_devices(system: str, machine: str, torch: dict, tpu: dict, npu: dict | None = None) -> list[str]:
     devices = ["cpu"]
     if torch.get("cuda"):
         devices.append("cuda")
@@ -107,6 +111,8 @@ def _supported_devices(system: str, machine: str, torch: dict, tpu: dict) -> lis
         devices.append("xpu")
     if torch.get("mps"):
         devices.append("mps")
+    if (npu or {}).get("available"):
+        devices.append("npu")
     if tpu.get("detected"):
         devices.append("tpu")
     return devices
@@ -144,6 +150,7 @@ def platform_notes() -> list[str]:
         "macOS usa Metal/MPS cuando está disponible y cae a CPU; en Mac con GPU AMD/Intel el soporte depende de Metal y del backend instalado.",
         "Linux es la plataforma de referencia para GPU NVIDIA/AMD/Intel.",
         "TPU se usa en TPU VM / remoto; no hay TPU local en Mac ni Windows.",
+        "NPU: QNN (Qualcomm), OpenVINO (Intel), VitisAI (AMD Ryzen AI) o CoreML/ANE (Apple); requiere un wheel de ONNX Runtime con el proveedor correspondiente.",
     ]
     if system == "Darwin":
         notes.append("En este equipo se detectó macOS; revisa MPS/CPU en el estado de hardware.")

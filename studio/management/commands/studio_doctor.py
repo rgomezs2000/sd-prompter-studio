@@ -18,10 +18,12 @@ from studio.services.hardware_matrix import matrix_report
 from studio.services.anatomy import anatomy_availability
 from studio.services.download_tools import download_tools_status
 from studio.services.hands import hands_availability
+from studio.services.npu import npu_info
 from studio.services.ort_providers import (
     normalize_device,
     onnxruntime_available_providers,
     resolve_onnx_providers,
+    resolve_onnx_session_config,
 )
 from studio.services.tagger import tagger_availability
 from studio.services.reference_analysis import analysis_configured
@@ -89,7 +91,9 @@ class Command(BaseCommand):
                 "requested_device": normalize_device(prefs.get("device")),
                 "available_providers": onnxruntime_available_providers(),
                 "resolved_providers": resolve_onnx_providers(prefs.get("device")),
+                "resolved_provider_options": resolve_onnx_session_config(prefs.get("device"))["provider_options"],
             },
+            "npu": npu_info(probe_runtime=True),
             "analyzers": {
                 "tagger": tagger_availability(),
                 "guides": guide_availability(),
@@ -133,6 +137,16 @@ class Command(BaseCommand):
                 + " -> " + ", ".join(onnx_info.get("resolved_providers") or [])
             )
         tools = report.get("download_tools") or {}
+        npu_report = report.get("npu") or {}
+        if npu_report:
+            npu_parts = ["sí" if npu_report.get("available") else "no"]
+            if npu_report.get("devices"):
+                npu_parts.append("devices=" + ", ".join(str(item) for item in npu_report["devices"]))
+            if npu_report.get("providers"):
+                npu_parts.append("providers=" + ", ".join(str(item) for item in npu_report["providers"]))
+            if npu_report.get("reason"):
+                npu_parts.append(str(npu_report["reason"]))
+            lines.append("NPU: " + "; ".join(npu_parts))
         if tools:
             lines.append(
                 "Motores de descarga (motor=" + str(tools.get("engine", "auto")) + "): "

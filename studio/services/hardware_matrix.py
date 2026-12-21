@@ -13,7 +13,7 @@ from .hardware import hardware_report
 
 RELEASE_MATRIX = {
     "release": "0.1.0",
-    "matrix_version": "2026-12-20.1",
+    "matrix_version": "2026-12-20.3",
     "devices": [
         {
             "id": "cpu",
@@ -48,6 +48,14 @@ RELEASE_MATRIX = {
             "status": "conditional",
         },
         {
+            "id": "npu",
+            "label": "NPU / AI accelerator (QNN, OpenVINO, VitisAI, CoreML)",
+            "os": ["Windows", "Linux", "Darwin"],
+            "local": True,
+            "runtime": "ONNX Runtime NPU EPs",
+            "status": "conditional",
+        },
+        {
             "id": "mps",
             "label": "GPU Apple (MPS)",
             "os": ["Darwin"],
@@ -75,12 +83,14 @@ RELEASE_MATRIX = {
 }
 
 
-def _available_by_device(torch: dict, tpu: dict) -> dict[str, bool]:
+def _available_by_device(torch: dict, tpu: dict, npu: dict | None = None) -> dict[str, bool]:
+    npu = npu or {}
     return {
         "cpu": True,
         "cuda": bool(torch.get("cuda")),
         "rocm": bool(torch.get("rocm")),
         "xpu": bool(torch.get("xpu")),
+        "npu": bool(npu.get("available")),
         "mps": bool(torch.get("mps")),
         "tpu": bool(tpu.get("detected")),
     }
@@ -91,7 +101,8 @@ def matrix_report(hardware: dict | None = None) -> dict:
     system = str(hardware.get("os") or "")
     torch = hardware.get("torch") or {}
     tpu = hardware.get("tpu") or {}
-    available = _available_by_device(torch, tpu)
+    npu = hardware.get("npu") or {}
+    available = _available_by_device(torch, tpu, npu)
     rows = []
     for device in RELEASE_MATRIX["devices"]:
         supported_os = list(device.get("os") or [])
@@ -106,6 +117,11 @@ def matrix_report(hardware: dict | None = None) -> dict:
         elif device["id"] != "cpu" and not device_available:
             if device["id"] == "tpu":
                 reason = "No se detectó TPU ni runtime TorchTPU/JAX en este host (se usa una TPU VM remota)."
+            elif device["id"] == "npu":
+                reason = str(
+                    npu.get("reason")
+                    or "No se detectó NPU ni un runtime de ONNX Runtime con proveedor NPU en este equipo."
+                )
             else:
                 reason = "No se detectó el dispositivo ni el runtime en este equipo; instala los extras (requirements-extra.txt) y el driver correspondiente."
         rows.append(

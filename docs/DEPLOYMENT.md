@@ -133,14 +133,21 @@ Resultados verificados con una fotografía real y los workers:
   `studio_guide --check` refleja el `.task` configurado. También se validó **MediaPipe legacy real**
   0.10.21 en un entorno aislado (`solutions.pose` presente, `mediapipe_legacy=true`): el worker generó
   el mapa de pose 1024×576 sin errores.
-- **Proveedores ONNX Runtime**: los workers usan `resolve_onnx_providers` según `Configuración → dispositivo`
-  (auto/cpu/cuda/rocm/xpu/mps/tpu) con caída a CPU; `studio_doctor` muestra los proveedores disponibles y
-  resueltos. En este equipo el `onnxruntime` CPU ofrece Azure/CPU; además se probó
-  `onnxruntime-directml` 1.24.4 (proveedores `DmlExecutionProvider`/`CPUExecutionProvider`) en la GPU Intel
-  UHD: el tagger (~43,5 s) y la profundidad (~95,3 s) se ejecutaron con DirectML, pero fueron más lentos
-  que CPU (~9 s y ~2,9 s respectivamente) en esa iGPU. La ruta GPU DirectML es funcional, no una promesa de
-  aceleración. **CUDA/ROCm/OpenVINO/CoreML y TPU no se han validado** (no hay hardware compatible/TPU en
-  este host); `tpu` cae a CPU.
+- **Proveedores ONNX Runtime**: los workers usan `create_onnx_session`/`resolve_onnx_providers` según
+  `Configuración → dispositivo` (auto/cpu/cuda/rocm/xpu/mps/**npu**/tpu) con caída a CPU; `studio_doctor`
+  muestra proveedores disponibles, resueltos y opciones. **NPU**: se añadió la fila NPU a la matriz, la
+  opción `npu` en Configuración y soporte para QNN (Qualcomm HTP/NPU), VitisAI (AMD Ryzen AI), OpenVINO
+  (Intel, `device_type=NPU`), CoreML (Apple ANE, `MLComputeUnits=CPUAndNeuralEngine`), CANN y RKNPU según
+  el wheel de ONNX Runtime; `npu.py` detecta hardware/runtime y `create_onnx_session` reintenta en CPU si la
+  sesión NPU falla. En este equipo Intel i3-1215U **no hay NPU**: `studio_doctor`/`studio_smoke` muestran
+  `npu=no disponible`. En una prueba con `onnxruntime-openvino` 1.24.1 en un target temporal sin runtime
+  OpenVINO, el wheel listó `OpenVINOExecutionProvider` pero no pudo cargar `openvino.dll` y la sesión cayó a
+  CPU; eso valida el fallback, no inferencia NPU. No se han validado QNN/VitisAI/OpenVINO/CoreML ni
+  CANN/RKNPU con hardware NPU real. En este equipo el `onnxruntime` CPU ofrece Azure/CPU; además se probó `onnxruntime-directml` 1.24.4
+  (proveedores `DmlExecutionProvider`/`CPUExecutionProvider`) en la GPU Intel UHD: el tagger (~43,5 s) y la
+  profundidad (~95,3 s) se ejecutaron con DirectML, pero fueron más lentos que CPU (~9 s y ~2,9 s
+  respectivamente) en esa iGPU. La ruta GPU DirectML es funcional, no una promesa de aceleración.
+  **CUDA/ROCm y TPU no se han validado** (no hay hardware compatible/TPU en este host); `tpu` cae a CPU.
 
 Cada instalación debe revalidar con sus modelos/versiones; los extras y modelos no forman parte del repo.
 `requirements-extra.txt` documenta las dependencias opcionales. La pose por MediaPipe **Tasks** exige
@@ -270,6 +277,7 @@ Detrás de un proxy con TLS (`nginx`, Caddy, túnel):
 | `STUDIO_DATA_DIR` | Directorio de datos (proyectos, assets, tokens, settings); en Docker `/app/data` |
 | `STUDIO_UPLOAD_MEMORY_LIMIT` / `STUDIO_UPLOAD_FILE_LIMIT` | Límites de subida |
 | `STUDIO_TAGGER_MODEL` / `STUDIO_TAGGER_LABELS` | Modelo ONNX y etiquetas del tagger local (opcional) |
+| `STUDIO_NPU_DEVICE` / `STUDIO_NPU_PROVIDER` | Pistas opcionales (nombre de dispositivo/proveedor) si la detección automática NPU no reconoce tu setup |
 | `STUDIO_DEPTH_MODEL` | Modelo ONNX de profundidad (opcional) |
 | `STUDIO_POSE_MODEL` | Modelo ONNX alternativo de mapa de pose (opcional) |
 | `STUDIO_MEDIAPIPE_POSE_MODEL` | Modelo `.task` de MediaPipe Tasks (PoseLandmarker; opcional si el paquete no trae la API legacy) |
@@ -301,6 +309,17 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
   `scripts/prepare_pixai_tagger.py --onnx-repo nocturna/pixai-tagger-v1.0-onnx`). El repo oficial de PixAI
   no publica ONNX; el perfil generado registra la procedencia. Los scripts de conversión necesitan
   torch/timm/safetensors/onnx solo al preparar archivos; el worker final solo usa onnxruntime + numpy.
+- **Aceleración NPU**: instala **un solo** wheel de ONNX Runtime con proveedor NPU: `onnxruntime-qnn`
+  (Qualcomm, HTP/NPU), `onnxruntime-openvino` (Intel; requiere instalar OpenVINO Runtime y cargar
+  `setupvars.bat/sh`; el worker usa `device_type=NPU`; el plugin `onnxruntime-ep-openvino` no está
+  integrado), `onnxruntime-vitisai`/Ryzen AI (AMD; según el SDK de AMD) o `onnxruntime` en macOS arm64
+  (CoreML/ANE; el worker usa `CPUAndNeuralEngine`). CANN/RKNPU dependen de wheels vendor. Elige
+  `Configuración → dispositivo = NPU`; `create_onnx_session` reintenta CPU si la sesión NPU falla. Comprueba
+  `studio_doctor --json → npu` (hardware y proveedores reales de onnxruntime) y `studio_smoke` →
+  `npu_optional`. En este equipo no hay NPU; no se ha validado inferencia NPU real. Prueba real del fallback:
+  con `onnxruntime-openvino` 1.24.1 en un target temporal sin OpenVINO Runtime, el wheel listó
+  `OpenVINOExecutionProvider`, pero al no encontrar `openvino.dll` la sesión cayó a `CPUExecutionProvider`
+  (registrada con `create_onnx_session`), sin afectar al worker.
 - **Profundidad**: `onnxruntime` + `numpy` y `STUDIO_DEPTH_MODEL` (o `data/config/depth_model.onnx`);
   Depth Anything V2 small (`onnx-community/depth-anything-v2-small`, `onnx/model_quantized.onnx`).
 - **Pose**: `mediapipe` + `numpy` y, para MediaPipe Tasks (MediaPipe 1.5+), `.task` en
@@ -350,7 +369,8 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
       (validado aquí con WD14 moat/ViT v1.4/SwinV2 v3, EVA02-Large/ViT-Large v3, EVA02 canary 2026, PixAI
       v1.0, Depth Anything V2 small/base, MediaPipe 1.5 Tasks lite/full, MediaPipe legacy 0.10.21,
       HandLandmarker y el ONNX DINOv3 de anomalías); revisa `studio_doctor --json → onnxruntime` para el
-      dispositivo/proveedor.
+      dispositivo/proveedor y `studio_doctor --json → npu` + `studio_smoke → npu_optional` si el host tiene
+      NPU (en este equipo no hay; no validado).
 - [ ] `python scripts/browser_smoke.py --base-url … --project-id … --viewports all` en verde en Edge y
       Firefox; Safari real solo en macOS. Opcional: `scripts/accessibility/` (`a11y-smoke.mjs` y
       `npm run screen-reader` en una sesión de escritorio desbloqueada).
@@ -373,8 +393,12 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
   (requieren macOS); WebKit+axe y NVDA real sí quedaron validados. Orca (Linux) y las pruebas manuales
   exhaustivas con lector de pantalla siguen pendientes.
 - **Aceleración**: GPU DirectML real se probó con `onnxruntime-directml` en la iGPU Intel UHD (tagger y
-  profundidad funcionales, más lentos que CPU); CUDA/ROCm/OpenVINO/CoreML y **TPU real** no se han validado
-  porque este host no tiene ese hardware. La matriz de hardware sigue tratando TPU como destino remoto.
+  profundidad funcionales, más lentos que CPU); CUDA/ROCm/OpenVINO/CoreML GPU y **TPU real** no se han
+  validado porque este host no tiene ese hardware. La matriz de hardware sigue tratando TPU como destino
+  remoto. **NPU**: la compatibilidad QNN/VitisAI/OpenVINO/CoreML/CANN/RKNPU está implementada y cubierta
+  con pruebas de selección, opciones y fallback CPU, pero **no se ha validado inferencia NPU real**: este
+  Intel i3-1215U no tiene NPU. `studio_doctor --json → npu` y `studio_smoke → npu_optional` mostrarán el
+  estado en un host compatible.
 - **Tagger PixAI**: la ruta validada usa la conversión ONNX comunitaria de `nocturna` (FP16) junto al config
   oficial para etiquetas/umbrales; no se ejecutó el checkpoint oficial con `trust_remote_code` (1,95 GB,
   poca RAM libre) ni se reprodujo esa conversión FP16 desde cero. El perfil generado registra la procedencia.

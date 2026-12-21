@@ -178,7 +178,7 @@ def guide_availability() -> dict[str, Any]:
             {
                 "kind": kind,
                 "available": available,
-                "device": "cpu en worker separado (extras)",
+                "device": "worker separado (proveedor ONNX según device: auto/cpu/cuda/rocm/xpu/mps/npu/tpu)",
                 "reason": "" if available else _optional_reason(kind),
                 **info,
             }
