@@ -36,6 +36,12 @@ _WARNING_RE = re.compile(
 _ERROR_RE = re.compile(
     r"(?i)(?:^|[\s:\[(])(?:error(?:es)?|critical|fatal|traceback)(?:\b|:)|Exception:|ModuleNotFoundError|ImportError"
 )
+_PUBLIC_URL_RE = re.compile(
+    r"(?im)(?:(?:url\s+de\s+colab\s*\(proxy\))|(?:t[uú]nel)|(?:proxy))\s*:\s*(https?://[^\s<>]+)"
+)
+_REPORT_LINE_RE = re.compile(
+    r"(?i)^\s*(?:sd\s+prompter\s+studio|entorno|interno|local|proxy|t[uú]nel|url\s+de\s+colab)\b"
+)
 _MAX_LOGS = 500
 _MAX_ISSUES = 50
 _PANEL_LOGS = 200
@@ -165,6 +171,8 @@ class ConsoleUI:
         self.errors: List[str] = []
         self.finished = False
         self.message = ""
+        self.public_url = ""
+        self.public_url_kind = ""
         self._started = time.monotonic()
         self._last_render = 0.0
         self._plain = os.environ.get("STUDIO_CONSOLE_PLAIN") == "1"
@@ -204,6 +212,7 @@ class ConsoleUI:
         if not text:
             return
         self._append_log(text)
+        self._register_public_url(text)
         self._emit_issue("info", text)
         self._render(force=True)
 
@@ -229,19 +238,37 @@ class ConsoleUI:
         clean = strip_ansi(str(line or "")).strip("\r\n")
         if not clean:
             return
+        force_render = False
         for part in clean.replace("\r", "\n").splitlines():
             part = part.rstrip()
             if not part:
                 continue
             self._append_log(part)
+            if self._register_public_url(part):
+                force_render = True
             if check_issues:
                 if _WARNING_RE.search(part):
                     _remember(self.warnings, part)
+                    force_render = True
                 if _ERROR_RE.search(part):
                     _remember(self.errors, part)
+                    force_render = True
+            if _REPORT_LINE_RE.match(part):
+                force_render = True
             if echo and not self.notebook:
                 self._write(self._prefix_console(part))
-        self._render()
+        self._render(force=force_render)
+
+    def _register_public_url(self, text: str) -> bool:
+        match = _PUBLIC_URL_RE.search(str(text or ""))
+        if not match:
+            return False
+        url = match.group(1).rstrip(".,;")
+        label = match.group(0).lower()
+        kind = "túnel" if ("túnel" in label or "tunel" in label) else "proxy"
+        self.public_url = url
+        self.public_url_kind = kind
+        return True
 
     def result(self) -> Dict[str, Any]:
         return {
@@ -348,6 +375,16 @@ class ConsoleUI:
         if self.finished and self.message:
             finished_note = f"<div style='margin-top:6px'><strong>{html.escape(self.message)}</strong></div>"
         console_html = html.escape(console) if console else "Sin salida todavía."
+        public_block = ""
+        if self.public_url:
+            safe_url = html.escape(self.public_url, quote=True)
+            kind = "Túnel" if self.public_url_kind == "túnel" else "Proxy"
+            public_block = (
+                '<div style="margin-top:6px;font-size:12px;word-break:break-all;">'
+                f"<strong>URL pública ({kind}):</strong> "
+                f'<a href="{safe_url}" target="_blank" rel="noopener noreferrer">{safe_url}</a>'
+                "</div>"
+            )
         issue_block = (
             '<div style="font-size:12px;margin-top:6px;">' + issues + "</div>"
             if issues
@@ -367,6 +404,7 @@ class ConsoleUI:
   <div style="height:10px;border-radius:999px;background:rgba(128,128,128,.18);overflow:hidden;margin-top:7px;" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{percent:.0f}">
     <div style="height:100%;width:{bar_width};background:{color};{bar_animation}transition:width .15s ease;"></div>
   </div>
+  {public_block}
   {issue_block}
   {finished_note}
   <div style="margin-top:8px;">

@@ -2809,6 +2809,8 @@ class ConsoleUISetupTests(StudioTestBase):
         self.assertAlmostEqual(ui.percent, 25.0)
         ui.warning("aviso de prueba")
         ui.info("línea <b>")
+        ui.console_line("  Proxy:   https://proxy.example/")
+        ui.console_line("  Túnel:   https://abc.trycloudflare.com")
         markup = ui.panel_html()
         self.assertIn("Celda", markup)
         self.assertIn("Consola", markup)
@@ -2816,6 +2818,9 @@ class ConsoleUISetupTests(StudioTestBase):
         self.assertIn("Avisos: 1", markup)
         self.assertIn("25%", markup)
         self.assertIn("&lt;b&gt;", markup)
+        self.assertIn("URL pública (Túnel)", markup)
+        self.assertIn("https://abc.trycloudflare.com", markup)
+        self.assertEqual(ui.public_url_kind, "túnel")
         self.assertIn('role="status"', markup)
 
     def test_setup_steps_build_platform_independent_plans(self):
