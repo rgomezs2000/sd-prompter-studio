@@ -114,11 +114,14 @@ faster-whisper  # transcripción local (incluye av/numpy); la primera vez descar
 onnxruntime     # CPU para el tagger de imágenes; si usas GPU/NPU elige un solo wheel compatible
 # Modelo Whisper: Configuración o STUDIO_WHISPER_MODEL (tiny/base/small/medium...).
 
-# --- Túneles públicos de los cuadernos (Gradio/Pinggy/Cloudflare) -----------
+# --- Túneles públicos y LLM local de los cuadernos (Gradio/Pinggy/Cloudflare/Ollama) ---
 # La interfaz sigue siendo Django: Gradio se instala solo para usar su túnel
 # share como enlace principal en Colab/Kaggle/Lightning. Pinggy usa el cliente
 # OpenSSH del sistema y Cloudflare se descarga desde la celda de arranque.
+# Ollama se instala de forma portable en DATA_DIR (sin root); zstandard permite
+# descomprimir su paquete .tar.zst sin zstd del sistema.
 gradio==6.34.0
+zstandard
 
 # --- Herramientas auxiliares ----------------------------------------------
 # pyngrok      # túnel alternativo vía ngrok (requiere tu authtoken)

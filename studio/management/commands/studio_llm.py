@@ -2,10 +2,11 @@
 
     python manage.py studio_llm --prepare --model qwen2.5:7b
 
-The command installs Ollama on Linux if needed, starts its server detached,
-pulls the model and saves the native Ollama endpoint in the Studio settings.
-The Studio itself still talks to ``127.0.0.1:11434`` server-side, so the model
-is not exposed through the public Gradio/Pinggy/Cloudflare links.
+The command installs a portable Ollama runtime inside ``DATA_DIR`` if needed,
+starts its server detached, pulls the model and saves the native Ollama
+endpoint in the Studio settings.  It does not require root, apt-get, sudo or a
+systemd service.  The Studio still talks to ``127.0.0.1:11434`` server-side, so
+the model is not exposed through the public Gradio/Pinggy/Cloudflare links.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ class Command(BaseCommand):
             help="Instala Ollama si falta, inicia el servidor, descarga el modelo y configura el Studio.",
         )
         actions.add_argument("--status", action="store_true", help="Muestra el estado del binario, servidor y ajustes LLM.")
-        actions.add_argument("--install", action="store_true", help="Solo instala Ollama (Linux, instalador oficial).")
+        actions.add_argument("--install", action="store_true", help="Solo instala Ollama portable en DATA_DIR (Linux, sin root).")
         actions.add_argument(
             "--configure",
             action="store_true",
@@ -64,8 +65,8 @@ class Command(BaseCommand):
                 raise CommandError(error)
             return
         if options.get("install"):
-            self.stdout.write("Instalando Ollama...")
-            ok, error = cloud_llm.install_ollama(self.stdout.write)
+            self.stdout.write("Instalando Ollama portable en DATA_DIR (sin permisos de administrador)...")
+            ok, error = cloud_llm.install_ollama(settings.STUDIO_DATA_DIR, self.stdout.write)
             if not ok:
                 raise CommandError(error)
             self.stdout.write("Ollama está instalado.")
@@ -90,7 +91,7 @@ class Command(BaseCommand):
         raise CommandError("Elige una acción: --prepare, --status, --install, --configure o --stop.")
 
     def _status(self) -> None:
-        binary = cloud_llm.ollama_binary() or "(no instalado)"
+        binary = cloud_llm.ollama_binary(settings.STUDIO_DATA_DIR) or "(no instalado)"
         ready = cloud_llm.server_ready()
         models = cloud_llm.installed_models() if ready else []
         prefs = load_settings()

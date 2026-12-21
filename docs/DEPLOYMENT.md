@@ -120,7 +120,7 @@ descargas simultáneas innecesarias:
   `RESOURCE_PROFILE`; al ejecutarla llama a `manage.py studio_optimize --apply` y muestra la salida en el
   panel de la celda. En Lightning son los campos equivalentes del widget.
 - **Pruebas:** 4 pruebas nuevas (perfiles, entorno de hilos, API/UI y `SessionOptions`), integradas en la
-  suite; el total llega a **296** junto con las del apartado 1.3, el motor de descripción (1.4) y el
+  suite; el total llega a **297** junto con las del apartado 1.3, el motor de descripción (1.4) y el
   marcador de arranque.
 
 ### 1.3 Límite de tokens, banco de tags completo y metadatos SwarmUI
@@ -141,10 +141,10 @@ descargas simultáneas innecesarias:
   `negativeprompt`, parámetros normalizados (`cfgscale`→`cfg_scale`, etc.), `sui_extra_data` y `sui_models`,
   y se ejecutan las correcciones. Validado con un PNG real de SwarmUI en este equipo.
 - **Pruebas:** 3 pruebas nuevas (límite máximo, banco/paginación y metadatos SwarmUI), 3 de exposición
-  multi-túnel (Gradio/Pinggy/Cloudflare, preparación de proveedores y CSRF/hosts), 5 del LLM local en la nube
-  (comando, instalación simulada, servidor desacoplado, estado y configuración), además de las 4 del
-  optimizador y la del marcador de arranque; total **296** (13 pruebas nuevas del motor de descripción y
-  adjuntos en la sección 1.4).
+  multi-túnel (Gradio/Pinggy/Cloudflare, preparación de proveedores y CSRF/hosts), 6 del LLM local en la nube
+  (comando, instalación portable, extracción de `.tar.zst`, servidor desacoplado, estado y configuración),
+  además de las 4 del optimizador y la del marcador de arranque; total **297** (13 pruebas nuevas del motor
+  de descripción y adjuntos en la sección 1.4).
 
 ### 1.4 Descripción → prompt (LLM opcional)
 
@@ -162,10 +162,13 @@ prompt**, con `llm_endpoint`, `llm_model` y la clave opcional **Description LLM 
 **LLM local dentro de los cuadernos en la nube:** la celda **4** de Colab/Kaggle o el formulario **5** de
 Lightning ejecutan `python manage.py studio_llm --prepare --model qwen2.5:7b`. El comando:
 
-1. instala Ollama en Linux si falta usando su instalador oficial (requiere internet y permisos de
-   administrador; instala `zstd` con apt-get/dnf/yum si hace falta);
+1. instala una copia **portable de Ollama dentro de `DATA_DIR/ollama/runtime`** si falta: descarga el
+   paquete oficial `.tar.zst` y lo descomprime con `zstandard` (dependencia de `requirements-extra.txt` o,
+   si falta, se instala con pip `--target` dentro de `DATA_DIR/ollama/pydeps`) o con `zstd`/`tar` del
+   sistema. **No requiere sudo, apt-get, systemd ni permisos de administrador**;
 2. inicia `ollama serve` en segundo plano con el host local `127.0.0.1:11434` y los modelos en
-   `DATA_DIR/ollama/models` (si el servidor ya está activo, lo reutiliza);
+   `DATA_DIR/ollama/models` (si el servidor ya está activo, lo reutiliza); si usa el runtime portable agrega
+   `PATH` y `LD_LIBRARY_PATH` para sus bibliotecas;
 3. descarga el modelo si no está en Ollama; `qwen2.5:7b` ocupa aproximadamente 4,7 GB;
 4. guarda `llm_endpoint=http://127.0.0.1:11434/api/chat` y `llm_model=qwen2.5:7b` en la configuración del
    Studio.
@@ -176,8 +179,9 @@ vuelve a descargar al reiniciar; en Lightning el modelo queda en `DATA_DIR` si e
 modelo 7B es lento (como en este equipo); se recomienda un runtime con GPU si se quiere uso interactivo. Si la
 celda no se ejecuta, el Studio usa el endpoint configurado manualmente o el analizador local determinista.
 `python manage.py studio_llm --status` muestra binario, servidor, modelos y ajustes; `--stop` detiene el
-servidor iniciado por el comando. La validación local cubrió el comando contra Ollama 0.40.25 + qwen2.5:7b;
-la instalación real en un runtime Linux (Colab/Kaggle/Lightning) no se pudo ejecutar desde este equipo.
+servidor iniciado por el comando. La validación local cubrió el comando contra Ollama 0.40.25 + qwen2.5:7b y
+la extracción de un `.tar.zst` real con `zstandard`; la descarga/instalación real dentro de un runtime Linux
+de Colab/Kaggle/Lightning no se pudo ejecutar desde este equipo.
 
 Si `llm_endpoint`/`llm_model` están vacíos se intenta el endpoint de visión ya configurado; si no hay ninguno
 o la llamada falla, se usa el **analizador local determinista** (funciona sin conexión, con vocabulario

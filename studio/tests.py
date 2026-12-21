@@ -2746,6 +2746,7 @@ class LauncherAndUpdateTests(StudioTestBase):
         content = path.read_text(encoding="utf-8")
         self.assertIn("torch", content)
         self.assertIn("gradio==", content)
+        self.assertIn("zstandard", content)
 
     def test_prepare_public_tunnels_selects_available_providers(self):
         from .services.tunnel_bootstrap import prepare_public_tunnels
@@ -8413,33 +8414,80 @@ class CloudLLMTests(StudioTestBase):
         self.assertIn("servidor: activo", text)
         self.assertIn("qwen2.5:7b", text)
 
-    def test_cloud_llm_installer_downloads_and_runs_official_script(self):
+    def test_cloud_llm_installer_extracts_portable_runtime_without_root(self):
         from .services import cloud_llm
 
-        response = Mock()
-        response.content = b"#!/bin/sh\necho instalar\n"
-        response.raise_for_status.return_value = None
+        def fake_download(url, target, log=None):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"fake-zst")
+            return True, ""
+
+        def fake_extract(archive, destination, data_dir, log=None):
+            binary = destination / "bin" / "ollama"
+            binary.parent.mkdir(parents=True, exist_ok=True)
+            binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            return True, ""
+
         with patch(
-            "studio.services.cloud_llm.ollama_binary",
-            side_effect=[None, "/usr/local/bin/ollama"],
+            "studio.services.cloud_llm.ollama_binary", return_value=None
         ), patch(
             "studio.services.cloud_llm.platform.system", return_value="Linux"
         ), patch(
-            "studio.services.cloud_llm.shutil.which",
-            side_effect=lambda name: "/usr/bin/curl" if name == "curl" else None,
+            "studio.services.cloud_llm.platform.machine", return_value="x86_64"
         ), patch(
-            "studio.services.cloud_llm._install_system_package",
-            return_value=(True, ""),
-        ) as packages, patch(
-            "studio.services.cloud_llm.requests.get", return_value=response
-        ) as get, patch(
-            "studio.services.cloud_llm._run_command", return_value=(0, "")
-        ) as run:
-            ok, error = cloud_llm.install_ollama()
+            "studio.services.cloud_llm._download_archive", side_effect=fake_download
+        ) as download, patch(
+            "studio.services.cloud_llm._extract_archive", side_effect=fake_extract
+        ) as extract:
+            ok, error = cloud_llm.install_ollama(settings.STUDIO_DATA_DIR)
         self.assertTrue(ok, error)
-        packages.assert_called_once_with("zstd", None)
-        self.assertEqual(get.call_args.args[0], cloud_llm.OLLAMA_INSTALL_URL)
-        self.assertEqual(run.call_args.args[0][0], "sh")
+        download.assert_called_once()
+        self.assertEqual(
+            download.call_args.args[0],
+            cloud_llm.OLLAMA_DOWNLOAD_URL.format(arch="amd64"),
+        )
+        extract.assert_called_once()
+        runtime_binary = (
+            Path(settings.STUDIO_DATA_DIR) / "ollama" / "runtime" / "bin" / "ollama"
+        )
+        self.assertTrue(runtime_binary.is_file())
+        archive = Path(settings.STUDIO_DATA_DIR) / "ollama" / "ollama-linux-amd64.tar.zst"
+        self.assertFalse(archive.exists())
+
+    def test_cloud_llm_extracts_tar_zst_without_system_zstd(self):
+        import io
+        import tarfile
+
+        from .services import cloud_llm
+
+        payload = io.BytesIO()
+        with tarfile.open(fileobj=payload, mode="w") as archive:
+            data = b"#!/bin/sh\nexit 0\n"
+            info = tarfile.TarInfo("bin/ollama")
+            info.size = len(data)
+            info.mode = 0o755
+            archive.addfile(info, io.BytesIO(data))
+        compressed_bytes = payload.getvalue()
+
+        class FakeReader:
+            def stream_reader(self, _source):
+                return io.BytesIO(compressed_bytes)
+
+        fake_zstandard = types.SimpleNamespace(ZstdDecompressor=FakeReader)
+        base = Path(settings.STUDIO_DATA_DIR) / "ollama"
+        base.mkdir(parents=True, exist_ok=True)
+        archive_path = base / "fake.tar.zst"
+        archive_path.write_bytes(b"fake")
+        destination = base / "extract-test"
+        with patch(
+            "studio.services.cloud_llm._zstandard_module",
+            return_value=fake_zstandard,
+        ), patch("studio.services.cloud_llm.shutil.which", return_value=None):
+            ok, error = cloud_llm._extract_archive(
+                archive_path, destination, settings.STUDIO_DATA_DIR
+            )
+        self.assertTrue(ok, error)
+        self.assertTrue((destination / "bin" / "ollama").is_file())
 
     def test_cloud_llm_starts_detached_server_with_data_model_dir(self):
         from .services import cloud_llm
