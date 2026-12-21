@@ -523,6 +523,10 @@ class ConsoleUI:
         if env:
             env_map.update({str(key): str(value) for key, value in env.items() if value is not None})
         env_map["PYTHONUNBUFFERED"] = "1"
+        # The child output is decoded as UTF-8 below; force the same encoding
+        # for Windows subprocesses instead of relying on the console code page.
+        env_map["PYTHONUTF8"] = "1"
+        env_map["PYTHONIOENCODING"] = "utf-8"
         if self.notebook:
             env_map["STUDIO_CONSOLE_PLAIN"] = "1"
         if not shell:

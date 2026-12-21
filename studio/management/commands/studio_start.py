@@ -118,6 +118,8 @@ class Command(BaseCommand):
                 command.append("--open-browser")
             environment = dict(os.environ)
             environment["STUDIO_PARENT_PID"] = str(os.getpid())
+            environment["PYTHONUTF8"] = "1"
+            environment["PYTHONIOENCODING"] = "utf-8"
 
             creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             if os.name == "nt":
