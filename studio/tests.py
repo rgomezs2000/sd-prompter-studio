@@ -2585,20 +2585,42 @@ class LauncherAndUpdateTests(StudioTestBase):
     def test_exposure_report_local_without_tunnel_and_kaggle_with_tunnel(self):
         with patch.dict(
             os.environ,
-            {"STUDIO_OPEN_BROWSER": "0", "STUDIO_PROXY_URL": "", "COLAB_RELEASE_TAG": ""},
+            {
+                "STUDIO_OPEN_BROWSER": "0",
+                "STUDIO_PROXY_URL": "",
+                "STUDIO_TUNNEL": "",
+                "STUDIO_TUNNELS": "",
+                "COLAB_RELEASE_TAG": "",
+                "COLAB_GPU": "",
+                "COLAB_TPU_ADDR": "",
+                "KAGGLE_KERNEL_RUN_TYPE": "",
+                "LIGHTNING_APP_STATE_URL": "",
+            },
             clear=False,
         ):
             report = exposure_report(8123)
             self.assertEqual(report["environment"], "local")
+            self.assertEqual(report["primary_kind"], "local")
             self.assertEqual(report["public_url"], "http://127.0.0.1:8123/")
             self.assertIsNone(report["tunnel_process"])
         with patch.dict(
             os.environ,
-            {"KAGGLE_KERNEL_RUN_TYPE": "x", "STUDIO_OPEN_BROWSER": "0", "STUDIO_PROXY_URL": "", "COLAB_RELEASE_TAG": ""},
+            {
+                "KAGGLE_KERNEL_RUN_TYPE": "x",
+                "STUDIO_OPEN_BROWSER": "0",
+                "STUDIO_PROXY_URL": "",
+                "STUDIO_TUNNEL": "",
+                "STUDIO_TUNNELS": "",
+                "COLAB_RELEASE_TAG": "",
+            },
             clear=False,
-        ), patch("studio.services.tunnel.start_tunnel", return_value=("https://abc.trycloudflare.com", None)):
+        ), patch(
+            "studio.services.tunnel._start_single_tunnel",
+            return_value=("https://abc.trycloudflare.com", None, ""),
+        ):
             report = exposure_report(8123)
             self.assertEqual(report["environment"], "kaggle")
+            self.assertEqual(report["primary_kind"], "cloudflared")
             self.assertEqual(report["public_url"], "https://abc.trycloudflare.com")
         with patch.dict(
             os.environ,
@@ -2609,6 +2631,8 @@ class LauncherAndUpdateTests(StudioTestBase):
                 "KAGGLE_KERNEL_RUN_TYPE": "",
                 "LIGHTNING_APP_STATE_URL": "",
                 "STUDIO_OPEN_BROWSER": "0",
+                "STUDIO_TUNNEL": "",
+                "STUDIO_TUNNELS": "",
                 "STUDIO_PROXY_URL": "https://abcd.colab.example/",
             },
             clear=False,
@@ -2616,7 +2640,65 @@ class LauncherAndUpdateTests(StudioTestBase):
             report = exposure_report(8123)
             self.assertEqual(report["environment"], "colab")
             self.assertEqual(report["proxy_url"], "https://abcd.colab.example/")
+            self.assertEqual(report["primary_kind"], "proxy")
             self.assertEqual(report["public_url"], "https://abcd.colab.example/")
+
+    def test_exposure_report_starts_all_tunnels_and_prefers_gradio(self):
+        env = {
+            "COLAB_GPU": "",
+            "COLAB_TPU_ADDR": "",
+            "COLAB_RELEASE_TAG": "2026.12",
+            "KAGGLE_KERNEL_RUN_TYPE": "",
+            "LIGHTNING_APP_STATE_URL": "",
+            "STUDIO_OPEN_BROWSER": "0",
+            "STUDIO_PROXY_URL": "https://proxy.example/",
+            "STUDIO_TUNNEL": "",
+            "STUDIO_TUNNELS": "",
+        }
+        urls = {
+            "gradio": "https://gradio.example/",
+            "pinggy": "https://pinggy.example/",
+            "cloudflared": "https://cloud.example/",
+        }
+
+        def fake_tunnel(kind, _port):
+            value = urls.get(kind, "")
+            return value, (f"handle-{kind}" if value else None), ("" if value else "falló")
+
+        with patch.dict(os.environ, env, clear=False), patch(
+            "studio.services.tunnel._start_single_tunnel", side_effect=fake_tunnel
+        ):
+            report = exposure_report(
+                8123,
+                tunnel_kinds=["gradio", "pinggy", "cloudflared"],
+                primary_tunnel="gradio",
+            )
+        self.assertEqual(report["tunnel_urls"], urls)
+        self.assertEqual(report["primary_kind"], "gradio")
+        self.assertEqual(report["primary_url"], "https://gradio.example/")
+        self.assertEqual(report["public_url"], "https://gradio.example/")
+        self.assertEqual(report["proxy_url"], "https://proxy.example/")
+        self.assertEqual(report["tunnel_errors"], {})
+        self.assertIn("gradio", report["tunnel_handles"])
+
+        def failing_gradio(kind, _port):
+            if kind == "gradio":
+                return "", None, "Gradio caído"
+            value = urls.get(kind, "")
+            return value, (f"handle-{kind}" if value else None), ""
+
+        with patch.dict(os.environ, env, clear=False), patch(
+            "studio.services.tunnel._start_single_tunnel", side_effect=failing_gradio
+        ):
+            report = exposure_report(
+                8123,
+                tunnel_kinds=["gradio", "pinggy", "cloudflared"],
+                primary_tunnel="gradio",
+            )
+        self.assertEqual(report["primary_kind"], "pinggy")
+        self.assertEqual(report["public_url"], "https://pinggy.example/")
+        self.assertEqual(report["tunnel_errors"].get("gradio"), "Gradio caído")
+        self.assertNotIn("gradio", report["tunnel_urls"])
 
     def test_studio_update_dry_run_reports_state(self):
         output = io.StringIO()
@@ -2629,14 +2711,14 @@ class LauncherAndUpdateTests(StudioTestBase):
         command = load_command_class("studio", "studio_start")
         parser = command.create_parser("manage.py", "studio_start")
         destinations = {action.dest for action in parser._actions}
-        for expected in ("bind", "port", "no_browser", "open_browser", "tunnel"):
+        for expected in ("bind", "port", "no_browser", "open_browser", "tunnel", "tunnels", "primary_tunnel"):
             self.assertIn(expected, destinations)
 
     def test_studio_serve_registers_parent_watchdog_option(self):
         command = load_command_class("studio", "studio_serve")
         parser = command.create_parser("manage.py", "studio_serve")
         destinations = {action.dest for action in parser._actions}
-        for expected in ("bind", "port", "parent_pid", "tunnel", "open_browser", "no_browser"):
+        for expected in ("bind", "port", "parent_pid", "tunnel", "tunnels", "primary_tunnel", "open_browser", "no_browser"):
             self.assertIn(expected, destinations)
 
     def test_studio_secrets_saves_from_environment(self):
@@ -2663,6 +2745,64 @@ class LauncherAndUpdateTests(StudioTestBase):
         self.assertTrue(path.is_file())
         content = path.read_text(encoding="utf-8")
         self.assertIn("torch", content)
+        self.assertIn("gradio==", content)
+
+    def test_prepare_public_tunnels_selects_available_providers(self):
+        from .services.tunnel_bootstrap import prepare_public_tunnels
+
+        class UI:
+            def __init__(self):
+                self.infos = []
+                self.warnings = []
+
+            def info(self, message):
+                self.infos.append(message)
+
+            def warning(self, message):
+                self.warnings.append(message)
+
+            def run(self, *args, **kwargs):
+                raise AssertionError("No se debía instalar Gradio en esta prueba.")
+
+        ui = UI()
+        key = Mock()
+        key.is_file.return_value = True
+        with patch.dict(os.environ, {}, clear=False), patch(
+            "studio.services.tunnel_bootstrap.importlib.util.find_spec", return_value=object()
+        ), patch("studio.services.tunnel_bootstrap.shutil.which", return_value="/usr/bin/ssh-keygen"), patch(
+            "studio.services.tunnel_bootstrap._tunnel_binary", return_value="/usr/bin/cloudflared"
+        ), patch("studio.services.tunnel_bootstrap._pinggy_key_path", return_value=key):
+            tunnels = prepare_public_tunnels(ui, python="/usr/bin/python3")
+            self.assertEqual(tunnels, ["gradio", "pinggy", "cloudflared"])
+            self.assertIn("STUDIO_CLOUDFLARED_BIN", os.environ)
+            self.assertEqual(ui.warnings, [])
+            for name in ("STUDIO_TUNNEL", "STUDIO_TUNNELS", "STUDIO_PRIMARY_TUNNEL"):
+                self.assertNotIn(name, os.environ)
+
+    def test_trust_exposed_origins_covers_generated_tunnels(self):
+        from studio.management.commands.studio_serve import _trust_exposed_origins
+
+        report = {
+            "local_url": "http://127.0.0.1:8000/",
+            "proxy_url": "https://proxy.example/",
+            "tunnel_urls": {
+                "gradio": "https://abc.gradio.live/",
+                "pinggy": "https://abc.pinggy-free.link/",
+                "cloudflared": "https://abc.trycloudflare.com/",
+            },
+        }
+        with override_settings(
+            ALLOWED_HOSTS=["127.0.0.1"],
+            CSRF_TRUSTED_ORIGINS=["https://proxy.example"],
+        ), patch.dict(os.environ, {}, clear=False):
+            _trust_exposed_origins(report)
+            self.assertIn("abc.gradio.live", settings.ALLOWED_HOSTS)
+            self.assertIn("abc.pinggy-free.link", settings.ALLOWED_HOSTS)
+            self.assertIn("abc.trycloudflare.com", settings.ALLOWED_HOSTS)
+            self.assertIn("https://abc.gradio.live", settings.CSRF_TRUSTED_ORIGINS)
+            self.assertIn("https://abc.pinggy-free.link", settings.CSRF_TRUSTED_ORIGINS)
+            self.assertIn("https://abc.trycloudflare.com", settings.CSRF_TRUSTED_ORIGINS)
+            self.assertIn("https://proxy.example", settings.CSRF_TRUSTED_ORIGINS)
 
     def test_open_in_browser_force_in_cloud(self):
         with patch.dict(os.environ, {"KAGGLE_KERNEL_RUN_TYPE": "x", "STUDIO_OPEN_BROWSER": "1"}, clear=False), patch(
@@ -2684,7 +2824,7 @@ class LauncherAndUpdateTests(StudioTestBase):
             code_cells = [cell for cell in cells if cell.get("cell_type") == "code"]
             code_sources = "\n".join("".join(cell.get("source", [])) for cell in code_cells)
             code_by_cell = ["".join(cell.get("source", [])) for cell in code_cells]
-            self.assertGreaterEqual(len(code_cells), 6)
+            self.assertGreaterEqual(len(code_cells), 5)
             for cell in code_cells:
                 source = "".join(cell.get("source", []))
                 ast.parse(source)
@@ -2701,7 +2841,9 @@ class LauncherAndUpdateTests(StudioTestBase):
             self.assertIn("studio_secrets", code_sources)
             self.assertIn("Instalador", code_sources)
             self.assertIn("Actualizar", code_sources)
-            self.assertNotIn("gradio", code_sources.lower())
+            self.assertIn("prepare_public_tunnels", code_sources)
+            self.assertIn("--tunnels", code_sources)
+            self.assertIn("--primary-tunnel", code_sources)
             self.assertNotIn("<details", code_sources)
             if name in {"colab", "kaggle"}:
                 self.assertNotIn("getpass", code_sources)
@@ -2753,9 +2895,15 @@ class LauncherAndUpdateTests(StudioTestBase):
                 start_cells = [
                     source
                     for source in code_by_cell
-                    if source.lstrip().startswith("#@title 5) Arrancar SD Prompter Studio")
+                    if source.lstrip().startswith("#@title 4) Túneles y arrancar SD Prompter Studio")
                 ]
                 self.assertEqual(len(start_cells), 1)
+                self.assertNotIn("#@title 4) Túnel cloudflared", code_sources)
+                self.assertNotIn("#@title 5) Arrancar SD Prompter Studio", code_sources)
+                for field in ("ENABLE_GRADIO", "ENABLE_PINGGY", "ENABLE_CLOUDFLARE"):
+                    self.assertIn(f"{field} = True #@param", start_cells[0])
+                for marker in ("prepare_public_tunnels", "--tunnels", "--primary-tunnel", "gradio"):
+                    self.assertIn(marker, start_cells[0])
                 if name == "colab":
                     self.assertIn("STUDIO_PROXY_URL", start_cells[0])
                     self.assertIn("proxyPort", start_cells[0])
@@ -2772,6 +2920,12 @@ class LauncherAndUpdateTests(StudioTestBase):
                 self.assertIn('"data_dir"', config_cells[0])
                 self.assertIn("optimize_resources", config_cells[0])
                 self.assertIn("studio_optimize", config_cells[0])
+                start_cells = [source for source in code_by_cell if "5) Arrancar SD Prompter Studio" in source]
+                self.assertEqual(len(start_cells), 1)
+                for field in ("enable_gradio", "enable_pinggy", "enable_cloudflare"):
+                    self.assertIn(f'"{field}"', start_cells[0])
+                self.assertIn("prepare_public_tunnels", start_cells[0])
+                self.assertIn("--primary-tunnel", start_cells[0])
 
 
 class ConsoleUISetupTests(StudioTestBase):
@@ -2798,6 +2952,19 @@ class ConsoleUISetupTests(StudioTestBase):
             failing.run([sys.executable, "-c", "import sys; print('ERROR: boom'); sys.exit(3)"], check=True)
         self.assertTrue(failing.errors)
 
+        marker = ConsoleUI("Arranque", notebook=False, stream=io.StringIO(), total=1)
+        marker.run(
+            [
+                sys.executable,
+                "-c",
+                "print('Generando túneles...'); print('SD Prompter Studio'); "
+                "print('  Túnel (Gradio): https://gradio.example/')",
+            ],
+            check=False,
+        )
+        self.assertEqual(marker.current, "Servidor en ejecución")
+        self.assertEqual(marker.public_urls.get("gradio"), "https://gradio.example/")
+
     def test_console_ui_panel_progress_and_escaping(self):
         from .services.console_ui import ConsoleUI
 
@@ -2809,8 +2976,12 @@ class ConsoleUISetupTests(StudioTestBase):
         self.assertAlmostEqual(ui.percent, 25.0)
         ui.warning("aviso de prueba")
         ui.info("línea <b>")
+        ui.console_line("  Interno: http://127.0.0.1:8000/")
         ui.console_line("  Proxy:   https://proxy.example/")
-        ui.console_line("  Túnel:   https://abc.trycloudflare.com")
+        ui.console_line("  Túnel (Gradio):   https://gradio.example/")
+        ui.console_line("  Túnel (Pinggy):   https://pinggy.example/")
+        ui.console_line("  Túnel (Cloudflare):   https://cloudflare.example/")
+        ui.console_line("  Principal: https://gradio.example/ (Gradio)")
         markup = ui.panel_html()
         self.assertIn("Celda", markup)
         self.assertIn("Consola", markup)
@@ -2818,13 +2989,19 @@ class ConsoleUISetupTests(StudioTestBase):
         self.assertIn("Avisos: 1", markup)
         self.assertIn("25%", markup)
         self.assertIn("&lt;b&gt;", markup)
+        self.assertIn("URL principal (Gradio)", markup)
         self.assertIn("URL pública (Proxy)", markup)
         self.assertIn("https://proxy.example/", markup)
-        self.assertIn("URL pública (Túnel)", markup)
-        self.assertIn("https://abc.trycloudflare.com", markup)
-        self.assertEqual(ui.public_proxy_url, "https://proxy.example/")
-        self.assertEqual(ui.public_tunnel_url, "https://abc.trycloudflare.com")
-        self.assertEqual(ui.public_url_kind, "túnel")
+        self.assertIn("URL pública (Pinggy)", markup)
+        self.assertIn("URL pública (Cloudflare)", markup)
+        self.assertIn("URL interna (VM)", markup)
+        self.assertEqual(ui.primary_url, "https://gradio.example/")
+        self.assertEqual(ui.primary_label, "Gradio")
+        self.assertEqual(ui.public_urls.get("proxy"), "https://proxy.example/")
+        self.assertEqual(ui.public_urls.get("gradio"), "https://gradio.example/")
+        self.assertEqual(ui.public_urls.get("pinggy"), "https://pinggy.example/")
+        self.assertEqual(ui.public_urls.get("cloudflare"), "https://cloudflare.example/")
+        self.assertEqual(ui.public_urls.get("internal"), "http://127.0.0.1:8000/")
         self.assertIn('role="status"', markup)
 
     def test_setup_steps_build_platform_independent_plans(self):

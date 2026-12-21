@@ -1,5 +1,7 @@
 # SD Prompter Studio — Brief de producto y desarrollo
 
+> **Nota de alcance (orden posterior del operador, 21/12/2026):** la interfaz y el núcleo siguen siendo Django; **Gradio se incorporó únicamente como proveedor opcional del túnel share** que se usa como enlace principal en los cuadernos, no como interfaz ni como backend alternativo. Las menciones de este brief a "sin Gradio" describen la UI; el túnel de Gradio es la excepción expresa ordenada para la exposición en la nube.
+
 | Campo | Valor |
 |---|---|
 | **Producto** | SD Prompter Studio (Prompt & Recipe Studio) |

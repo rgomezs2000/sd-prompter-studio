@@ -36,8 +36,11 @@ _WARNING_RE = re.compile(
 _ERROR_RE = re.compile(
     r"(?i)(?:^|[\s:\[(])(?:error(?:es)?|critical|fatal|traceback)(?:\b|:)|Exception:|ModuleNotFoundError|ImportError"
 )
-_PUBLIC_URL_RE = re.compile(
-    r"(?im)(?:(?:url\s+de\s+colab\s*\(proxy\))|(?:t[uú]nel)|(?:proxy))\s*:\s*(https?://[^\s<>]+)"
+_PRINCIPAL_URL_RE = re.compile(
+    r"(?i)^\s*principal\s*:\s*(?P<url>https?://\S+)(?:\s*\((?P<label>[^)]+)\))?\s*$"
+)
+_NAMED_URL_RE = re.compile(
+    r"(?i)^\s*(?P<label>url\s+de\s+colab\s*\(proxy\)|interno|interna|local|proxy|t[uú]nel(?:\s*\((?P<kind>[^)]+)\))?)\s*:\s*(?P<url>https?://\S+)"
 )
 _REPORT_LINE_RE = re.compile(
     r"(?i)^\s*(?:sd\s+prompter\s+studio|entorno|interno|local|proxy|t[uú]nel|url\s+de\s+colab)\b"
@@ -173,8 +176,9 @@ class ConsoleUI:
         self.message = ""
         self.public_url = ""
         self.public_url_kind = ""
-        self.public_proxy_url = ""
-        self.public_tunnel_url = ""
+        self.public_urls: Dict[str, str] = {}
+        self.primary_url = ""
+        self.primary_label = ""
         self._started = time.monotonic()
         self._last_render = 0.0
         self._plain = os.environ.get("STUDIO_CONSOLE_PLAIN") == "1"
@@ -262,18 +266,40 @@ class ConsoleUI:
         self._render(force=force_render)
 
     def _register_public_url(self, text: str) -> bool:
-        match = _PUBLIC_URL_RE.search(str(text or ""))
+        line = str(text or "").strip()
+        primary = _PRINCIPAL_URL_RE.match(line)
+        if primary:
+            self.primary_url = primary.group("url").rstrip(".,;")
+            self.primary_label = str(primary.group("label") or "").strip()
+            self.public_url = self.primary_url
+            return True
+        match = _NAMED_URL_RE.match(line)
         if not match:
             return False
-        url = match.group(1).rstrip(".,;")
-        label = match.group(0).lower()
-        kind = "túnel" if ("túnel" in label or "tunel" in label) else "proxy"
-        self.public_url = url
-        self.public_url_kind = kind
-        if kind == "túnel":
-            self.public_tunnel_url = url
+        url = match.group("url").rstrip(".,;")
+        label = match.group("label").lower()
+        if label.startswith("url de colab") or label == "proxy":
+            key = "proxy"
+        elif label in {"interno", "interna", "local"}:
+            key = "internal"
+        elif label.startswith("túnel") or label.startswith("tunel"):
+            kind = str(match.group("kind") or "").lower()
+            if "gradio" in kind:
+                key = "gradio"
+            elif "pinggy" in kind:
+                key = "pinggy"
+            elif "cloudflare" in kind:
+                key = "cloudflare"
+            elif "ngrok" in kind:
+                key = "ngrok"
+            else:
+                key = "tunnel"
         else:
-            self.public_proxy_url = url
+            return False
+        self.public_urls[key] = url
+        if not self.primary_url:
+            self.public_url = url
+            self.public_url_kind = key
         return True
 
     def result(self) -> Dict[str, Any]:
@@ -383,16 +409,34 @@ class ConsoleUI:
         console_html = html.escape(console) if console else "Sin salida todavía."
         public_block = ""
         public_rows = []
-        for label, url in (("Proxy", self.public_proxy_url), ("Túnel", self.public_tunnel_url)):
-            if not url:
+        shown_urls: set[str] = set()
+        if self.primary_url:
+            safe_primary = html.escape(self.primary_url, quote=True)
+            suffix = f" ({html.escape(self.primary_label)})" if self.primary_label else ""
+            public_rows.append(
+                f'<div style="margin-top:4px;"><strong>URL principal{suffix}:</strong> '
+                f'<a href="{safe_primary}" target="_blank" rel="noopener noreferrer">{safe_primary}</a></div>'
+            )
+            shown_urls.add(self.primary_url)
+        ordered = (
+            ("proxy", "URL pública (Proxy)"),
+            ("gradio", "URL pública (Gradio)"),
+            ("pinggy", "URL pública (Pinggy)"),
+            ("cloudflare", "URL pública (Cloudflare)"),
+            ("ngrok", "URL pública (ngrok)"),
+            ("tunnel", "URL pública (Túnel)"),
+            ("internal", "URL interna (VM)"),
+        )
+        for key, label in ordered:
+            url = self.public_urls.get(key, "")
+            if not url or url in shown_urls:
                 continue
             safe_url = html.escape(url, quote=True)
             public_rows.append(
-                '<div style="margin-top:4px;">'
-                f"<strong>URL pública ({label}):</strong> "
-                f'<a href="{safe_url}" target="_blank" rel="noopener noreferrer">{safe_url}</a>'
-                "</div>"
+                f'<div style="margin-top:4px;"><strong>{label}:</strong> '
+                f'<a href="{safe_url}" target="_blank" rel="noopener noreferrer">{safe_url}</a></div>'
             )
+            shown_urls.add(url)
         if public_rows:
             public_block = (
                 '<div style="margin-top:6px;font-size:12px;word-break:break-all;">'
@@ -513,6 +557,12 @@ class ConsoleUI:
             for raw_line in process.stdout:
                 clean = strip_ansi(raw_line).rstrip("\r\n")
                 output_lines.append(clean)
+                if clean.strip() == "SD Prompter Studio":
+                    # The server prints this header only after the tunnels
+                    # were generated and Django is listening.  Mark the
+                    # surrounding notebook cell as running at that point,
+                    # not before.
+                    self.update(100, label="Servidor en ejecución")
                 self.console_line(clean)
                 if _ERROR_RE.search(clean):
                     command_errors.append(clean)

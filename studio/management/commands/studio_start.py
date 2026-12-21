@@ -56,7 +56,7 @@ def _stop_child(process: subprocess.Popen) -> None:
 
 
 class Command(BaseCommand):
-    help = "Arranca el servidor del Studio con enlace local, proxy del entorno o túnel opcional."
+    help = "Arranca el servidor del Studio con enlace local, proxy del entorno y túneles públicos opcionales."
 
     def add_arguments(self, parser):
         parser.add_argument("--bind", default="", help="Dirección de escucha (por defecto 127.0.0.1).")
@@ -66,8 +66,18 @@ class Command(BaseCommand):
         parser.add_argument(
             "--tunnel",
             default="",
-            choices=["", "off", "auto", "cloudflared", "ngrok"],
-            help="Túnel opcional desde el backend (solo si no hay proxy del entorno; usa tus binarios cloudflared/ngrok).",
+            choices=["", "off", "auto", "gradio", "pinggy", "cloudflared", "ngrok"],
+            help="Túnel único heredado; para varios usa --tunnels.",
+        )
+        parser.add_argument(
+            "--tunnels",
+            default="",
+            help="Túneles separados por comas: gradio, pinggy, cloudflared, ngrok.",
+        )
+        parser.add_argument(
+            "--primary-tunnel",
+            default="",
+            help="Túnel preferido como URL principal (gradio por defecto si está activo).",
         )
 
     def handle(self, *args, **options):
@@ -94,6 +104,14 @@ class Command(BaseCommand):
                 "--tunnel",
                 str(options.get("tunnel") or os.environ.get("STUDIO_TUNNEL") or ""),
             ]
+            tunnels = str(options.get("tunnels") or os.environ.get("STUDIO_TUNNELS") or "").strip()
+            if tunnels:
+                command.extend(["--tunnels", tunnels])
+            primary_tunnel = str(
+                options.get("primary_tunnel") or os.environ.get("STUDIO_PRIMARY_TUNNEL") or ""
+            ).strip()
+            if primary_tunnel:
+                command.extend(["--primary-tunnel", primary_tunnel])
             if options.get("no_browser"):
                 command.append("--no-browser")
             if options.get("open_browser"):
@@ -104,7 +122,7 @@ class Command(BaseCommand):
             creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             if os.name == "nt":
                 creation_flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            with ui.phase("Iniciar servidor y túnel"):
+            with ui.phase("Generar túneles y arrancar servidor"):
                 try:
                     process = subprocess.Popen(
                         command,
@@ -126,16 +144,17 @@ class Command(BaseCommand):
                     pid_path.write_text(str(process.pid), encoding="utf-8")
                 except OSError:
                     pid_path = None
-            ui.update(100, label="Servidor en ejecución")
-
             interrupted = False
             try:
                 assert process.stdout is not None
                 for line in process.stdout:
-                    ui.console_line(line.rstrip("\n"))
+                    clean = line.rstrip("\n")
+                    if clean.strip() == "SD Prompter Studio":
+                        ui.update(100, label="Servidor en ejecución")
+                    ui.console_line(clean)
             except KeyboardInterrupt:
                 interrupted = True
-                ui.info("Interrupción recibida; deteniendo el servidor y el túnel…")
+                ui.info("Interrupción recibida; deteniendo el servidor y los túneles…")
             finally:
                 _stop_child(process)
                 try:

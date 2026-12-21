@@ -120,7 +120,7 @@ descargas simultáneas innecesarias:
   `RESOURCE_PROFILE`; al ejecutarla llama a `manage.py studio_optimize --apply` y muestra la salida en el
   panel de la celda. En Lightning son los campos equivalentes del widget.
 - **Pruebas:** 4 pruebas nuevas (perfiles, entorno de hilos, API/UI y `SessionOptions`), integradas en la
-  suite; el total llega a **288** junto con las del apartado 1.3, el motor de descripción (1.4) y el
+  suite; el total llega a **291** junto con las del apartado 1.3, el motor de descripción (1.4) y el
   marcador de arranque.
 
 ### 1.3 Límite de tokens, banco de tags completo y metadatos SwarmUI
@@ -140,8 +140,9 @@ descargas simultáneas innecesarias:
 - **SwarmUI:** al subir un PNG/JPEG o pegar el JSON, se detecta `sui_image_params`, se extraen `prompt`,
   `negativeprompt`, parámetros normalizados (`cfgscale`→`cfg_scale`, etc.), `sui_extra_data` y `sui_models`,
   y se ejecutan las correcciones. Validado con un PNG real de SwarmUI en este equipo.
-- **Pruebas:** 3 pruebas nuevas (límite máximo, banco/paginación y metadatos SwarmUI) además de las 4 del
-  optimizador y la del marcador de arranque; total **288** (13 pruebas nuevas del motor de descripción y
+- **Pruebas:** 3 pruebas nuevas (límite máximo, banco/paginación y metadatos SwarmUI), 3 de exposición
+  multi-túnel (Gradio/Pinggy/Cloudflare, preparación de proveedores y CSRF/hosts), además de las 4 del
+  optimizador y la del marcador de arranque; total **291** (13 pruebas nuevas del motor de descripción y
   adjuntos en la sección 1.4).
 
 ### 1.4 Descripción → prompt (LLM opcional)
@@ -470,6 +471,10 @@ Detrás de un proxy con TLS (`nginx`, Caddy, túnel):
 | `STUDIO_EXTRAS` | `1` para instalar `requirements-extra.txt` desde el instalador/arranque si no estaba registrado |
 | `STUDIO_BIND` / `STUDIO_PORT` | Dirección y puerto del arranque local |
 | `STUDIO_OPEN_BROWSER` | `0` para no abrir el navegador automáticamente |
+| `STUDIO_TUNNEL` / `STUDIO_TUNNELS` | Túnel único heredado o lista por comas (`gradio,pinggy,cloudflared,ngrok`); se generan antes de iniciar Django |
+| `STUDIO_PRIMARY_TUNNEL` | Enlace principal preferido (`gradio` por defecto si está disponible) |
+| `STUDIO_CLOUDFLARED_BIN` / `STUDIO_NGROK_BIN` | Rutas a los binarios de Cloudflare/ngrok |
+| `STUDIO_PINGGY_KEY` | Ruta opcional a la clave SSH privada de Pinggy; si falta se genera una local |
 | `STUDIO_DATA_DIR` | Directorio de datos (proyectos, assets, tokens, settings); en Docker `/app/data` |
 | `STUDIO_UPLOAD_MEMORY_LIMIT` / `STUDIO_UPLOAD_FILE_LIMIT` | Límites de subida |
 | `STUDIO_TAGGER_MODEL` / `STUDIO_TAGGER_LABELS` | Modelo ONNX y etiquetas del tagger local (opcional) |
@@ -488,13 +493,14 @@ incluyen. No subas `data/` al repositorio.
 ## 5. Nube (Colab / Kaggle / Lightning.ai)
 
 Los cuadernos de `notebooks/` instalan dependencias, ofrecen campos de tokens y descargan extras; arrancan
-`studio_start` con túnel (`google.colab.kernel.proxyPort`, `LIGHTNING_APP_STATE_URL`, o
-`cloudflared`/`ngrok` aportados por el operador). **Cada celda** muestra un panel con estado, barra de
-progreso, consola y resumen de avisos/errores. Los cuadernos incluyen celdas de clonado, instalador,
-**actualizador** opcional (git pull + dependencias + verificación, con modo Solo comprobar), configuración,
-túnel (Colab/Kaggle) y arranque; Colab/Kaggle usan formularios nativos `#@param` y Lightning usa formularios
-`ipywidgets` (la celda de interfaz instala/verifica `ipywidgets`). `REPO` y `PROJECT_DIR` del clonado son
-constantes en Colab/Kaggle. La configuración de entorno permite
+`studio_start` con el proxy del entorno (`google.colab.kernel.proxyPort`, `LIGHTNING_APP_STATE_URL`) y
+túneles públicos Gradio/Pinggy/Cloudflare (ngrok también se soporta). **Cada celda** muestra un panel con
+estado, barra de progreso, consola y resumen de avisos/errores. Los cuadernos incluyen celdas de clonado,
+instalador, **actualizador** opcional (git pull + dependencias + verificación, con modo Solo comprobar),
+configuración y una celda final de **túneles + arranque** en Colab/Kaggle; Lightning integra las opciones de
+túneles en el formulario de arranque. Colab/Kaggle usan formularios nativos `#@param` y Lightning usa
+formularios `ipywidgets` (la celda de interfaz instala/verifica `ipywidgets`). `REPO` y `PROJECT_DIR` del
+clonado son constantes en Colab/Kaggle. La configuración de entorno permite
 además elegir el perfil del optimizador de recursos (`OPTIMIZE_RESOURCES` y `RESOURCE_PROFILE` en
 Colab/Kaggle; casilla/selector equivalentes en Lightning) y ejecuta `studio_optimize --apply` dentro de la
 celda con su panel de progreso. Los tokens de CivitAI/Hugging Face están como **campos visibles y opcionales**
@@ -506,15 +512,30 @@ después cambiás `DATA_DIR`, la celda de configuración copia `config/secrets.j
 todavía no existe allí. Si se actualiza código durante una sesión, reinicia el entorno. En Lightning, la
 celda de arranque usa un botón y el servidor queda en ejecución hasta interrumpir el kernel o usar el botón
 de parada de Jupyter/VS Code. Al cerrar el lanzador local o detener la celda (Colab/Kaggle) se detienen
-servidor y túnel (vigilante de padre en `studio_serve`). La app no incluye Gradio ni login: protege el túnel.
+servidor y todos los túneles (vigilante de padre en `studio_serve`). La app no tiene login y Gradio se usa
+solo como proveedor de túnel; protege los enlaces públicos o detené el servidor al terminar.
+
+**Preparación y orden de los túneles:** el cuaderno prepara el runtime (Gradio en `requirements-extra.txt` y,
+si falta, instalación automática desde la celda de arranque; clave SSH local de Pinggy; descarga de
+`cloudflared` en `/tmp/cloudflared`) y lanza `studio_start --tunnels gradio,pinggy,cloudflared
+--primary-tunnel gradio`. `studio_serve` **primero** genera los túneles contra el puerto de Django, después
+inicia el servidor y **recién cuando Django responde** imprime los enlaces y actualiza el panel del cuaderno.
+Gradio es el enlace principal cuando su túnel responde; Pinggy, Cloudflare y el proxy del entorno quedan como
+alternativas. Los hosts/orígenes exactos de todos los enlaces se añaden a `ALLOWED_HOSTS` y
+`CSRF_TRUSTED_ORIGINS` antes de arrancar el middleware, para que formularios y AJAX funcionen desde
+cualquiera de ellos. Los fallos de un proveedor se informan como avisos y no impiden probar los demás.
+Los túneles no tienen login: el proxy de Colab o la URL de Lightning conservan su control de acceso, pero
+Gradio/Pinggy/Cloudflare son públicos mientras el servidor corre. Pinggy gratis muestra una página de aviso y
+vence aproximadamente a los 60 minutos.
 
 **Colab, dirección y URL:** `BIND=0.0.0.0` es la dirección de escucha dentro de la VM, no una URL para el
-navegador del usuario. La celda de arranque resuelve `google.colab.kernel.proxyPort(PORT)` en el kernel,
-imprime **URL de Colab (proxy)** y pasa `STUDIO_PROXY_URL` (para que el proceso servidor no dependa de
-`google.colab` en un subproceso) y `STUDIO_CSRF_TRUSTED_ORIGINS` al servidor. Abrí esa URL de proxy;
-`127.0.0.1` y `0.0.0.0` apuntan a la máquina del usuario o a la VM y no sirven desde el navegador local. Si el
-proxy no se resuelve, la alternativa es la celda de túnel `cloudflared`. El Studio no usa Gradio ni su túnel.
-La detección de Colab admite `COLAB_RELEASE_TAG`, así que también funciona en runtimes CPU sin GPU.
+navegador del usuario. La celda de arranque resuelve `google.colab.kernel.proxyPort(PORT)` en el kernel y pasa
+`STUDIO_PROXY_URL` (para que el proceso servidor no dependa de `google.colab` en un subproceso) y
+`STUDIO_CSRF_TRUSTED_ORIGINS` al servidor; la URL del proxy se muestra junto con los demás enlaces recién
+cuando el servidor está escuchando. Abrí cualquiera de los enlaces mostrados; `127.0.0.1` y `0.0.0.0`
+apuntan a la máquina del usuario o a la VM y no sirven desde el navegador local. Si el proxy no se resuelve,
+se avisa y se intentan los túneles públicos. La detección de Colab admite `COLAB_RELEASE_TAG`, así que
+también funciona en runtimes CPU sin GPU.
 
 ## 6. Analizadores opcionales
 
