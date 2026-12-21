@@ -120,7 +120,7 @@ descargas simultáneas innecesarias:
   `RESOURCE_PROFILE`; al ejecutarla llama a `manage.py studio_optimize --apply` y muestra la salida en el
   panel de la celda. En Lightning son los campos equivalentes del widget.
 - **Pruebas:** 4 pruebas nuevas (perfiles, entorno de hilos, API/UI y `SessionOptions`), integradas en la
-  suite; el total llega a **291** junto con las del apartado 1.3, el motor de descripción (1.4) y el
+  suite; el total llega a **296** junto con las del apartado 1.3, el motor de descripción (1.4) y el
   marcador de arranque.
 
 ### 1.3 Límite de tokens, banco de tags completo y metadatos SwarmUI
@@ -141,8 +141,9 @@ descargas simultáneas innecesarias:
   `negativeprompt`, parámetros normalizados (`cfgscale`→`cfg_scale`, etc.), `sui_extra_data` y `sui_models`,
   y se ejecutan las correcciones. Validado con un PNG real de SwarmUI en este equipo.
 - **Pruebas:** 3 pruebas nuevas (límite máximo, banco/paginación y metadatos SwarmUI), 3 de exposición
-  multi-túnel (Gradio/Pinggy/Cloudflare, preparación de proveedores y CSRF/hosts), además de las 4 del
-  optimizador y la del marcador de arranque; total **291** (13 pruebas nuevas del motor de descripción y
+  multi-túnel (Gradio/Pinggy/Cloudflare, preparación de proveedores y CSRF/hosts), 5 del LLM local en la nube
+  (comando, instalación simulada, servidor desacoplado, estado y configuración), además de las 4 del
+  optimizador y la del marcador de arranque; total **296** (13 pruebas nuevas del motor de descripción y
   adjuntos en la sección 1.4).
 
 ### 1.4 Descripción → prompt (LLM opcional)
@@ -157,6 +158,26 @@ prompt**, con `llm_endpoint`, `llm_model` y la clave opcional **Description LLM 
   `message.content`. Para instalarlo: `ollama pull qwen2.5:7b` y `ollama serve` (o la app de Ollama).
 - **OpenAI-compatible:** una URL completa `/v1/chat/completions`, con la forma
   `choices[0].message.content` (OpenAI, OpenRouter, Groq, vLLM, LM Studio, etc.).
+
+**LLM local dentro de los cuadernos en la nube:** la celda **4** de Colab/Kaggle o el formulario **5** de
+Lightning ejecutan `python manage.py studio_llm --prepare --model qwen2.5:7b`. El comando:
+
+1. instala Ollama en Linux si falta usando su instalador oficial (requiere internet y permisos de
+   administrador; instala `zstd` con apt-get/dnf/yum si hace falta);
+2. inicia `ollama serve` en segundo plano con el host local `127.0.0.1:11434` y los modelos en
+   `DATA_DIR/ollama/models` (si el servidor ya está activo, lo reutiliza);
+3. descarga el modelo si no está en Ollama; `qwen2.5:7b` ocupa aproximadamente 4,7 GB;
+4. guarda `llm_endpoint=http://127.0.0.1:11434/api/chat` y `llm_model=qwen2.5:7b` en la configuración del
+   Studio.
+
+El servidor Ollama queda escuchando solo en loopback y el Studio lo consulta desde el servidor; el LLM no se
+publica a través de Gradio/Pinggy/Cloudflare. En Colab/Kaggle el disco del runtime es efímero y el modelo se
+vuelve a descargar al reiniciar; en Lightning el modelo queda en `DATA_DIR` si el disco persiste. En CPU el
+modelo 7B es lento (como en este equipo); se recomienda un runtime con GPU si se quiere uso interactivo. Si la
+celda no se ejecuta, el Studio usa el endpoint configurado manualmente o el analizador local determinista.
+`python manage.py studio_llm --status` muestra binario, servidor, modelos y ajustes; `--stop` detiene el
+servidor iniciado por el comando. La validación local cubrió el comando contra Ollama 0.40.25 + qwen2.5:7b;
+la instalación real en un runtime Linux (Colab/Kaggle/Lightning) no se pudo ejecutar desde este equipo.
 
 Si `llm_endpoint`/`llm_model` están vacíos se intenta el endpoint de visión ya configurado; si no hay ninguno
 o la llamada falla, se usa el **analizador local determinista** (funciona sin conexión, con vocabulario
@@ -475,6 +496,7 @@ Detrás de un proxy con TLS (`nginx`, Caddy, túnel):
 | `STUDIO_PRIMARY_TUNNEL` | Enlace principal preferido (`gradio` por defecto si está disponible) |
 | `STUDIO_CLOUDFLARED_BIN` / `STUDIO_NGROK_BIN` | Rutas a los binarios de Cloudflare/ngrok |
 | `STUDIO_PINGGY_KEY` | Ruta opcional a la clave SSH privada de Pinggy; si falta se genera una local |
+| `STUDIO_OLLAMA_BIN` | Ruta opcional al binario de Ollama para el LLM local en la nube; por defecto se busca en PATH y `/usr/local/bin` |
 | `STUDIO_DATA_DIR` | Directorio de datos (proyectos, assets, tokens, settings); en Docker `/app/data` |
 | `STUDIO_UPLOAD_MEMORY_LIMIT` / `STUDIO_UPLOAD_FILE_LIMIT` | Límites de subida |
 | `STUDIO_TAGGER_MODEL` / `STUDIO_TAGGER_LABELS` | Modelo ONNX y etiquetas del tagger local (opcional) |
@@ -497,9 +519,9 @@ Los cuadernos de `notebooks/` instalan dependencias, ofrecen campos de tokens y 
 túneles públicos Gradio/Pinggy/Cloudflare (ngrok también se soporta). **Cada celda** muestra un panel con
 estado, barra de progreso, consola y resumen de avisos/errores. Los cuadernos incluyen celdas de clonado,
 instalador, **actualizador** opcional (git pull + dependencias + verificación, con modo Solo comprobar),
-configuración y una celda final de **túneles + arranque** en Colab/Kaggle; Lightning integra las opciones de
-túneles en el formulario de arranque. Colab/Kaggle usan formularios nativos `#@param` y Lightning usa
-formularios `ipywidgets` (la celda de interfaz instala/verifica `ipywidgets`). `REPO` y `PROJECT_DIR` del
+configuración, **LLM local en la nube (opcional)** y una celda final de **túneles + arranque** en Colab/Kaggle;
+Lightning integra el LLM y las opciones de túneles en formularios separados. Colab/Kaggle usan formularios
+nativos `#@param` y Lightning usa formularios `ipywidgets` (la celda de interfaz instala/verifica `ipywidgets`). `REPO` y `PROJECT_DIR` del
 clonado son constantes en Colab/Kaggle. La configuración de entorno permite
 además elegir el perfil del optimizador de recursos (`OPTIMIZE_RESOURCES` y `RESOURCE_PROFILE` en
 Colab/Kaggle; casilla/selector equivalentes en Lightning) y ejecuta `studio_optimize --apply` dentro de la

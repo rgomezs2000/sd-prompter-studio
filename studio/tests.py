@@ -2824,7 +2824,7 @@ class LauncherAndUpdateTests(StudioTestBase):
             code_cells = [cell for cell in cells if cell.get("cell_type") == "code"]
             code_sources = "\n".join("".join(cell.get("source", [])) for cell in code_cells)
             code_by_cell = ["".join(cell.get("source", [])) for cell in code_cells]
-            self.assertGreaterEqual(len(code_cells), 5)
+            self.assertGreaterEqual(len(code_cells), 6)
             for cell in code_cells:
                 source = "".join(cell.get("source", []))
                 ast.parse(source)
@@ -2844,6 +2844,8 @@ class LauncherAndUpdateTests(StudioTestBase):
             self.assertIn("prepare_public_tunnels", code_sources)
             self.assertIn("--tunnels", code_sources)
             self.assertIn("--primary-tunnel", code_sources)
+            self.assertIn("studio_llm", code_sources)
+            self.assertIn("--prepare", code_sources)
             self.assertNotIn("<details", code_sources)
             if name in {"colab", "kaggle"}:
                 self.assertNotIn("getpass", code_sources)
@@ -2892,14 +2894,24 @@ class LauncherAndUpdateTests(StudioTestBase):
                 ]
                 self.assertEqual(len(update_cells), 1)
                 self.assertIn("(opcional)", update_cells[0].splitlines()[0])
+                llm_cells = [
+                    source
+                    for source in code_by_cell
+                    if source.lstrip().startswith("#@title 4) LLM local en la nube (Ollama)")
+                ]
+                self.assertEqual(len(llm_cells), 1)
+                self.assertIn("ENABLE_CLOUD_LLM = True #@param", llm_cells[0])
+                self.assertIn('LLM_MODEL = "qwen2.5:7b" #@param', llm_cells[0])
+                self.assertIn("studio_llm", llm_cells[0])
+                self.assertIn("--prepare", llm_cells[0])
                 start_cells = [
                     source
                     for source in code_by_cell
-                    if source.lstrip().startswith("#@title 4) Túneles y arrancar SD Prompter Studio")
+                    if source.lstrip().startswith("#@title 5) Túneles y arrancar SD Prompter Studio")
                 ]
                 self.assertEqual(len(start_cells), 1)
                 self.assertNotIn("#@title 4) Túnel cloudflared", code_sources)
-                self.assertNotIn("#@title 5) Arrancar SD Prompter Studio", code_sources)
+                self.assertNotIn("#@title 4) Túneles y arrancar SD Prompter Studio", code_sources)
                 for field in ("ENABLE_GRADIO", "ENABLE_PINGGY", "ENABLE_CLOUDFLARE"):
                     self.assertIn(f"{field} = True #@param", start_cells[0])
                 for marker in ("prepare_public_tunnels", "--tunnels", "--primary-tunnel", "gradio"):
@@ -2920,7 +2932,12 @@ class LauncherAndUpdateTests(StudioTestBase):
                 self.assertIn('"data_dir"', config_cells[0])
                 self.assertIn("optimize_resources", config_cells[0])
                 self.assertIn("studio_optimize", config_cells[0])
-                start_cells = [source for source in code_by_cell if "5) Arrancar SD Prompter Studio" in source]
+                llm_cells = [source for source in code_by_cell if "5) LLM local en la nube (Ollama)" in source]
+                self.assertEqual(len(llm_cells), 1)
+                self.assertIn("studio_llm", llm_cells[0])
+                self.assertIn("--prepare", llm_cells[0])
+                self.assertIn('"enable_cloud_llm"', llm_cells[0])
+                start_cells = [source for source in code_by_cell if "6) Arrancar SD Prompter Studio" in source]
                 self.assertEqual(len(start_cells), 1)
                 for field in ("enable_gradio", "enable_pinggy", "enable_cloudflare"):
                     self.assertIn(f'"{field}"', start_cells[0])
@@ -8349,3 +8366,101 @@ class AttachmentReaderTests(StudioTestBase):
         self.assertIn("hola video", data["text"])
         self.assertIn("Primer fotograma del video", data["text"])
         self.assertIn("Imagen PNG de 32×32", data["text"])
+
+
+class CloudLLMTests(StudioTestBase):
+    def test_studio_llm_prepare_installs_starts_pulls_and_configures(self):
+        output = io.StringIO()
+        with patch(
+            "studio.services.cloud_llm.prepare_local_llm", return_value=(True, "")
+        ) as prepare:
+            call_command(
+                "studio_llm",
+                "--prepare",
+                "--model",
+                "qwen2.5:7b",
+                stdout=output,
+            )
+        self.assertIn("LLM local listo", output.getvalue())
+        prepare.assert_called_once()
+        self.assertEqual(str(prepare.call_args.args[0]), str(settings.STUDIO_DATA_DIR))
+        self.assertEqual(prepare.call_args.args[1], "qwen2.5:7b")
+        prefs = load_settings()
+        self.assertEqual(prefs.get("llm_endpoint"), "http://127.0.0.1:11434/api/chat")
+        self.assertEqual(prefs.get("llm_model"), "qwen2.5:7b")
+
+    def test_studio_llm_prepare_failure_does_not_configure(self):
+        from django.core.management.base import CommandError
+
+        with patch(
+            "studio.services.cloud_llm.prepare_local_llm",
+            return_value=(False, "fallo simulado"),
+        ):
+            with self.assertRaises(CommandError):
+                call_command("studio_llm", "--prepare", stdout=io.StringIO())
+        self.assertEqual(load_settings().get("llm_model"), "")
+
+    def test_studio_llm_status_reports_server_and_models(self):
+        output = io.StringIO()
+        with patch(
+            "studio.services.cloud_llm.ollama_binary", return_value="/usr/bin/ollama"
+        ), patch("studio.services.cloud_llm.server_ready", return_value=True), patch(
+            "studio.services.cloud_llm.installed_models", return_value=["qwen2.5:7b"]
+        ):
+            call_command("studio_llm", "--status", stdout=output)
+        text = output.getvalue()
+        self.assertIn("/usr/bin/ollama", text)
+        self.assertIn("servidor: activo", text)
+        self.assertIn("qwen2.5:7b", text)
+
+    def test_cloud_llm_installer_downloads_and_runs_official_script(self):
+        from .services import cloud_llm
+
+        response = Mock()
+        response.content = b"#!/bin/sh\necho instalar\n"
+        response.raise_for_status.return_value = None
+        with patch(
+            "studio.services.cloud_llm.ollama_binary",
+            side_effect=[None, "/usr/local/bin/ollama"],
+        ), patch(
+            "studio.services.cloud_llm.platform.system", return_value="Linux"
+        ), patch(
+            "studio.services.cloud_llm.shutil.which",
+            side_effect=lambda name: "/usr/bin/curl" if name == "curl" else None,
+        ), patch(
+            "studio.services.cloud_llm._install_system_package",
+            return_value=(True, ""),
+        ) as packages, patch(
+            "studio.services.cloud_llm.requests.get", return_value=response
+        ) as get, patch(
+            "studio.services.cloud_llm._run_command", return_value=(0, "")
+        ) as run:
+            ok, error = cloud_llm.install_ollama()
+        self.assertTrue(ok, error)
+        packages.assert_called_once_with("zstd", None)
+        self.assertEqual(get.call_args.args[0], cloud_llm.OLLAMA_INSTALL_URL)
+        self.assertEqual(run.call_args.args[0][0], "sh")
+
+    def test_cloud_llm_starts_detached_server_with_data_model_dir(self):
+        from .services import cloud_llm
+
+        process = Mock()
+        process.pid = 4321
+        process.poll.return_value = None
+        with patch(
+            "studio.services.cloud_llm.server_ready", side_effect=[False, True]
+        ), patch(
+            "studio.services.cloud_llm.ollama_binary", return_value="/usr/bin/ollama"
+        ), patch(
+            "studio.services.cloud_llm.subprocess.Popen", return_value=process
+        ) as popen:
+            ok, error = cloud_llm.ensure_server(settings.STUDIO_DATA_DIR)
+        self.assertTrue(ok, error)
+        command = popen.call_args.args[0]
+        self.assertEqual(command, ["/usr/bin/ollama", "serve"])
+        self.assertEqual(popen.call_args.kwargs["env"]["OLLAMA_HOST"], "127.0.0.1:11434")
+        self.assertEqual(
+            popen.call_args.kwargs["env"]["OLLAMA_MODELS"],
+            str(Path(settings.STUDIO_DATA_DIR) / "ollama" / "models"),
+        )
+        self.assertEqual(popen.call_args.kwargs["start_new_session"], os.name != "nt")
