@@ -2655,6 +2655,9 @@ class LauncherAndUpdateTests(StudioTestBase):
                 for cell in code_cells:
                     source = "".join(cell.get("source", [])).lstrip()
                     self.assertTrue(source.startswith("#@title"), f"{name}: celda sin título de formulario")
+                if name == "colab":
+                    for source in code_by_cell:
+                        self.assertIn('{ display-mode: "form" }', source.splitlines()[0])
                 config_cells = [
                     source
                     for source in code_by_cell
