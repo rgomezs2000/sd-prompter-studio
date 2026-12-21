@@ -2675,7 +2675,10 @@ class LauncherAndUpdateTests(StudioTestBase):
                     if source.lstrip().startswith("#@title 0) Clonar repositorio")
                 ]
                 self.assertEqual(len(clone_cells), 1)
-                self.assertNotIn("#@param", clone_cells[0])
+                self.assertIn('REPO_BRANCH = "main" #@param', clone_cells[0])
+                for clone_line in clone_cells[0].splitlines():
+                    if clone_line.startswith(("REPO =", "PROJECT_DIR =")):
+                        self.assertNotIn("#@param", clone_line)
                 install_cells = [
                     source
                     for source in code_by_cell
