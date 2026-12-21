@@ -229,6 +229,11 @@ class ProjectExcelTests(StudioTestBase):
 
 
 class ProfileOverrideTests(StudioTestBase):
+    def test_builtin_profiles_use_the_maximum_token_budget(self):
+        from .services.profiles import profile_list
+
+        self.assertEqual({row["token_limit"] for row in profile_list()}, {16000})
+
     def test_project_profile_overrides_affect_compilation(self):
         project = self.create_project(profile="sdxl_illustrious")
         response = self.put_json(
@@ -1500,6 +1505,71 @@ class ApiTests(StudioTestBase):
         self.assertEqual(data["settings"].get("steps"), "20")
         self.assertEqual(data["settings"].get("sampler"), "Euler a")
         self.assertTrue(data["is_infotext"])
+
+    def test_import_swarmui_json_metadata_from_text_and_png(self):
+        from PIL import PngImagePlugin
+
+        metadata = {
+            "sui_image_params": {
+                "prompt": "masterpiece, 1girl, smile, long hair",
+                "negativeprompt": "lowres, bad hands",
+                "model": "OfficialStableDiffusion/sd_xl_base_1.0",
+                "seed": "123",
+                "steps": "20",
+                "cfgscale": "7.0",
+                "width": 1024,
+                "height": 1024,
+                "sampler": "euler",
+                "scheduler": "normal",
+                "swarm_version": "0.9.3.1",
+            },
+            "sui_extra_data": {
+                "date": "2025-01-25",
+                "prep_time": "1.0 sec",
+                "generation_time": "4.84 sec",
+            },
+            "sui_models": [
+                {
+                    "name": "OfficialStableDiffusion/sd_xl_base_1.0.safetensors",
+                    "param": "model",
+                    "hash": "0x" + "a" * 64,
+                }
+            ],
+        }
+        text = json.dumps(metadata)
+        response = self.post_json("/api/import/parse/", {"text": text, "source_ui": "a1111"})
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual(data["source_ui"], "swarmui")
+        self.assertEqual(data["metadata_format"], "swarmui")
+        self.assertEqual(data["positive"], "masterpiece, 1girl, smile, long hair")
+        self.assertEqual(data["negative"], "lowres, bad hands")
+        self.assertEqual(data["settings"]["steps"], "20")
+        self.assertEqual(data["settings"]["cfg_scale"], "7.0")
+        self.assertEqual(data["settings"]["width"], 1024)
+        self.assertEqual(data["settings"]["extra"]["generation_time"], "4.84 sec")
+        self.assertEqual(
+            data["settings"]["models"],
+            ["OfficialStableDiffusion/sd_xl_base_1.0.safetensors"],
+        )
+        self.assertIn("swarmui_metadata", {item["code"] for item in data["diagnostics"]})
+        self.assertTrue(data["is_infotext"])
+
+        png_info = PngImagePlugin.PngInfo()
+        png_info.add_text("parameters", text)
+        buffer = io.BytesIO()
+        Image.new("RGB", (32, 32), (120, 100, 80)).save(buffer, format="PNG", pnginfo=png_info)
+        upload = SimpleUploadedFile("swarmui.png", buffer.getvalue(), content_type="image/png")
+        response = self.client.post("/api/import/png/", {"file": upload})
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual(data["source_ui"], "swarmui")
+        self.assertEqual(data["positive"], "masterpiece, 1girl, smile, long hair")
+        self.assertEqual(data["negative"], "lowres, bad hands")
+        self.assertEqual(data["settings"]["seed"], "123")
+        self.assertTrue(data["metadata"]["has_swarmui_metadata"])
+        self.assertEqual(data["metadata"]["metadata_format"], "swarmui")
+        self.assertEqual(data["metadata"]["swarmui_metadata"]["sui_image_params"]["model"], "OfficialStableDiffusion/sd_xl_base_1.0")
 
     def test_diagnose_upload(self):
         buffer = io.BytesIO()
@@ -5048,7 +5118,7 @@ class AccessibilityShortcutTests(StudioTestBase):
         self.assertIn('event.key === "?"', studio_js)
         self.assertIn("enhanceModals", studio_js)
         self.assertIn("shown.bs.modal", studio_js)
-        self.assertIn("openTagBank()", project_js)
+        self.assertIn('openTagBank("all")', project_js)
         self.assertIn('event.key.toLowerCase() === "k"', project_js)
         for language in ("es", "en"):
             translations = get_translations(language)
@@ -5371,6 +5441,10 @@ class CoreAttributeTests(StudioTestBase):
             tag_core.normalize_core_attributes([{"text": "x" * 241}])
         with self.assertRaises(ValueError):
             tag_core.normalize_core_attributes("not a list")
+        many = tag_core.normalize_core_attributes(
+            [{"key": f"tag_{index}", "category": "general"} for index in range(90)]
+        )
+        self.assertEqual(len(many), 90)
         tagged = tag_core.format_core_attribute(
             attributes[0], {"dialect": "tags", "tag_bank_compatible": True}
         )
@@ -5592,6 +5666,66 @@ class TagCoreTests(StudioTestBase):
             ],
         )
         return tag_core_discover()
+
+    def test_browse_all_categories_with_offset_and_full_tag_editor_controls(self):
+        from .services import tag_core
+
+        self._install_sources()
+        tag_core.build_core(persist=True)
+        tag_core.clear_core_cache()
+        first = tag_core.browse_tag_bank(category="all", limit=2, offset=0)
+        second = tag_core.browse_tag_bank(category="all", limit=2, offset=2)
+        self.assertEqual(first["category"], "all")
+        self.assertEqual(first["local"]["category_tag_count"], 3)
+        self.assertEqual(first["local"]["offset"], 0)
+        self.assertEqual(len(first["tags"]), 2)
+        self.assertTrue(first["local"]["has_more"])
+        self.assertEqual(second["local"]["offset"], 2)
+        self.assertEqual(len(second["tags"]), 1)
+        self.assertFalse(second["local"]["has_more"])
+        self.assertNotIn("general", {tag["name"] for tag in first["tags"] + second["tags"]})
+        api_first = self.client.get("/api/tags/browse/?category=all&limit=2&offset=0")
+        self.assertEqual(api_first.status_code, 200, api_first.content)
+        self.assertEqual(api_first.json()["local"]["category_tag_count"], 3)
+        api_second = self.client.get("/api/tags/browse/?category=all&limit=2&offset=2")
+        self.assertEqual(len(api_second.json()["tags"]), 1)
+
+        with patch(
+            "studio.services.booru.search_danbooru_tags",
+            return_value=[{"name": "ganyu", "prompt": "ganyu", "count": 3, "category": 4}],
+        ) as fake_remote:
+            result = tag_core.search_tag_bank("ganyu", category="all", limit=5)
+        self.assertTrue(fake_remote.called)
+        self.assertEqual(fake_remote.call_args.kwargs.get("category"), "all")
+        self.assertIn("ganyu_(genshin_impact)", {tag["name"] for tag in result["tags"]})
+
+        project = self.create_project(profile="sdxl_illustrious")
+        page = self.client.get(f"/projects/{project['id']}/")
+        self.assertEqual(page.status_code, 200)
+        for marker in (
+            'data-attribute-category="all"',
+            'id="core-attributes-load-more"',
+            'id="scene-tag-bank"',
+            'id="silhouette-tag-bank"',
+            'id="silhouette-extra-options"',
+            'id="silhouette-character-raw"',
+            'id="tag-bank-load-more"',
+            'id="tag-bank-summary"',
+            '<option value="all" selected>',
+        ):
+            self.assertContains(page, marker)
+        project_js = (Path(settings.BASE_DIR) / "studio" / "static" / "studio" / "project.js").read_text(encoding="utf-8")
+        for marker in (
+            "SILHOUETTE_EXTRA_CATEGORIES",
+            "renderSilhouetteExtraOptions",
+            "data-tag-bank-character",
+            "tagBankOffset",
+            "loadTagBankPage",
+            "coreAttributeOffset",
+            "core-attributes-load-more",
+            "silhouette-extra-options",
+        ):
+            self.assertIn(marker, project_js)
 
     def test_profile_compatibility_matrix_covers_all_profiles(self):
         from .services import tag_core

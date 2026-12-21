@@ -112,7 +112,27 @@ descargas simultáneas innecesarias:
   `RESOURCE_PROFILE`; al ejecutarla llama a `manage.py studio_optimize --apply` y muestra la salida en el
   panel de la celda. En Lightning son los campos equivalentes del widget.
 - **Pruebas:** 4 pruebas nuevas (perfiles, entorno de hilos, API/UI y `SessionOptions`), integradas en la
-  suite; el total pasa a **271**.
+  suite; el total llega a **274** junto con las del apartado 1.3.
+
+### 1.3 Límite de tokens, banco de tags completo y metadatos SwarmUI
+
+- **Tokens:** los 13 perfiles usan `token_limit=16000` (máximo de los overrides). Si se supera, el
+  compilador deja un diagnóstico `token_over_limit`, pero **no trunca ni bloquea** la compilación, la
+  exportación ni el trabajo del proyecto; el límite real lo aplica el encoder del backend. La interfaz
+  muestra esa advertencia junto al contador (`project.token_budget_hint`). Los overrides de proyecto y
+  checkpoint siguen aceptando 16–16000.
+- **Banco de tags:** `GET /api/tags/browse/` acepta `category=all`, `limit` hasta 200 y `offset`; la UI del
+  banco y de **Atributos** usa **Cargar más**. Personajes, Escena y Silueta tienen botón **Banco de tags**
+  que abre el catálogo completo (local + Danbooru) con la categoría «Todos»; desde Escena se añade con
+  `+ Prompt` al texto positivo libre y desde Personajes/Silueta con `+ Personaje` a los tags extra del
+  personaje (preseleccionado). Silueta incluye pose/expresión/acciones fijos y edición directa de tags
+  extra. La pestaña **Atributos** ya no tiene el tope fijo de 80 atributos seleccionados. La búsqueda remota
+  con «Todos» omite el filtro de categoría de Danbooru; los ratings siguen excluidos.
+- **SwarmUI:** al subir un PNG/JPEG o pegar el JSON, se detecta `sui_image_params`, se extraen `prompt`,
+  `negativeprompt`, parámetros normalizados (`cfgscale`→`cfg_scale`, etc.), `sui_extra_data` y `sui_models`,
+  y se ejecutan las correcciones. Validado con un PNG real de SwarmUI en este equipo.
+- **Pruebas:** 3 pruebas nuevas (límite máximo, banco/paginación y metadatos SwarmUI) además de las 4 del
+  optimizador; total **274**.
 
 ## 2. Docker
 
@@ -445,8 +465,8 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
   integrados clasificados (10 de tags/híbridos y 3 NL: SD3/FLUX/Qwen).
 - **Atributos del Tag Core en el editor**: la pestaña **Atributos** del proyecto usa el catálogo local
   (`/api/tags/browse/`) y la búsqueda del core para ofrecer tarjetas visuales por categoría con fuente,
-  recuento y prompt formateado; permite filtrar, buscar, añadir texto libre, reordenar con flechas, quitar,
-  limpiar y ver el contador (máximo 80). Los elegidos se guardan en `core_attributes` del proyecto y el
+  recuento y prompt formateado; permite filtrar (incluido **Todos**), buscar, añadir texto libre, reordenar, quitar,
+  limpiar, cargar más páginas y ver el contador (sin tope fijo de 80). Los elegidos se guardan en `core_attributes` del proyecto y el
   compilador los añade al bloque `attributes`, omitiendo los que ya están en el prompt y respetando el perfil
   efectivo (tags escapados o frase NL). Los ratings se rechazan y la regla dura de seguridad revisa también
   los atributos de texto libre. Verificado en Chromium: catálogo, búsqueda real, guardado, recarga y

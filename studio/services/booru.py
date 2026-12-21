@@ -72,19 +72,24 @@ def search_danbooru_tags(query: str, *, category: str = "general", limit: int = 
     query = str(query or "").strip().replace("_", " ").lower()
     if len(query) < 2:
         raise ValueError("Escribe al menos 2 caracteres para buscar tags de Danbooru.")
-    category = category if category in TAG_CATEGORIES else "general"
+    requested_category = str(category or "general").strip().lower()
+    # "all" means no category filter; unknown values keep the historical general fallback.
+    filter_category = requested_category if requested_category in TAG_CATEGORIES else None
+    if requested_category not in TAG_CATEGORIES and requested_category != "all":
+        filter_category = "general"
     limit = max(1, min(50, int(limit or 20)))
-    cache_key = (query, category, limit)
+    cache_key = (query, requested_category, limit)
     now = time.monotonic()
     cached = _CACHE.get(cache_key)
     if cached and now - cached[0] < CACHE_TTL_SECONDS:
         return [dict(tag) for tag in cached[1]]
     params: dict[str, object] = {
         "search[name_matches]": f"*{query}*",
-        "search[category]": TAG_CATEGORIES[category],
         "search[order]": "count",
         "limit": limit,
     }
+    if filter_category:
+        params["search[category]"] = TAG_CATEGORIES[filter_category]
     login, api_key = _credentials()
     if login and api_key:
         params["login"] = login

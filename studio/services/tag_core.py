@@ -42,11 +42,11 @@ TAG_CORE_SCHEMA_VERSION = 1
 TAG_CORE_SUBDIR = "tag_core"
 TAG_CORE_FILENAME = "tags.json"
 DEFAULT_PREPROCESS = "wd14"
-MAX_CORE_ATTRIBUTES = 80
 MAX_CORE_ATTRIBUTE_TEXT = 240
 
 CATEGORY_NAMES = ("general", "artist", "copyright", "character", "style", "meta", "rating")
 SEARCH_CATEGORIES = ("general", "character", "copyright", "artist", "meta", "style")
+ALL_CATEGORY = "all"
 DANBOORU_CATEGORY_IDS = {
     "general": 0,
     "artist": 1,
@@ -403,8 +403,6 @@ def normalize_core_attributes(items) -> list[dict]:
             item = {"text": text, "label": text, "custom": True}
         else:
             continue
-        if len(result) >= MAX_CORE_ATTRIBUTES:
-            raise ValueError(f"Puedes guardar hasta {MAX_CORE_ATTRIBUTES} atributos por proyecto.")
         result.append(item)
     return result
 
@@ -859,9 +857,18 @@ def _core_alias_index(core: dict) -> dict[str, dict]:
 def _matches_category(tag: dict, requested: str) -> bool:
     categories = set(tag.get("categories") or [])
     primary = str(tag.get("category") or "general")
+    if requested == ALL_CATEGORY:
+        return primary != "rating" and "rating" not in categories
     if requested == "general":
         return "general" in categories or primary in {"general", "style"} or "style" in categories
     return requested in categories or primary == requested
+
+
+def _requested_category(value, default: str = "general") -> str:
+    requested = str(value or default).strip().lower()
+    if requested == ALL_CATEGORY:
+        return ALL_CATEGORY
+    return requested if requested in SEARCH_CATEGORIES else default
 
 
 def _model_label_map() -> dict[str, str]:
@@ -968,9 +975,7 @@ def search_tag_bank(
     query = str(query or "").strip()
     if len(query) < 2:
         raise ValueError("Escribe al menos 2 caracteres para buscar tags de Danbooru.")
-    requested = str(category or "general").strip().lower()
-    if requested not in SEARCH_CATEGORIES:
-        requested = "general"
+    requested = _requested_category(category)
     try:
         limit_value = max(1, min(50, int(limit or 20)))
     except (TypeError, ValueError):
@@ -1055,18 +1060,25 @@ def browse_tag_bank(
     *,
     category: str = "general",
     limit: int = 24,
+    offset: int = 0,
     profile_id: str | None = None,
     profile_overrides: dict | list | None = None,
     attribute: bool = False,
 ) -> dict:
-    """Return popular local canonical attributes for the editor's visual picker."""
-    requested = str(category or "general").strip().lower()
-    if requested not in SEARCH_CATEGORIES:
-        requested = "general"
+    """Return local canonical attributes for the editor's visual picker.
+
+    ``category="all"`` exposes every canonical tag except ratings.  Local
+    results are ordered by usage and can be paged with ``offset``.
+    """
+    requested = _requested_category(category)
     try:
-        limit_value = max(1, min(60, int(limit or 24)))
+        limit_value = max(1, min(200, int(limit or 24)))
     except (TypeError, ValueError):
         limit_value = 24
+    try:
+        offset_value = max(0, int(offset or 0))
+    except (TypeError, ValueError):
+        offset_value = 0
     core = get_core()
     profile = profile_info(profile_id, profile_overrides)
     items = [
@@ -1075,6 +1087,8 @@ def browse_tag_bank(
         if tag.get("category") != "rating" and _matches_category(tag, requested)
     ]
     items.sort(key=lambda tag: (-int(tag.get("count") or 0), str(tag.get("key") or "")))
+    total = len(items)
+    page = items[offset_value:offset_value + limit_value]
     return {
         "tags": [
             _tag_payload(
@@ -1084,7 +1098,7 @@ def browse_tag_bank(
                 count=int(tag.get("count") or 0),
                 attribute=attribute,
             )
-            for tag in items[:limit_value]
+            for tag in page
         ],
         "browse": True,
         "query": "",
@@ -1102,7 +1116,10 @@ def browse_tag_bank(
         "local": {
             "tag_count": int(core.get("stats", {}).get("unique_tag_count") or 0),
             "model_count": int(core.get("stats", {}).get("model_count") or 0),
-            "category_tag_count": len(items),
+            "category_tag_count": total,
+            "offset": offset_value,
+            "limit": limit_value,
+            "has_more": offset_value + len(page) < total,
         },
     }
 

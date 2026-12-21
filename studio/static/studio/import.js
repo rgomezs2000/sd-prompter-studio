@@ -23,6 +23,10 @@
     current = data;
     byId("import-empty").classList.add("d-none");
     byId("import-result").classList.remove("d-none");
+    var sourceSelect = byId("import-source-ui");
+    if (sourceSelect && data.source_ui && sourceSelect.querySelector('option[value="' + data.source_ui.replace(/"/g, '\\"') + '"]')) {
+      sourceSelect.value = data.source_ui;
+    }
     byId("import-clean-positive").value = data.clean_positive || data.positive || "";
     byId("import-clean-negative").value = data.clean_negative || data.negative || "";
     byId("import-diagnostics").innerHTML = diagnostics(data.diagnostics);
@@ -78,7 +82,13 @@
         byId("import-text").value = data.positive || data.parameters || "";
         byId("import-negative").value = data.negative || "";
         renderResult(data);
-        message(ESC(T("import.settings", "Infotext settings")) + " ✓", "info");
+        message(
+          ESC(T(
+            data.source_ui === "swarmui" ? "import.swarmui_detected" : "import.settings",
+            data.source_ui === "swarmui" ? "SwarmUI metadata detected: positive, negative and generation parameters extracted." : "Infotext settings"
+          ) + " ✓"),
+          data.source_ui === "swarmui" ? "success" : "info"
+        );
       } else {
         current = data;
         byId("import-empty").classList.add("d-none");

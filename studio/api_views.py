@@ -485,10 +485,15 @@ def api_tags_browse(request):
         limit = int(request.GET.get("limit") or 24)
     except (TypeError, ValueError):
         limit = 24
+    try:
+        offset = int(request.GET.get("offset") or 0)
+    except (TypeError, ValueError):
+        offset = 0
     profile, overrides = _profile_context(request)
     result = browse_tag_bank(
         category=category,
         limit=limit,
+        offset=offset,
         profile_id=profile,
         profile_overrides=overrides,
         attribute=str(request.GET.get("attribute") or "").strip().lower() in {"1", "true", "on", "yes"},
@@ -1164,7 +1169,7 @@ def api_import_png(request):
                     {
                         "severity": "info",
                         "code": "no_a1111_parameters",
-                        "message": "El PNG no contiene un infotext A1111/Forge 'parameters'. Puede tener metadatos de ComfyUI u otro formato.",
+                        "message": "La imagen no contiene metadatos de generación A1111/Forge, SwarmUI o ComfyUI.",
                     }
                 ],
                 "source_ui": "a1111",

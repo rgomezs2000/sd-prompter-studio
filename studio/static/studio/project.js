@@ -24,18 +24,25 @@
   };
 
   var ZONE_CATEGORIES = {
-    head: ["hair", "eyes", "anatomy_face", "anatomy_mouth", "makeup", "expression", "distinctive", "age_presentation"],
+    head: ["hair", "eyes", "anatomy_face", "anatomy_mouth", "makeup", "distinctive", "age_presentation"],
     neck: ["neck", "jewelry", "accessories", "state"],
     torso: ["clothing", "jewelry", "accessories", "anatomy_body", "skin", "distinctive", "state", "body_state", "hosiery"],
-    arms: ["pose", "jewelry", "accessories", "state", "makeup"],
-    legs: ["clothing", "pose", "state", "hosiery", "body_state"],
-    feet: ["footwear", "hosiery", "pose", "clothing"]
+    arms: ["jewelry", "accessories", "state", "makeup"],
+    legs: ["clothing", "state", "hosiery", "body_state"],
+    feet: ["footwear", "hosiery", "clothing"]
   };
 
+  var SILHOUETTE_EXTRA_CATEGORIES = ["pose", "expression", "action_local"];
+
   var tagBankProfileInfo = null;
-  var coreAttributeCategory = "general";
+  var tagBankOffset = 0;
+  var tagBankTotal = 0;
+  var tagBankSearchMode = false;
+  var coreAttributeCategory = "all";
   var coreAttributeResults = [];
   var coreAttributeRequestSeq = 0;
+  var coreAttributeOffset = 0;
+  var coreAttributeTotal = 0;
 
   function tagCoreProfileParams() {
     var params = [
@@ -525,7 +532,10 @@
     var categories = (state.taxonomy.scope && state.taxonomy.scope.character) || [];
     var html = '<div class="character-card mb-3" data-character-card="' + ESC(character.id) + '">';
     html += '<div class="character-head"><div class="fw-semibold character-title">' + ESC(character.name || (T("project.character_name", "Name") + " " + (index + 1))) + '</div>' +
-      '<button type="button" class="btn btn-sm btn-outline-danger" data-remove-character="' + ESC(character.id) + '"><i class="bi bi-trash me-1"></i>' + ESC(T("project.remove_character", "Remove")) + "</button></div>";
+      '<div class="d-flex flex-wrap gap-2">' +
+      '<button type="button" class="btn btn-sm btn-outline-secondary" data-tag-bank-character="' + ESC(character.id) + '"><i class="bi bi-tags me-1"></i>' + ESC(T("project.tag_bank", "Tag bank")) + "</button>" +
+      '<button type="button" class="btn btn-sm btn-outline-danger" data-remove-character="' + ESC(character.id) + '"><i class="bi bi-trash me-1"></i>' + ESC(T("project.remove_character", "Remove")) + "</button>" +
+      "</div></div>";
     html += '<div class="row g-2 mb-2">' +
       '<div class="col-12 col-md-6"><label class="form-label small text-body-secondary" for="character-name-' + ESC(character.id) + '">' + ESC(T("project.character_name", "Name")) + '</label><input class="form-control form-control-sm character-name" id="character-name-' + ESC(character.id) + '" data-char-field="name" data-char-id="' + ESC(character.id) + '" value="' + ESC(character.name || "") + '"></div>' +
       '<div class="col-6 col-md-3"><label class="form-label small text-body-secondary" for="character-gender-' + ESC(character.id) + '">' + ESC(T("project.character_gender", "Gender")) + '</label><select class="form-select form-select-sm character-gender" id="character-gender-' + ESC(character.id) + '" data-char-field="gender" data-char-id="' + ESC(character.id) + '">' +
@@ -650,6 +660,10 @@
         var option = select.querySelector('option[value="' + character.id.replace(/"/g, '\\"') + '"]');
         if (option) option.textContent = input.value || character.id;
       }
+    }
+    if (field === "raw_tags") {
+      var silhouette = selectedSilhouetteCharacter();
+      if (silhouette && silhouette.id === character.id) renderSilhouetteRawTags();
     }
     markDirty();
   }
@@ -847,14 +861,48 @@
     } else if (characters.length) {
       select.value = characters[0].id;
     }
+    renderSilhouetteExtraOptions();
+    renderSilhouetteRawTags();
     renderZoneOptions();
     renderBodyShape();
+  }
+
+  function renderSilhouetteRawTags() {
+    var field = document.getElementById("silhouette-character-raw");
+    if (!field) return;
+    var character = selectedSilhouetteCharacter();
+    field.value = character ? String(character.raw_tags || "") : "";
+    field.disabled = !character;
   }
 
   function selectedSilhouetteCharacter() {
     var select = document.getElementById("silhouette-character");
     if (!select || !select.value) return null;
     return findCharacter(select.value);
+  }
+
+  function renderSilhouetteExtraOptions() {
+    var container = document.getElementById("silhouette-extra-options");
+    if (!container) return;
+    var character = selectedSilhouetteCharacter();
+    if (!character) {
+      container.innerHTML = '<span class="text-body-secondary">' + ESC(T("project.no_characters", "No characters yet.")) + "</span>";
+      return;
+    }
+    var html = "";
+    SILHOUETTE_EXTRA_CATEGORIES.forEach(function (categoryId) {
+      var category = state.categoryMap[categoryId];
+      if (!category) return;
+      html += '<div class="controls-category mb-2" data-character-category="' + ESC(categoryId) + '"><div class="category-title">' + ESC(categoryLabel(category)) + '</div><div class="studio-chip-grid">';
+      (category.options || []).forEach(function (option) {
+        if (option.adult && !adultOptionsVisible()) return;
+        if (option.extreme && !extremeOptionsVisible()) return;
+        html += characterOptionChipHtml(character, category, option);
+      });
+      html += "</div></div>";
+    });
+    if (!html) html = '<span class="text-body-secondary">' + ESC(T("project.no_selected_options", "No options for this zone.")) + "</span>";
+    container.innerHTML = html;
   }
 
   function renderZoneOptions() {
@@ -865,6 +913,7 @@
     var character = selectedSilhouetteCharacter();
     if (!character) {
       container.innerHTML = '<span class="text-body-secondary">' + ESC(T("project.no_characters", "No characters yet.")) + "</span>";
+      renderSilhouetteExtraOptions();
       return;
     }
     var categories = ZONE_CATEGORIES[state.activeZone] || [];
@@ -882,6 +931,7 @@
     });
     if (!html) html = '<span class="text-body-secondary">' + ESC(T("project.no_selected_options", "No options for this zone.")) + "</span>";
     container.innerHTML = html;
+    renderSilhouetteExtraOptions();
   }
 
   // ---------------------------------------------------------------------
@@ -1199,6 +1249,16 @@
     var select = document.getElementById("silhouette-character");
     if (select) select.addEventListener("change", renderZoneOptions);
     if (select) select.addEventListener("change", renderBodyShape);
+    if (select) select.addEventListener("change", renderSilhouetteRawTags);
+    var silhouetteRaw = document.getElementById("silhouette-character-raw");
+    if (silhouetteRaw) silhouetteRaw.addEventListener("input", function () {
+      var character = selectedSilhouetteCharacter();
+      if (!character) return;
+      character.raw_tags = silhouetteRaw.value;
+      var main = document.getElementById("character-raw-" + character.id);
+      if (main) main.value = silhouetteRaw.value;
+      markDirty();
+    });
     svg.querySelectorAll(".silhouette-zone").forEach(function (zone) {
       zone.addEventListener("click", function (event) {
         event.stopPropagation();
@@ -1351,6 +1411,12 @@
   function onDocumentClick(event) {
     var target = event.target;
     if (!target || !target.closest) return;
+    var tagBankCharacter = target.closest("[data-tag-bank-character]");
+    if (tagBankCharacter) {
+      var characterForBank = tagBankCharacter.getAttribute("data-tag-bank-character");
+      openTagBank("all", { characterId: characterForBank });
+      return;
+    }
     var removeCharacter = target.closest("[data-remove-character]");
     if (removeCharacter) {
       var characterId = removeCharacter.getAttribute("data-remove-character");
@@ -2415,7 +2481,7 @@
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        openTagBank();
+        openTagBank("all");
       }
     });
     window.addEventListener("beforeunload", function (event) {
@@ -2688,10 +2754,19 @@
     }
   }
 
-  function refreshTagBankCharacters() {
+  function refreshTagBankCharacters(selectedCharacter) {
     var select = document.getElementById("tag-bank-character");
     if (!select) return;
     var characters = state.project.characters || [];
+    var previous = select.value;
+    var selectedIndex = -1;
+    if (typeof selectedCharacter === "number" && Number.isFinite(selectedCharacter)) {
+      selectedIndex = selectedCharacter;
+    } else if (typeof selectedCharacter === "string" && selectedCharacter) {
+      selectedIndex = characters.findIndex(function (character) { return character.id === selectedCharacter; });
+    } else if (previous !== "" && characters[Number(previous)]) {
+      selectedIndex = Number(previous);
+    }
     var html = "";
     if (!characters.length) {
       html = '<option value="">' + ESC(T("project.no_characters", "No characters yet.")) + "</option>";
@@ -2701,6 +2776,9 @@
       });
     }
     select.innerHTML = html;
+    if (selectedIndex >= 0 && selectedIndex < characters.length) {
+      select.value = String(selectedIndex);
+    }
   }
 
   async function showTagBankStatus() {
@@ -2755,19 +2833,15 @@
     character.raw_tags = next;
     var input = document.getElementById("character-raw-" + character.id);
     if (input) input.value = next;
+    var silhouette = selectedSilhouetteCharacter();
+    if (silhouette && silhouette.id === character.id) renderSilhouetteRawTags();
     markDirty();
     return true;
   }
 
-  function renderTagBankResults(tags, categoryId) {
-    var container = document.getElementById("tag-bank-results");
-    if (!container) return;
-    if (!tags.length) {
-      container.innerHTML = '<span class="text-body-secondary">' + ESC(T("project.tag_bank_empty", "No tags found for that search.")) + "</span>";
-      return;
-    }
+  function tagBankRowsHtml(tags, categoryId) {
     var artistSearch = String(categoryId || "") === "artist";
-    var html = '<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>Tag</th><th class="text-end">' + ESC(T("project.tag_bank_posts", "Posts")) + "</th><th></th></tr></thead><tbody>";
+    var html = "";
     tags.forEach(function (tag) {
       var showArtist = artistSearch || Number(tag.category) === 1;
       var metaParts = [];
@@ -2784,68 +2858,115 @@
         (showArtist ? '<button class="btn btn-sm btn-outline-secondary" type="button" data-tag-add="artist" data-tag-value="' + ESC(tag.prompt) + '">' + ESC(T("project.tag_bank_artist", "+ Artist")) + "</button>" : "") +
         "</div></td></tr>";
     });
-    html += "</tbody></table></div>";
-    container.innerHTML = html;
-    container.querySelectorAll("[data-tag-add]").forEach(function (button) {
-      button.addEventListener("click", function () {
-        var value = button.getAttribute("data-tag-value") || "";
-        if (!value) return;
-        var mode = button.getAttribute("data-tag-add");
-        if (mode === "character") {
-          if (appendTagToCharacter(value)) window.Studio.toast("success", T("project.tag_bank_added_character", "Tag added."));
-        } else if (mode === "artist") {
-          appendArtist(value);
-        } else {
-          appendTagToRawPositive(value);
-          window.Studio.toast("success", T("project.tag_bank_added_prompt", "Tag added."));
-        }
-      });
-    });
+    return html;
   }
 
-  async function searchTagBank() {
+  function renderTagBankResults(tags, categoryId, append) {
+    var container = document.getElementById("tag-bank-results");
+    if (!container) return;
+    if (!tags.length) {
+      if (!append) container.innerHTML = '<span class="text-body-secondary">' + ESC(T("project.tag_bank_empty", "No tags found for that search.")) + "</span>";
+      return;
+    }
+    var tbody = container.querySelector("tbody");
+    if (append && tbody) {
+      tbody.insertAdjacentHTML("beforeend", tagBankRowsHtml(tags, categoryId));
+      return;
+    }
+    var html = '<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0"><thead><tr><th>Tag</th><th class="text-end">' + ESC(T("project.tag_bank_posts", "Posts")) + "</th><th></th></tr></thead><tbody>" +
+      tagBankRowsHtml(tags, categoryId) + "</tbody></table></div>";
+    container.innerHTML = html;
+  }
+
+  function setTagBankLoadMore(visible) {
+    var button = document.getElementById("tag-bank-load-more");
+    if (button) button.classList.toggle("d-none", !visible);
+  }
+
+  async function loadTagBankPage(reset) {
     var input = document.getElementById("tag-bank-query");
     var container = document.getElementById("tag-bank-results");
     var category = document.getElementById("tag-bank-category");
+    var summary = document.getElementById("tag-bank-summary");
     if (!input || !container) return;
     var query = String(input.value || "").trim();
-    if (query.length < 2) {
-      container.innerHTML = '<span class="text-body-secondary">' + ESC(T("project.tag_bank_min_query", "Type at least 2 characters to search.")) + "</span>";
+    var categoryValue = category ? (category.value || "all") : "all";
+    if (query.length === 1) {
+      container.innerHTML = '<span class="text-body-secondary">' + ESC(T("project.tag_bank_min_query", "Type at least 2 characters to search; leave empty to browse all tags.")) + "</span>";
+      if (summary) summary.textContent = "";
+      setTagBankLoadMore(false);
       return;
     }
-    container.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>' + ESC(T("common.loading", "Loading…"));
+    var browse = query.length === 0;
+    if (reset) {
+      tagBankOffset = 0;
+      container.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>' + ESC(T("common.loading", "Loading…"));
+      if (summary) summary.textContent = "";
+      setTagBankLoadMore(false);
+    }
     try {
-      var categoryValue = category ? category.value : "general";
-      var url = window.STUDIO.urls.tagCoreSearch + "?q=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(categoryValue) + "&limit=25&" + tagCoreProfileParams();
+      var url;
+      if (browse) {
+        url = window.STUDIO.urls.tagCoreBrowse + "?category=" + encodeURIComponent(categoryValue) +
+          "&limit=50&offset=" + tagBankOffset + "&" + tagCoreProfileParams();
+      } else {
+        url = window.STUDIO.urls.tagCoreSearch + "?q=" + encodeURIComponent(query) +
+          "&category=" + encodeURIComponent(categoryValue) + "&limit=50&" + tagCoreProfileParams();
+      }
       var data = await window.Studio.apiFetch("GET", url);
       applyTagBankProfileInfo(data.profile);
-      if (data.remote && data.remote.error) {
-        window.Studio.toast("warning", data.remote.error);
+      var tags = data.tags || [];
+      if (browse) {
+        tagBankOffset += tags.length;
+        tagBankTotal = Number(data.local && data.local.category_tag_count) || tagBankOffset;
+      } else {
+        tagBankOffset = tags.length;
+        tagBankTotal = tags.length;
       }
-      renderTagBankResults(data.tags || [], categoryValue);
+      tagBankSearchMode = !browse;
+      renderTagBankResults(tags, categoryValue, !reset);
+      if (summary) {
+        if (browse) {
+          summary.textContent = T("project.tag_bank_summary", "Showing {shown} of {total} local tags.")
+            .replace("{shown}", String(tagBankOffset))
+            .replace("{total}", Number(tagBankTotal).toLocaleString());
+        } else {
+          summary.textContent = T("project.tag_bank_search_summary", "{count} results.")
+            .replace("{count}", String(tags.length));
+        }
+      }
+      setTagBankLoadMore(browse && tagBankOffset < tagBankTotal);
+      if (data.remote && data.remote.error) window.Studio.toast("warning", data.remote.error);
     } catch (error) {
       container.innerHTML = '<div class="alert alert-danger py-2 mb-0">' + ESC(error.message) + "</div>";
+      if (summary) summary.textContent = "";
+      setTagBankLoadMore(false);
     }
   }
 
-  function openTagBank(category) {
+  function searchTagBank() {
+    return loadTagBankPage(true);
+  }
+
+  function openTagBank(category, options) {
+    options = options || {};
     var warning = document.getElementById("tag-bank-profile-warning");
     if (warning) {
       warning.classList.toggle("d-none", tagBankCompatible());
       warning.textContent = T("project.tag_bank_nl_warning", "Booru tags are for tag-based profiles.");
     }
-    if (category) {
-      var categorySelect = document.getElementById("tag-bank-category");
-      if (categorySelect) categorySelect.value = category;
-      var input = document.getElementById("tag-bank-query");
-      if (input) input.focus();
-    }
-    refreshTagBankCharacters();
+    var categorySelect = document.getElementById("tag-bank-category");
+    if (category && categorySelect) categorySelect.value = category;
+    var queryInput = document.getElementById("tag-bank-query");
+    if (queryInput && options.keepQuery !== true) queryInput.value = "";
+    var selectedCharacter = options.characterId !== undefined ? options.characterId : options.characterIndex;
+    refreshTagBankCharacters(selectedCharacter);
     showTagBankStatus();
     var modalNode = document.getElementById("tag-bank-modal");
     if (modalNode && window.bootstrap && window.bootstrap.Modal) {
       window.bootstrap.Modal.getOrCreateInstance(modalNode).show();
     }
+    loadTagBankPage(true);
     setTimeout(function () {
       var input = document.getElementById("tag-bank-query");
       if (input) input.focus();
@@ -2854,7 +2975,7 @@
 
   function initTagBank() {
     var openButton = document.getElementById("tag-bank-open");
-    if (openButton) openButton.addEventListener("click", function () { openTagBank(); });
+    if (openButton) openButton.addEventListener("click", function () { openTagBank("all"); });
     var searchButton = document.getElementById("tag-bank-search");
     if (searchButton) searchButton.addEventListener("click", searchTagBank);
     var input = document.getElementById("tag-bank-query");
@@ -2863,6 +2984,33 @@
         event.preventDefault();
         searchTagBank();
       }
+    });
+    var category = document.getElementById("tag-bank-category");
+    if (category) category.addEventListener("change", function () { loadTagBankPage(true); });
+    var results = document.getElementById("tag-bank-results");
+    if (results) results.addEventListener("click", function (event) {
+      var button = event.target.closest ? event.target.closest("[data-tag-add]") : null;
+      if (!button) return;
+      var value = button.getAttribute("data-tag-value") || "";
+      if (!value) return;
+      var mode = button.getAttribute("data-tag-add");
+      if (mode === "character") {
+        if (appendTagToCharacter(value)) window.Studio.toast("success", T("project.tag_bank_added_character", "Tag added."));
+      } else if (mode === "artist") {
+        appendArtist(value);
+      } else {
+        appendTagToRawPositive(value);
+        window.Studio.toast("success", T("project.tag_bank_added_prompt", "Tag added."));
+      }
+    });
+    var loadMore = document.getElementById("tag-bank-load-more");
+    if (loadMore) loadMore.addEventListener("click", function () { loadTagBankPage(false); });
+    var sceneButton = document.getElementById("scene-tag-bank");
+    if (sceneButton) sceneButton.addEventListener("click", function () { openTagBank("all"); });
+    var silhouetteButton = document.getElementById("silhouette-tag-bank");
+    if (silhouetteButton) silhouetteButton.addEventListener("click", function () {
+      var character = selectedSilhouetteCharacter();
+      openTagBank("all", character ? { characterIndex: (state.project.characters || []).indexOf(character) } : {});
     });
   }
 
@@ -2908,7 +3056,7 @@
         normalized.push({ text: text, label: String(item.label || text).trim(), custom: true });
       }
     });
-    state.project.core_attributes = normalized.slice(0, 80);
+    state.project.core_attributes = normalized;
   }
 
   function coreAttributeCategoryLabel(category) {
@@ -2934,9 +3082,8 @@
     var attributes = state.project.core_attributes || [];
     var countBadge = document.getElementById("core-attributes-count");
     if (countBadge) {
-      countBadge.textContent = T("project.core_attributes_count", "{count} / {max}")
-        .replace("{count}", String(attributes.length))
-        .replace("{max}", "80");
+      countBadge.textContent = T("project.core_attributes_count", "{count} attributes")
+        .replace("{count}", String(attributes.length));
     }
     var clearButton = document.getElementById("core-attributes-clear");
     if (clearButton) clearButton.disabled = attributes.length === 0;
@@ -3027,7 +3174,14 @@
     if (customInput) customInput.focus();
   }
 
-  function refreshCoreAttributes() {
+  function setCoreAttributeLoadMore(visible) {
+    var button = document.getElementById("core-attributes-load-more");
+    if (button) button.classList.toggle("d-none", !visible);
+  }
+
+  function refreshCoreAttributes(options) {
+    options = options || {};
+    var append = Boolean(options.append);
     var input = document.getElementById("core-attributes-search");
     var container = document.getElementById("core-attributes-results");
     if (!input || !container) return;
@@ -3036,34 +3190,48 @@
     if (query.length === 1) {
       container.innerHTML = '<div class="text-body-secondary small">' + ESC(T("project.core_attributes_min_query", "Type at least 2 characters; leave empty to browse.")) + "</div>";
       setCoreAttributeSummary("");
+      setCoreAttributeLoadMore(false);
       return;
     }
-    container.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>' + ESC(T("common.loading", "Loading…"));
-    setCoreAttributeSummary(T("common.loading", "Loading…"));
+    if (!append) {
+      coreAttributeOffset = 0;
+      coreAttributeTotal = 0;
+      container.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>' + ESC(T("common.loading", "Loading…"));
+      setCoreAttributeSummary(T("common.loading", "Loading…"));
+      setCoreAttributeLoadMore(false);
+    }
     var useSearch = query.length >= 2;
+    var limit = useSearch ? 50 : 60;
     var url = useSearch
-      ? window.STUDIO.urls.tagCoreSearch + "?q=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(coreAttributeCategory) + "&limit=24&attribute=1&" + tagCoreProfileParams()
-      : window.STUDIO.urls.tagCoreBrowse + "?category=" + encodeURIComponent(coreAttributeCategory) + "&limit=24&attribute=1&" + tagCoreProfileParams();
+      ? window.STUDIO.urls.tagCoreSearch + "?q=" + encodeURIComponent(query) + "&category=" + encodeURIComponent(coreAttributeCategory) + "&limit=" + limit + "&attribute=1&" + tagCoreProfileParams()
+      : window.STUDIO.urls.tagCoreBrowse + "?category=" + encodeURIComponent(coreAttributeCategory) + "&limit=" + limit + "&offset=" + coreAttributeOffset + "&attribute=1&" + tagCoreProfileParams();
     window.Studio.apiFetch("GET", url).then(function (data) {
       if (sequence !== coreAttributeRequestSeq) return;
-      coreAttributeResults = data.tags || [];
+      var tags = data.tags || [];
+      coreAttributeResults = append ? coreAttributeResults.concat(tags) : tags;
       renderCoreAttributeResults(coreAttributeResults);
       if (useSearch) {
-        setCoreAttributeSummary(T("project.core_attributes_search_summary", "{count} results").replace("{count}", String(coreAttributeResults.length)));
+        coreAttributeOffset = tags.length;
+        coreAttributeTotal = tags.length;
+        setCoreAttributeSummary(T("project.core_attributes_search_summary", "{count} results").replace("{count}", String(tags.length)));
+        setCoreAttributeLoadMore(false);
       } else {
-        var total = data.local && typeof data.local.category_tag_count === "number" ? data.local.category_tag_count : coreAttributeResults.length;
+        coreAttributeOffset += tags.length;
+        coreAttributeTotal = data.local && typeof data.local.category_tag_count === "number" ? data.local.category_tag_count : coreAttributeOffset;
         setCoreAttributeSummary(
           T("project.core_attributes_browse_summary", "Showing {shown} of {total} local attributes. Type to search Danbooru too.")
             .replace("{shown}", String(coreAttributeResults.length))
-            .replace("{total}", Number(total).toLocaleString())
+            .replace("{total}", Number(coreAttributeTotal).toLocaleString())
         );
+        setCoreAttributeLoadMore(coreAttributeOffset < coreAttributeTotal);
       }
       if (data.remote && data.remote.error) window.Studio.toast("warning", data.remote.error);
     }).catch(function (error) {
       if (sequence !== coreAttributeRequestSeq) return;
-      coreAttributeResults = [];
+      if (!append) coreAttributeResults = [];
       container.innerHTML = '<div class="alert alert-danger py-2 mb-0">' + ESC(error.message) + "</div>";
       setCoreAttributeSummary("");
+      setCoreAttributeLoadMore(false);
     });
   }
 
@@ -3082,10 +3250,6 @@
       markDirty();
       renderCoreAttributesSelected();
       syncCoreAttributeResultCards();
-      return;
-    }
-    if (attributes.length >= 80) {
-      window.Studio.toast("warning", T("project.core_attributes_limit", "You can save up to 80 attributes."));
       return;
     }
     var label = String(tag.display || tag.name || key);
@@ -3141,10 +3305,6 @@
     }
     if (!Array.isArray(state.project.core_attributes)) state.project.core_attributes = [];
     var attributes = state.project.core_attributes;
-    if (attributes.length >= 80) {
-      window.Studio.toast("warning", T("project.core_attributes_limit", "You can save up to 80 attributes."));
-      return;
-    }
     var normalized = coreAttributeNormalizedText(text);
     var duplicate = attributes.some(function (item) {
       return coreAttributeNormalizedText(coreAttributeLabel(item)) === normalized;
@@ -3181,12 +3341,13 @@
     var customInput = document.getElementById("core-attributes-custom-input");
     var customAdd = document.getElementById("core-attributes-custom-add");
     var clearButton = document.getElementById("core-attributes-clear");
+    var loadMoreButton = document.getElementById("core-attributes-load-more");
     var filters = tab.querySelectorAll(".core-attribute-filter");
     var timer = null;
 
     filters.forEach(function (button) {
       button.addEventListener("click", function () {
-        coreAttributeCategory = button.getAttribute("data-attribute-category") || "general";
+        coreAttributeCategory = button.getAttribute("data-attribute-category") || "all";
         filters.forEach(function (other) {
           var active = other === button;
           other.classList.toggle("active", active);
@@ -3240,6 +3401,7 @@
       });
     }
     if (customAdd) customAdd.addEventListener("click", addCustomCoreAttribute);
+    if (loadMoreButton) loadMoreButton.addEventListener("click", function () { refreshCoreAttributes({ append: true }); });
     if (customInput) {
       customInput.addEventListener("keydown", function (event) {
         if (event.key === "Enter") {
