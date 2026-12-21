@@ -37,21 +37,42 @@ muestra fases (`Fase 1/N`), barra de progreso, estado, consola en streaming y un
 errores detectados en la salida de los comandos (y código de salida distinto de cero). Las mismas funciones
 de `studio/services/setup_steps.py` alimentan los cuadernos.
 
+**Ejecutables directos por OS** (todos usan la misma UI de fases/progreso; la implementación vive en
+`scripts/*_windows.ps1` y `scripts/*_macos_linux.sh`):
+
+| Acción | Windows | Linux | macOS |
+|---|---|---|---|
+| Instalar | `install-sd-prompter.bat` | `./install-sd-prompter.sh` | `./install-sd-prompter.command` |
+| Actualizar | `update-sd-prompter.bat` | `./update-sd-prompter.sh` | `./update-sd-prompter.command` |
+| Arrancar | `start-sd-prompter.bat` | `./start-sd-prompter.sh` | `./start-sd-prompter.command` |
+
 ```powershell
-# Windows: instalar sin actualizar pip automáticamente
-powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1
+# Windows
+.\install-sd-prompter.bat
+.\update-sd-prompter.bat
+.\start-sd-prompter.bat
 # solo verificar dependencias/Django
 .venv\Scripts\python.exe scripts\setup_runner.py verify
-# actualizar con progreso
-.venv\Scripts\python.exe manage.py studio_update
 ```
 
 ```bash
-# Linux/macOS
-bash scripts/install_macos_linux.sh
+# Linux
+./install-sd-prompter.sh
+./update-sd-prompter.sh
+./start-sd-prompter.sh
 .venv/bin/python scripts/setup_runner.py verify
-.venv/bin/python manage.py studio_update
 ```
+
+```bash
+# macOS (los .command se pueden abrir con doble clic o ejecutar en Terminal)
+./install-sd-prompter.command
+./update-sd-prompter.command
+./start-sd-prompter.command
+.venv/bin/python scripts/setup_runner.py verify
+```
+
+Los argumentos se reenvían al script interno; por ejemplo `install-sd-prompter.bat -Extras`,
+`./install-sd-prompter.sh --extras` o `./update-sd-prompter.sh --dry-run`.
 
 Los instaladores no actualizan pip por sí solos para evitar descargas innecesarias; si se necesita,
 ejecuta `python -m pip install --upgrade pip` en el `.venv`. Los cuadernos muestran un panel por celda

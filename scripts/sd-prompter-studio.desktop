@@ -3,7 +3,7 @@ Type=Application
 Name=SD Prompter Studio
 Comment=Estudio de autoría de prompts y recetas para Stable Diffusion (Django, local, sin login)
 # Ajusta la ruta al repositorio de tu instalación:
-Exec=bash -c 'cd "/home/usuario/sd-prompter-studio" && bash scripts/start_macos_linux.sh'
+Exec=bash -c 'cd "/home/usuario/sd-prompter-studio" && ./start-sd-prompter.sh'
 Path=/home/usuario/sd-prompter-studio
 Terminal=true
 Categories=Graphics;Development;

@@ -2680,6 +2680,45 @@ class ConsoleUISetupTests(StudioTestBase):
             text = (Path(settings.BASE_DIR) / rel).read_text(encoding="utf-8")
             self.assertIn("ConsoleUI", text, rel)
 
+    def test_cross_platform_direct_entrypoints(self):
+        base = Path(settings.BASE_DIR)
+        windows = {
+            "install-sd-prompter.bat": "install_windows.ps1",
+            "update-sd-prompter.bat": "update_windows.ps1",
+            "start-sd-prompter.bat": "start_windows.ps1",
+        }
+        for name, target in windows.items():
+            text = (base / name).read_text(encoding="utf-8")
+            self.assertIn("powershell", text.lower(), name)
+            self.assertIn(target, text, name)
+            self.assertIn("%*", text, name)
+        posix = {
+            "install-sd-prompter.sh": "install_macos_linux.sh",
+            "update-sd-prompter.sh": "update_macos_linux.sh",
+            "start-sd-prompter.sh": "start_macos_linux.sh",
+            "install-sd-prompter.command": "install_macos_linux.sh",
+            "update-sd-prompter.command": "update_macos_linux.sh",
+            "start-sd-prompter.command": "start_macos_linux.sh",
+        }
+        for name, target in posix.items():
+            path = base / name
+            self.assertTrue(path.is_file(), name)
+            text = path.read_text(encoding="utf-8")
+            self.assertTrue(text.startswith("#!/usr/bin/env bash"), name)
+            self.assertIn(target, text, name)
+            self.assertIn('"$@"', text, name)
+            if os.name != "nt":
+                self.assertTrue(os.access(path, os.X_OK), f"{name} sin permiso de ejecución")
+        if os.name != "nt":
+            for rel in (
+                "scripts/install_macos_linux.sh",
+                "scripts/update_macos_linux.sh",
+                "scripts/start_macos_linux.sh",
+            ):
+                self.assertTrue(os.access(base / rel, os.X_OK), rel)
+        attrs = (base / ".gitattributes").read_text(encoding="utf-8")
+        self.assertIn("*.command text eol=lf", attrs)
+
 
 class ComfyTemplateAndFeaturesTests(StudioTestBase):
     def _project(self, *, template="", adetailer="", upscaler=""):
