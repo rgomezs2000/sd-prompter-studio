@@ -58,7 +58,7 @@ WINDOWS_NPU_PATTERN = (
     r"Compute Accelerator|Hexagon|Ryzen AI|\bVPU\b|AMD IPU|XDNA|Neural Engine"
 )
 
-_LINUX_NPU_DRIVER_HINTS = ("intel_vpu", "ivpu", "amdxdna", "xdna", "qcom", "qnn", "vpu", "npu")
+_LINUX_NPU_DRIVER_HINTS = ("intel_vpu", "ivpu", "amdxdna", "xdna", "qcom", "qnn", "npu")
 
 
 def _normal_name(name: str) -> str:
@@ -139,7 +139,9 @@ def _linux_driver_name(path: Path) -> str:
 
 def _run_linux_probe() -> list[str]:
     devices: list[str] = []
-    for root in (Path("/sys/class/accel"), Path("/sys/class/vpu")):
+    # /sys/class/vpu is often a video-processing unit, not an AI accelerator;
+    # inspect the generic accel class and match vendor NPU driver names only.
+    for root in (Path("/sys/class/accel"),):
         try:
             paths = sorted(root.glob("*"))
         except OSError:
