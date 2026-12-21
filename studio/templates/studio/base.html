@@ -51,6 +51,7 @@
           <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'hub' %}active{% endif %}" href="{% url 'studio:hub' %}"{% if request.resolver_match.url_name == 'hub' %} aria-current="page"{% endif %}><i class="bi bi-box-seam me-1" aria-hidden="true"></i>{% tr "nav.hub" %}</a></li>
           <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'convert' %}active{% endif %}" href="{% url 'studio:convert' %}"{% if request.resolver_match.url_name == 'convert' %} aria-current="page"{% endif %}><i class="bi bi-arrow-left-right me-1" aria-hidden="true"></i>{% tr "nav.convert" %}</a></li>
           <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'import' %}active{% endif %}" href="{% url 'studio:import' %}"{% if request.resolver_match.url_name == 'import' %} aria-current="page"{% endif %}><i class="bi bi-box-arrow-in-down me-1" aria-hidden="true"></i>{% tr "nav.import" %}</a></li>
+          <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'describe' %}active{% endif %}" href="{% url 'studio:describe' %}"{% if request.resolver_match.url_name == 'describe' %} aria-current="page"{% endif %}><i class="bi bi-chat-square-text me-1" aria-hidden="true"></i>{% tr "nav.describe" %}</a></li>
           <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'diagnose' %}active{% endif %}" href="{% url 'studio:diagnose' %}"{% if request.resolver_match.url_name == 'diagnose' %} aria-current="page"{% endif %}><i class="bi bi-activity me-1" aria-hidden="true"></i>{% tr "nav.diagnose" %}</a></li>
         <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'reference' %}active{% endif %}" href="{% url 'studio:reference' %}"{% if request.resolver_match.url_name == 'reference' %} aria-current="page"{% endif %}><i class="bi bi-image me-1" aria-hidden="true"></i>{% tr "nav.reference" %}</a></li>
         </ul>
@@ -140,6 +141,7 @@
         hubLink: "{% url 'studio:api_hub_link' %}",
         hubLinkResolve: "{% url 'studio:api_hub_link_resolve' %}",
         promptAnalyze: "{% url 'studio:api_prompt_analyze' %}",
+        describe: "{% url 'studio:api_describe' %}",
         assets: "{% url 'studio:api_assets' %}",
         assetProfile: "{% url 'studio:api_asset_profile' 'ASSET_ID' %}",
         projects: "{% url 'studio:api_projects' %}",

@@ -1,0 +1,129 @@
+{% extends "studio/base.html" %}
+{% load static studio_tags %}
+{% block title %}{% tr "describe.title" %} · {% tr "app.name" %}{% endblock %}
+{% block content %}
+<div class="studio-page-head">
+  <div>
+    <h1>{% tr "describe.title" %}</h1>
+    <p>{% tr "describe.subtitle" %}</p>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-12 col-xl-5">
+    <div class="studio-card">
+      <div class="card-header"><i class="bi bi-pencil-square me-1"></i>{% tr "describe.input_title" %}</div>
+      <div class="card-body">
+        <div class="mb-2">
+          <label class="form-label" for="describe-text">{% tr "describe.description" %}</label>
+          <div class="prompt-toolbar">
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#describe-text" title="{% tr "common.copy" %}"><i class="bi bi-clipboard"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-cut-target="#describe-text" title="{% tr "common.cut" %}"><i class="bi bi-scissors"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-paste-target="#describe-text" title="{% tr "common.paste" %}"><i class="bi bi-clipboard-plus"></i></button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-select-target="#describe-text" title="{% tr "common.select_all" %}"><i class="bi bi-select-all"></i></button>
+          </div>
+          <textarea class="form-control" id="describe-text" rows="13" placeholder="{% tr "describe.description_placeholder" %}"></textarea>
+        </div>
+        <div class="row g-2">
+          <div class="col-12 col-md-6">
+            <label class="form-label small text-body-secondary" for="describe-profile">{% tr "describe.profile" %}</label>
+            <select class="form-select" id="describe-profile">
+              {% for profile in profiles %}<option value="{{ profile.id }}" {% if profile.id == default_profile %}selected{% endif %}>{{ profile.label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-12 col-md-6">
+            <label class="form-label small text-body-secondary" for="describe-interface">{% tr "describe.interface" %}</label>
+            <select class="form-select" id="describe-interface">
+              {% for interface in interfaces %}<option value="{{ interface.id }}" {% if interface.id == default_interface %}selected{% endif %}>{{ interface.label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-12 col-md-6">
+            <label class="form-label small text-body-secondary" for="describe-content-mode">{% tr "describe.content_mode" %}</label>
+            <select class="form-select" id="describe-content-mode">
+              <option value="auto" selected>{% tr "describe.content_auto" %}</option>
+              <option value="sfw">{% tr "describe.content_sfw" %}</option>
+              <option value="nsfw">{% tr "describe.content_nsfw" %}</option>
+            </select>
+          </div>
+          <div class="col-12 col-md-6">
+            <label class="form-label small text-body-secondary" for="describe-title">{% tr "describe.project_title" %}</label>
+            <input class="form-control" id="describe-title" type="text" maxlength="120" placeholder="{% tr "describe.project_title_placeholder" %}" autocomplete="off">
+          </div>
+        </div>
+        <div class="form-check mt-3">
+          <input class="form-check-input" type="checkbox" id="describe-use-llm" checked>
+          <label class="form-check-label" for="describe-use-llm">{% tr "describe.use_llm" %}</label>
+        </div>
+        <div class="form-check mt-2">
+          <input class="form-check-input" type="checkbox" id="describe-adult-confirm">
+          <label class="form-check-label" for="describe-adult-confirm">{% tr "describe.adult_confirm" %}</label>
+          <div class="form-text">{% tr "describe.adult_hint" %}</div>
+        </div>
+        {% if llm_configured %}
+        <div class="alert alert-info py-2 mt-3 mb-0 small"><i class="bi bi-cpu me-1"></i>{% tr "describe.llm_ready" %}</div>
+        {% else %}
+        <div class="alert alert-secondary py-2 mt-3 mb-0 small"><i class="bi bi-info-circle me-1"></i>{% tr "describe.llm_not_ready" %}</div>
+        {% endif %}
+        <div class="d-flex flex-wrap gap-2 mt-3">
+          <button class="btn btn-accent" id="describe-generate" type="button"><i class="bi bi-stars me-1"></i>{% tr "describe.generate" %}</button>
+          <button class="btn btn-outline-secondary" id="describe-clear" type="button">{% tr "describe.clear" %}</button>
+        </div>
+        <div id="describe-message" class="mt-3" aria-live="polite"></div>
+        <p class="small text-body-secondary mt-3 mb-0">{% tr "describe.local_note" %}</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-xl-7">
+    <div class="studio-card">
+      <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span><i class="bi bi-magic me-1"></i>{% tr "describe.result" %}</span>
+        <div class="d-flex flex-wrap gap-2">
+          <span class="badge text-bg-secondary" id="describe-engine-badge"></span>
+          <span class="badge text-bg-secondary" id="describe-mode-badge"></span>
+          <span class="badge text-bg-secondary" id="describe-token-badge"></span>
+        </div>
+      </div>
+      <div class="card-body">
+        <div id="describe-empty" class="text-body-secondary">{% tr "describe.empty" %}</div>
+        <div id="describe-result" class="d-none">
+          <div id="describe-warnings"></div>
+          <div id="describe-blocked"></div>
+          <div class="mb-3">
+            <div class="studio-section-title">{% tr "describe.summary" %}</div>
+            <div id="describe-summary" class="small"></div>
+          </div>
+          <div class="mb-3">
+            <div class="studio-section-title">{% tr "describe.fields" %}</div>
+            <div id="describe-fields" class="row g-3"></div>
+          </div>
+          <div class="mb-3" id="describe-notes-wrap">
+            <div class="studio-section-title">{% tr "describe.notes" %}</div>
+            <div id="describe-notes" class="small"></div>
+          </div>
+          <div class="prompt-toolbar">
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#describe-positive"><i class="bi bi-clipboard me-1"></i>{% tr "describe.copy_positive" %}</button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-clipboard-target="#describe-negative"><i class="bi bi-clipboard me-1"></i>{% tr "describe.copy_negative" %}</button>
+          </div>
+          <div class="studio-section-title">{% tr "describe.compiled_positive" %}</div>
+          <textarea class="form-control prompt-box mb-3" id="describe-positive" rows="7" readonly></textarea>
+          <div class="studio-section-title">{% tr "describe.compiled_negative" %}</div>
+          <textarea class="form-control prompt-box mb-3" id="describe-negative" rows="5" readonly></textarea>
+          <div class="row g-2 align-items-end">
+            <div class="col-12 col-md-8">
+              <p class="small text-body-secondary mb-1">{% tr "describe.create_hint" %}</p>
+              <div id="describe-create-message" aria-live="polite"></div>
+            </div>
+            <div class="col-12 col-md-4 d-grid">
+              <button class="btn btn-accent" id="describe-create-project" type="button"><i class="bi bi-folder-plus me-1"></i>{% tr "describe.create_project" %}</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block page_scripts %}
+<script src="{% static 'studio/describe.js' %}"></script>
+{% endblock %}

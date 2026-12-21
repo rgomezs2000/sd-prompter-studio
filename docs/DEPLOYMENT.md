@@ -120,7 +120,8 @@ descargas simultáneas innecesarias:
   `RESOURCE_PROFILE`; al ejecutarla llama a `manage.py studio_optimize --apply` y muestra la salida en el
   panel de la celda. En Lightning son los campos equivalentes del widget.
 - **Pruebas:** 4 pruebas nuevas (perfiles, entorno de hilos, API/UI y `SessionOptions`), integradas en la
-  suite; el total llega a **275** junto con las del apartado 1.3 y el marcador de arranque.
+  suite; el total llega a **282** junto con las del apartado 1.3, el motor de descripción (1.4) y el
+  marcador de arranque.
 
 ### 1.3 Límite de tokens, banco de tags completo y metadatos SwarmUI
 
@@ -140,7 +141,24 @@ descargas simultáneas innecesarias:
   `negativeprompt`, parámetros normalizados (`cfgscale`→`cfg_scale`, etc.), `sui_extra_data` y `sui_models`,
   y se ejecutan las correcciones. Validado con un PNG real de SwarmUI en este equipo.
 - **Pruebas:** 3 pruebas nuevas (límite máximo, banco/paginación y metadatos SwarmUI) además de las 4 del
-  optimizador y la del marcador de arranque; total **275**.
+  optimizador y la del marcador de arranque; total **282** (7 pruebas nuevas del motor de descripción en la
+  sección 1.4).
+
+### 1.4 Descripción → prompt (LLM opcional)
+
+La página **Describir** (`/describe/`) convierte una descripción libre en español o inglés en campos
+estructurados (personaje, ropa, pose, entorno, cámara, desnudez/actividad) y un prompt compilado. El Studio
+**no incluye un modelo de lenguaje**: el operador puede configurar un endpoint de chat compatible con
+OpenAI (por ejemplo Ollama en `http://127.0.0.1:11434/v1/chat/completions`) en **Ajustes → Motor descripción
+→ prompt**, con `llm_endpoint`, `llm_model` y la clave opcional **Description LLM API key**. Si estos campos
+están vacíos se intenta el endpoint de visión ya configurado; si no hay ninguno o la llamada falla, se usa el
+**analizador local determinista** (funciona sin conexión, con vocabulario visual ES/EN). La descripción se
+envía al endpoint solo al pulsar **Generar prompt**. La UI permite copiar positivo/negativo y crear un
+proyecto nuevo editable; el modo NSFW exige confirmar que todos los personajes son adultos y la puerta de edad
+para generar, y la puerta también al crear o abrir el proyecto. La regla dura de menores se valida en el servidor aunque el LLM
+devuelva tags o edades menores. **Validado con el ejemplo SFW local y con un LLM simulado en pruebas; no se
+validó con un endpoint LLM real en este equipo** (no había ninguno configurado). Los formatos de respuesta
+soportados son los de `choices[0].message.content` con JSON estricto.
 
 ## 2. Docker
 

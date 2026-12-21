@@ -32,7 +32,7 @@ from studio.services.tag_core import tag_core_status
 from studio.services.tagger import tagger_availability
 from studio.services.taxonomy import get_taxonomy, validate_taxonomy
 
-PAGES = ("/", "/hub/", "/convert/", "/import/", "/diagnose/", "/reference/", "/settings/")
+PAGES = ("/", "/hub/", "/convert/", "/import/", "/describe/", "/diagnose/", "/reference/", "/settings/")
 
 
 class Command(BaseCommand):

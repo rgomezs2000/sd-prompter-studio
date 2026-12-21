@@ -16,6 +16,7 @@
     { key: "discord_token", label: "Discord token", provider: "discord" },
     { key: "twitter_token", label: "Twitter / X token", provider: "twitter" },
     { key: "vision_api_key", label: "Vision / OpenAI-compatible API key", provider: "vision" },
+    { key: "llm_api_key", label: "Description LLM API key", provider: "llm" },
     { key: "danbooru_user", label: "Danbooru login (booru tag bank)", provider: "danbooru_user" },
     { key: "danbooru_api_key", label: "Danbooru API key (booru tag bank)", provider: "danbooru_api_key" }
   ];
@@ -43,11 +44,11 @@
   }
 
   function tokenGroupLabel(group) {
-    var fallback = { hub: "Hub and downloads", tags: "Booru tag bank", vision: "External vision" }[group] || group;
+    var fallback = { hub: "Hub and downloads", tags: "Booru tag bank", vision: "External vision", llm: "Description LLM" }[group] || group;
     return T("settings.token_group_" + group, fallback);
   }
 
-  var TOKEN_GROUPS = ["hub", "tags", "vision"];
+  var TOKEN_GROUPS = ["hub", "tags", "vision", "llm"];
 
   function renderTokenFields(presence) {
     var target = byId("provider-token-fields");
@@ -154,6 +155,8 @@
       fill("settings-flags", prefs.show_content_flags);
       fill("settings-vision-endpoint", prefs.vision_endpoint);
       fill("settings-vision-model", prefs.vision_model);
+      fill("settings-llm-endpoint", prefs.llm_endpoint);
+      fill("settings-llm-model", prefs.llm_model);
       fill("settings-swarmui-url", prefs.swarmui_url);
       fill("settings-page-render-backend", prefs.page_render_backend || "disabled");
       fill("settings-a1111-url", prefs.a1111_url);
@@ -200,6 +203,8 @@
       show_content_flags: byId("settings-flags").checked,
       vision_endpoint: byId("settings-vision-endpoint").value,
       vision_model: byId("settings-vision-model").value,
+      llm_endpoint: byId("settings-llm-endpoint").value,
+      llm_model: byId("settings-llm-model").value,
       swarmui_url: byId("settings-swarmui-url").value,
       page_render_backend: byId("settings-page-render-backend").value,
       a1111_url: byId("settings-a1111-url").value,

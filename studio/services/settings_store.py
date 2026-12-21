@@ -37,6 +37,7 @@ SECRET_KEYS = {
     "twitter": "twitter_token",
     "swarmui": "swarmui_token",
     "vision": "vision_api_key",
+    "llm": "llm_api_key",
     "danbooru_user": "danbooru_user",
     "danbooru_api_key": "danbooru_api_key",
 }
@@ -175,6 +176,16 @@ TOKEN_DEFINITIONS = [
         },
     },
     {
+        "provider": "llm",
+        "key": "llm_api_key",
+        "label": {"es": "Clave API del LLM de descripción", "en": "Description LLM API key"},
+        "group": "llm",
+        "usage": {
+            "es": "Motor de descripción → prompt (endpoint y modelo en Configuración). Opcional; el analizador local funciona sin clave.",
+            "en": "Description → prompt engine (endpoint and model in Settings). Optional; the local analyzer works without a key.",
+        },
+    },
+    {
         "provider": "danbooru_user",
         "key": "danbooru_user",
         "label": {"es": "Login de Danbooru", "en": "Danbooru login"},
@@ -254,6 +265,8 @@ def _normalise(values: dict) -> dict:
         merged["accent"] = "#6ea8fe"
     merged["vision_endpoint"] = str(merged.get("vision_endpoint") or "").strip()[:1000]
     merged["vision_model"] = str(merged.get("vision_model") or "").strip()[:300]
+    merged["llm_endpoint"] = str(merged.get("llm_endpoint") or "").strip()[:1000]
+    merged["llm_model"] = str(merged.get("llm_model") or "").strip()[:300]
     for key in (
         "reduced_motion",
         "show_adult_results",

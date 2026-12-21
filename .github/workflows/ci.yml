@@ -36,6 +36,7 @@ jobs:
       - run: node --check studio/static/studio/settings.js
       - run: node --check studio/static/studio/import.js
       - run: node --check studio/static/studio/diagnose.js
+      - run: node --check studio/static/studio/describe.js
 
   docker:
     name: Docker build and smoke

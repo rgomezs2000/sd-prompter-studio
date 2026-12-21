@@ -165,6 +165,8 @@ STUDIO_DEFAULT_SETTINGS = {
     "token_warnings": True,
     "vision_endpoint": "",
     "vision_model": "",
+    "llm_endpoint": "",
+    "llm_model": "",
     "styling": {
         "preset": "balanced",
         "quality": "high",

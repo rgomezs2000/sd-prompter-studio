@@ -138,7 +138,7 @@ class StudioFoundationTests(StudioTestBase):
         self.assertFalse(any(item for item in installed if "auth" in item.lower()))
 
     def test_pages_render(self):
-        for path in ("/", "/hub/", "/convert/", "/import/", "/diagnose/", "/settings/"):
+        for path in ("/", "/hub/", "/convert/", "/import/", "/describe/", "/diagnose/", "/settings/"):
             response = self.client.get(path)
             self.assertEqual(response.status_code, 200, f"{path}: {response.content[:500]!r}")
         response = self.client.get("/")
@@ -918,9 +918,11 @@ class PageRenderTests(StudioTestBase):
         self.assertEqual(fetched["Content-Type"], "image/png")
         image_bytes = b"".join(fetched.streaming_content)
         self.assertTrue(image_bytes.startswith(b"\x89PNG"))
+        fetched.close()
         download = self.client.get(render["download_url"])
         self.assertEqual(download.status_code, 200)
         self.assertIn("attachment", download["Content-Disposition"])
+        download.close()
         listing = self.client.get(f"/api/projects/{project['id']}/pages/renders/")
         self.assertEqual(listing.status_code, 200, listing.content)
         renders = listing.json()["renders"]
@@ -2740,7 +2742,10 @@ class ConsoleUISetupTests(StudioTestBase):
 
         buffer = io.StringIO()
         ui = ConsoleUI("Actualizar temp", notebook=False, stream=buffer, total=1)
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "studio.services.setup_steps._git_checkout",
+            return_value=(shutil.which("git"), False, False),
+        ):
             update_steps(ui, python=sys.executable, root=Path(tmp), dry_run=True, skip_deps=True, verify=False)
         ui.finish("Comprobación")
         output = buffer.getvalue()
@@ -3989,7 +3994,7 @@ class SettingsTokenManagerTests(StudioTestBase):
         self.assertEqual(keys, set(SECRET_KEYS.values()))
         self.assertEqual(len(defs), len(TOKEN_DEFINITIONS))
         providers = {item["provider"] for item in defs}
-        for provider in ("civitai", "huggingface", "github", "vision", "danbooru_user", "danbooru_api_key"):
+        for provider in ("civitai", "huggingface", "github", "vision", "llm", "danbooru_user", "danbooru_api_key"):
             self.assertIn(provider, providers)
         for item in defs:
             self.assertIn("label", item)
@@ -4011,18 +4016,20 @@ class SettingsTokenManagerTests(StudioTestBase):
             "discord_token": "dc-token",
             "twitter_token": "tw-token",
             "vision_api_key": "vision-token",
+            "llm_api_key": "llm-token",
             "danbooru_user": "duser",
             "danbooru_api_key": "dkey",
         }
         response = self.post_json("/api/settings/secrets/", payload)
         self.assertEqual(response.status_code, 200, response.content)
         presence = response.json()["secret_presence"]
-        for provider in ("civitai", "huggingface", "github", "vision", "danbooru_user", "danbooru_api_key"):
+        for provider in ("civitai", "huggingface", "github", "vision", "llm", "danbooru_user", "danbooru_api_key"):
             self.assertTrue(presence[provider], provider)
         credentials = provider_credentials()
         self.assertEqual(credentials["civitai_api_key"], "civ-token")
         self.assertEqual(credentials["huggingface_token"], "hf-token")
         self.assertEqual(credentials["vision_api_key"], "vision-token")
+        self.assertEqual(credentials["llm_api_key"], "llm-token")
         from .services.hub import _api_headers
 
         self.assertEqual(_api_headers("civitai")["Authorization"], "Bearer civ-token")
@@ -4038,6 +4045,8 @@ class SettingsTokenManagerTests(StudioTestBase):
         page = self.client.get("/settings/")
         self.assertEqual(page.status_code, 200, page.content)
         self.assertContains(page, 'id="provider-token-fields"')
+        self.assertContains(page, 'id="settings-llm-endpoint"')
+        self.assertContains(page, 'id="settings-llm-model"')
         settings_js = Path(settings.BASE_DIR, "studio", "static", "studio", "settings.js").read_text(encoding="utf-8")
         for marker in ("token_defs", "data-token-clear", "data-token-toggle", "providerSecretClear", "settings.token_group_"):
             self.assertIn(marker, settings_js)
@@ -7436,3 +7445,357 @@ class ReferenceAnalysisTests(StudioTestBase):
         self.assertIn("blue hair", updated["raw_positive"])
         self.assertEqual(response.json()["applied"]["raw_tags"], ["blue hair", "forest"])
         self.assertEqual(response.json()["applied"]["option_ids"], ["pal_warm", "light_night"])
+
+
+class DescriptionEngineTests(StudioTestBase):
+    @staticmethod
+    def _fake_llm_response(payload: dict):
+        class FakeResponse:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {"choices": [{"message": {"content": json.dumps(payload)}}]}
+
+        return FakeResponse()
+
+    def _llm_payload(self, **overrides) -> dict:
+        payload = {
+            "summary": "Un hombre con cabello blanco y túnica blanca.",
+            "language": "es",
+            "content_mode": "sfw",
+            "characters": [
+                {
+                    "name": "Hombre",
+                    "gender": "male",
+                    "age_class": "adult",
+                    "identity": "",
+                    "hair": ["white hair"],
+                    "eyes": ["blue eyes"],
+                    "skin": [],
+                    "body": [],
+                    "face": [],
+                    "makeup": [],
+                    "clothing": ["white tunic"],
+                    "accessories": [],
+                    "pose": ["standing"],
+                    "expression": [],
+                    "activity": [],
+                    "other": [],
+                    "nudity": "none",
+                    "sexual_activity": "none",
+                }
+            ],
+            "scene": {
+                "environment": ["white background"],
+                "lighting": [],
+                "camera": ["full body"],
+                "style": [],
+                "other": [],
+            },
+            "negative": ["duplicate", "signature"],
+            "notes": ["nota de prueba"],
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_local_description_compiles_structured_project(self):
+        description = (
+            "quiero un chico albino, que esté solo, de cabello blanco cabello largo, flequillos dividido de coletas doble, "
+            "ojos azules sin maquillaje con una cruz como collar, cuerpo atlético y brazos gruesos, manos normales, "
+            "una túnica blanca larga y ancha estilo jesucristo y capucha arriba con las manos juntas y mirando hacia abajo, "
+            "en ángulo hacia arriba, cuerpo completo y descalzos y pies normales; y de frente, arrodillado, en fondo blanco y simple; "
+            "evitando siempre duplicidad, que no haya malformaciones en su anatomía, manos ni pies, que no esté censurada, "
+            "no tenga firmas ni nada, así"
+        )
+        response = self.post_json(
+            "/api/describe/",
+            {
+                "description": description,
+                "profile": "anima",
+                "interface": "swarmui",
+                "content_mode": "auto",
+                "title": "Albino test",
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["engine"], "local")
+        self.assertEqual(data["content_mode"], "sfw")
+        self.assertFalse(data["compiled"]["blocked"])
+        self.assertEqual(data["project"]["title"], "Albino test")
+        self.assertEqual(data["project"]["profile"], "anima")
+        self.assertEqual(data["project"]["interface"], "swarmui")
+        positive = data["compiled"]["positive"]
+        for tag in (
+            "1boy",
+            "solo",
+            "white hair",
+            "long hair",
+            "twintails",
+            "split bangs",
+            "blue eyes",
+            "albino",
+            "thick arms",
+            "no makeup",
+            "white tunic",
+            "long tunic",
+            "loose tunic",
+            "hood up",
+            "cross necklace",
+            "kneeling",
+            "own hands together",
+            "looking down",
+            "barefoot",
+            "white background",
+            "simple background",
+            "full body",
+            "facing viewer",
+            "from below",
+        ):
+            self.assertIn(tag, positive)
+        negative = data["compiled"]["negative"]
+        for tag in (
+            "duplicate",
+            "multiple views",
+            "bad anatomy",
+            "bad hands",
+            "bad feet",
+            "censored",
+            "signature",
+            "watermark",
+            "text",
+        ):
+            self.assertIn(tag, negative)
+        parts = [part.strip() for part in positive.split(",") if part.strip()]
+        self.assertEqual(len(parts), len({part.casefold() for part in parts}))
+        character = data["fields"]["characters"][0]
+        self.assertEqual(character["gender"], "male")
+        self.assertEqual(character["nudity"], "none")
+        self.assertEqual(character["sexual_activity"], "none")
+        self.assertEqual(character["age_class"], "unknown")
+        self.assertNotIn("1boy", character["tags"])
+        self.assertEqual(data["project"]["characters"][0]["raw_tags"].count("solo"), 1)
+        self.assertNotIn("1boy", data["project"]["characters"][0]["raw_tags"])
+        self.assertEqual(data["fields"]["notes"], [])
+        self.assertEqual(data["summary"], "Descripción interpretada con el analizador local determinista.")
+
+    def test_llm_description_uses_json_result_and_compiles(self):
+        save_settings(
+            {
+                "llm_endpoint": "http://llm.test/v1/chat/completions",
+                "llm_model": "stub-llm",
+            }
+        )
+        description = "un hombre adulto con cabello blanco y una túnica blanca, de pie, fondo blanco"
+        with patch(
+            "studio.services.description_engine.requests.post",
+            return_value=self._fake_llm_response(self._llm_payload()),
+        ) as post:
+            response = self.post_json(
+                "/api/describe/",
+                {
+                    "description": description,
+                    "profile": "anima",
+                    "interface": "swarmui",
+                    "content_mode": "auto",
+                    "title": "LLM test",
+                },
+            )
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual(data["engine"], "llm")
+        self.assertTrue(data["llm_used"])
+        self.assertEqual(data["engine_source"], "description")
+        self.assertEqual(data["content_mode"], "sfw")
+        self.assertFalse(data["compiled"]["blocked"])
+        self.assertEqual(data["project"]["title"], "LLM test")
+        self.assertIn("white hair", data["compiled"]["positive"])
+        self.assertIn("white tunic", data["compiled"]["positive"])
+        self.assertIn("1boy", data["compiled"]["positive"])
+        self.assertNotIn("duplicate", data["compiled"]["positive"])
+        self.assertIn("duplicate", data["compiled"]["negative"])
+        self.assertEqual(data["fields"]["notes"], ["nota de prueba"])
+        self.assertEqual(post.call_count, 1)
+        request_body = post.call_args.kwargs["json"]
+        self.assertEqual(request_body["model"], "stub-llm")
+        self.assertIn(description, request_body["messages"][1]["content"])
+        self.assertIn("Return only valid JSON", request_body["messages"][0]["content"])
+
+    def test_llm_uses_vision_endpoint_as_configured_fallback(self):
+        save_settings(
+            {
+                "vision_endpoint": "http://vision.test/v1/chat/completions",
+                "vision_model": "test-vlm",
+            }
+        )
+        with patch(
+            "studio.services.description_engine.requests.post",
+            return_value=self._fake_llm_response(self._llm_payload()),
+        ) as post:
+            response = self.post_json(
+                "/api/describe/",
+                {"description": "un hombre adulto con cabello blanco, de pie", "content_mode": "auto"},
+            )
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual(data["engine"], "llm")
+        self.assertEqual(data["engine_source"], "vision")
+        self.assertEqual(post.call_args.args[0], "http://vision.test/v1/chat/completions")
+
+    def test_llm_failure_falls_back_to_local_analyzer(self):
+        save_settings(
+            {
+                "llm_endpoint": "http://llm.test/v1/chat/completions",
+                "llm_model": "stub-llm",
+            }
+        )
+        with patch(
+            "studio.services.description_engine.requests.post",
+            side_effect=requests.ConnectionError("sin conexión"),
+        ):
+            response = self.post_json(
+                "/api/describe/",
+                {"description": "un chico con cabello blanco y una túnica blanca, de pie", "content_mode": "auto"},
+            )
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual(data["engine"], "local")
+        self.assertFalse(data["llm_used"])
+        self.assertTrue(any("No se pudo usar el LLM" in warning for warning in data["warnings"]))
+        self.assertIn("white hair", data["compiled"]["positive"])
+
+    def test_nsfw_requires_adult_confirmation_blocks_minors_and_sfw_strips(self):
+        adult_description = "mujer adulta desnuda, de pie, fondo simple"
+        refused = self.post_json(
+            "/api/describe/",
+            {"description": adult_description, "content_mode": "auto"},
+        )
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("NSFW", refused.json()["error"])
+
+        accepted = self.post_json(
+            "/api/describe/",
+            {"description": adult_description, "content_mode": "auto", "adult_confirmed": True},
+        )
+        self.assertEqual(accepted.status_code, 403)
+        self.assertEqual(accepted.json()["code"], "nsfw_gate_required")
+        self.ack_nsfw()
+        accepted = self.post_json(
+            "/api/describe/",
+            {"description": adult_description, "content_mode": "auto", "adult_confirmed": True},
+        )
+        self.assertEqual(accepted.status_code, 200, accepted.content)
+        data = accepted.json()
+        self.assertEqual(data["content_mode"], "nsfw")
+        self.assertIn("nude", data["compiled"]["positive"])
+        self.assertEqual(data["fields"]["characters"][0]["age_class"], "adult")
+        self.assertEqual(data["fields"]["characters"][0]["nudity"], "full")
+        self.assertFalse(data["compiled"]["blocked"])
+
+        minor = self.post_json(
+            "/api/describe/",
+            {"description": "niña desnuda, de pie, fondo simple", "content_mode": "auto", "adult_confirmed": True},
+        )
+        self.assertEqual(minor.status_code, 400)
+        self.assertIn("menores", minor.json()["error"])
+
+        sfw = self.post_json(
+            "/api/describe/",
+            {"description": adult_description, "content_mode": "sfw"},
+        )
+        self.assertEqual(sfw.status_code, 200, sfw.content)
+        sfw_data = sfw.json()
+        self.assertEqual(sfw_data["content_mode"], "sfw")
+        self.assertNotIn("nude", sfw_data["compiled"]["positive"])
+        self.assertTrue(sfw_data["warnings"])
+
+    def test_llm_nsfw_output_with_minor_age_or_tags_is_rejected(self):
+        save_settings(
+            {
+                "llm_endpoint": "http://llm.test/v1/chat/completions",
+                "llm_model": "stub-llm",
+            }
+        )
+        self.ack_nsfw()
+        description = "un hombre adulto con cabello blanco y una túnica blanca, de pie, fondo blanco"
+        adult_payload = self._llm_payload(content_mode="nsfw")
+        adult_payload["characters"][0]["age_class"] = "unknown"
+        adult_payload["characters"][0]["nudity"] = "full"
+        adult_payload["characters"][0]["other"] = ["nude"]
+        with patch(
+            "studio.services.description_engine.requests.post",
+            return_value=self._fake_llm_response(adult_payload),
+        ):
+            accepted = self.post_json(
+                "/api/describe/",
+                {"description": description, "content_mode": "auto", "adult_confirmed": True},
+            )
+        self.assertEqual(accepted.status_code, 200, accepted.content)
+        accepted_data = accepted.json()
+        self.assertEqual(accepted_data["content_mode"], "nsfw")
+        self.assertEqual(accepted_data["fields"]["characters"][0]["age_class"], "adult")
+        self.assertIn("nude", accepted_data["compiled"]["positive"])
+        self.assertFalse(accepted_data["compiled"]["blocked"])
+
+        minor_age_payload = self._llm_payload(content_mode="nsfw")
+        minor_age_payload["characters"][0]["age_class"] = "minor"
+        minor_age_payload["characters"][0]["nudity"] = "full"
+        minor_age_payload["characters"][0]["other"] = ["nude"]
+        with patch(
+            "studio.services.description_engine.requests.post",
+            return_value=self._fake_llm_response(minor_age_payload),
+        ):
+            response = self.post_json(
+                "/api/describe/",
+                {"description": description, "content_mode": "auto", "adult_confirmed": True},
+            )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("menores", response.json()["error"])
+
+        minor_tag_payload = self._llm_payload(content_mode="nsfw")
+        minor_tag_payload["characters"][0]["nudity"] = "full"
+        minor_tag_payload["characters"][0]["other"] = ["childlike", "nude"]
+        with patch(
+            "studio.services.description_engine.requests.post",
+            return_value=self._fake_llm_response(minor_tag_payload),
+        ):
+            response = self.post_json(
+                "/api/describe/",
+                {"description": description, "content_mode": "auto", "adult_confirmed": True},
+            )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("menores", response.json()["error"])
+
+    def test_describe_page_and_endpoint_validation(self):
+        page = self.client.get("/describe/")
+        self.assertEqual(page.status_code, 200, page.content)
+        for marker in (
+            'id="describe-text"',
+            'id="describe-profile"',
+            'id="describe-interface"',
+            'id="describe-content-mode"',
+            'id="describe-use-llm"',
+            'id="describe-adult-confirm"',
+            'id="describe-generate"',
+            'id="describe-create-project"',
+            "studio/describe.js",
+        ):
+            self.assertContains(page, marker)
+        self.assertContains(page, "nav-link active")
+        empty = self.post_json("/api/describe/", {"description": "   "})
+        self.assertEqual(empty.status_code, 400)
+        self.assertIn("descripción", empty.json()["error"])
+        untitled = self.post_json(
+            "/api/describe/",
+            {"description": "un chico con cabello blanco y una túnica blanca, de pie"},
+        )
+        self.assertEqual(untitled.status_code, 200, untitled.content)
+        self.assertTrue(untitled.json()["project"]["title"].startswith("un chico con cabello blanco"))
+        unknown = self.post_json(
+            "/api/describe/",
+            {"description": "un chico con cabello blanco", "profile": "no-existe"},
+        )
+        self.assertEqual(unknown.status_code, 400)
+        self.assertIn("Perfil", unknown.json()["error"])

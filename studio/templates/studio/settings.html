@@ -319,6 +319,24 @@
     </div>
 
     <div class="studio-card mb-3">
+      <div class="card-header"><i class="bi bi-chat-square-text me-1"></i>{% tr "settings.llm_assist" %}</div>
+      <div class="card-body">
+        <p class="small text-body-secondary">{% tr "settings.llm_hint" %}</p>
+        <div class="row g-2">
+          <div class="col-12 col-md-7">
+            <label class="form-label" for="settings-llm-endpoint">{% tr "settings.llm_endpoint" %}</label>
+            <input class="form-control" id="settings-llm-endpoint" type="url" placeholder="http://127.0.0.1:11434/v1/chat/completions" autocomplete="off">
+          </div>
+          <div class="col-12 col-md-5">
+            <label class="form-label" for="settings-llm-model">{% tr "settings.llm_model" %}</label>
+            <input class="form-control" id="settings-llm-model" type="text" placeholder="qwen2.5:7b" autocomplete="off">
+          </div>
+        </div>
+        <p class="small text-body-secondary mt-2 mb-0">{% tr "settings.llm_token_hint" %}</p>
+      </div>
+    </div>
+
+    <div class="studio-card mb-3">
       <div class="card-header"><i class="bi bi-key me-1"></i>{% tr "settings.provider_tokens" %}</div>
       <div class="card-body">
         <p class="small text-body-secondary">{% tr "settings.provider_tokens_hint" %}</p>

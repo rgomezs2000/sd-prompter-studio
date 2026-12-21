@@ -1031,6 +1031,49 @@ def api_prompt_analyze(request):
 
 @require_POST
 @json_api(("POST",))
+def api_describe(request):
+    from .services.description_engine import analyze_description
+
+    data = parse_json(request)
+    description = data.get("description")
+    if not isinstance(description, str):
+        raise ValueError("El campo 'description' debe ser texto.")
+    use_llm = data.get("use_llm", True)
+    adult_confirmed = data.get("adult_confirmed", False)
+    if isinstance(use_llm, str):
+        use_llm = use_llm.strip().lower() in {"1", "true", "on", "yes"}
+    if isinstance(adult_confirmed, str):
+        adult_confirmed = adult_confirmed.strip().lower() in {"1", "true", "on", "yes"}
+    requested_mode = str(data.get("content_mode") or "auto").strip().lower()
+    if adult_confirmed is True and requested_mode in {"auto", "nsfw"} and not nsfw_ack_valid(request):
+        return api_error(
+            "Se requiere confirmar la puerta de edad y el descargo de riesgos para generar contenido NSFW.",
+            403,
+            code="nsfw_gate_required",
+            extra={"disclaimer_version": DISCLAIMER_VERSION},
+        )
+    result = analyze_description(
+        description,
+        profile=str(data.get("profile") or ""),
+        interface=str(data.get("interface") or "a1111"),
+        content_mode=requested_mode,
+        language=str(data.get("language") or ""),
+        use_llm=bool(use_llm),
+        adult_confirmed=adult_confirmed is True,
+        title=str(data.get("title") or ""),
+    )
+    if result.get("content_mode") == "nsfw" and not nsfw_ack_valid(request):
+        return api_error(
+            "Se requiere confirmar la puerta de edad y el descargo de riesgos para acceder a contenido NSFW.",
+            403,
+            code="nsfw_gate_required",
+            extra={"disclaimer_version": DISCLAIMER_VERSION},
+        )
+    return JsonResponse({"ok": True, **result})
+
+
+@require_POST
+@json_api(("POST",))
 def api_convert(request):
     data = parse_json(request)
     required = ("source_profile", "target_profile", "source_ui", "target_ui")
