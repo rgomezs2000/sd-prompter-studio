@@ -6783,6 +6783,8 @@ class ReferenceAnalysisTests(StudioTestBase):
         self.assertContains(page, "guide-edges")
         self.assertContains(page, "reference-guide-overlay")
         self.assertContains(page, "tagger-local")
+        self.assertContains(page, "Descifrado avanzado")
+        self.assertContains(page, 'id="reference-diagnosis-hint"')
         uploaded = SimpleUploadedFile("reference.png", self._gradient_image(), content_type="image/png")
         response = self.client.post("/api/reference/analyze/", {"image": uploaded, "use_external": "0"})
         self.assertEqual(response.status_code, 200, response.content)
