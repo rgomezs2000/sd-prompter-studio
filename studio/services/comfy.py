@@ -191,7 +191,7 @@ def _link(link_id: int, origin_id: int, origin_slot: int, target_id: int, target
     return [link_id, origin_id, origin_slot, target_id, target_slot, link_type]
 
 
-def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
+def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict, *, apply_extensions: bool = True) -> dict:
     """Return ``{"workflow": {...}, "api": {...}, "notes": [...]}``."""
     positive = _clean_lora_text(prompt.get("positive") or "")
     negative = _clean_lora_text(prompt.get("negative") or "")
@@ -705,7 +705,10 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
         for node in nodes
     }
     features = comfyui_feature_matrix(project, recipe)
-    extensions, extension_warnings = _load_comfy_extensions()
+    if apply_extensions:
+        extensions, extension_warnings = _load_comfy_extensions()
+    else:
+        extensions, extension_warnings = [], []
     notes.extend(extension_warnings)
     applied_extensions: list[dict] = []
     if extensions:

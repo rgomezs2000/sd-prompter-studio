@@ -272,9 +272,11 @@ def _normalise(values: dict) -> dict:
     swarmui_url = str(merged.get("swarmui_url") or "").strip()[:1000]
     merged["swarmui_url"] = swarmui_url if re.match(r"^https?://[^\s]+$", swarmui_url) else ""
     render_backend = str(merged.get("page_render_backend") or "disabled").strip().lower()
-    merged["page_render_backend"] = render_backend if render_backend in {"disabled", "a1111"} else "disabled"
+    merged["page_render_backend"] = render_backend if render_backend in {"disabled", "a1111", "comfyui", "swarmui"} else "disabled"
     a1111_url = str(merged.get("a1111_url") or "").strip()[:1000]
     merged["a1111_url"] = a1111_url if re.match(r"^https?://[^\s]+$", a1111_url) else ""
+    comfyui_url = str(merged.get("comfyui_url") or "").strip()[:1000]
+    merged["comfyui_url"] = comfyui_url if re.match(r"^https?://[^\s]+$", comfyui_url) else ""
     try:
         max_download_mb = float(merged.get("max_download_mb") or 0)
     except (TypeError, ValueError):

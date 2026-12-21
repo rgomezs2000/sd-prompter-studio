@@ -305,7 +305,7 @@
               <div><label class="form-label" for="recipe-controlnet">{% tr "project.controlnet" %}</label><input class="form-control form-control-sm recipe-field" id="recipe-controlnet" data-recipe-key="controlnet" data-recipe-type="text"></div>
               <div><label class="form-label" for="recipe-prediction">{% tr "project.prediction" %}</label><input class="form-control form-control-sm recipe-field" id="recipe-prediction" data-recipe-key="prediction" data-recipe-type="text" placeholder="epsilon / v_pred"></div>
               <div><label class="form-label" for="recipe-workflow-template">{% tr "project.comfy_template" %}</label><select class="form-select form-select-sm recipe-field" id="recipe-workflow-template" data-recipe-key="workflow_template" data-recipe-type="text"><option value="">{% tr "project.comfy_template_standard" %}</option><option value="hires">{% tr "project.comfy_template_hires" %}</option><option value="regional">{% tr "project.comfy_template_regional" %}</option><option value="regional_mask">{% tr "project.comfy_template_regional_mask" %}</option><option value="img2img">{% tr "project.comfy_template_img2img" %}</option><option value="inpaint">{% tr "project.comfy_template_inpaint" %}</option><option value="upscale">{% tr "project.comfy_template_upscale" %}</option><option value="img2img_hires">{% tr "project.comfy_template_img2img_hires" %}</option><option value="inpaint_hires">{% tr "project.comfy_template_inpaint_hires" %}</option><option value="regional_hires">{% tr "project.comfy_template_regional_hires" %}</option><option value="regional_mask_hires">{% tr "project.comfy_template_regional_mask_hires" %}</option></select></div>
-              <div><label class="form-label" for="recipe-regional-backend">{% tr "project.regional_backend" %}</label><select class="form-select form-select-sm recipe-field" id="recipe-regional-backend" data-recipe-key="regional_backend" data-recipe-type="text"><option value="">{% tr "project.regional_backend_default" %}</option><option value="forge_couple">{% tr "project.regional_backend_forge" %}</option><option value="forge_couple_mask">{% tr "project.regional_backend_forge_mask" %}</option><option value="swarmui_region">{% tr "project.regional_backend_swarmui" %}</option></select></div>
+              <div><label class="form-label" for="recipe-regional-backend">{% tr "project.regional_backend" %}</label><select class="form-select form-select-sm recipe-field" id="recipe-regional-backend" data-recipe-key="regional_backend" data-recipe-type="text"><option value="">{% tr "project.regional_backend_default" %}</option><option value="forge_couple">{% tr "project.regional_backend_forge" %}</option><option value="forge_couple_mask">{% tr "project.regional_backend_forge_mask" %}</option><option value="swarmui_region">{% tr "project.regional_backend_swarmui" %}</option><option value="regional_prompter_matrix">{% tr "project.regional_backend_matrix" %}</option><option value="latent_couple">{% tr "project.regional_backend_latent_couple" %}</option></select></div>
             </div>
             <datalist id="asset-names"></datalist>
             <div class="small text-body-secondary d-none mt-1" id="recipe-defaults-hint"></div>
@@ -416,7 +416,7 @@
             <p class="small text-body-secondary">{% tr "project.pages_hint" %}</p>
             <div class="alert {% if page_render.available %}alert-success{% else %}alert-secondary{% endif %} py-2 small" id="page-render-status">
               <i class="bi {% if page_render.available %}bi-check-circle{% else %}bi-info-circle{% endif %} me-1" aria-hidden="true"></i>
-              {% if page_render.available %}{% tr "project.page_render_ready" %}{% else %}{{ page_render.reason }}{% endif %}
+              {% if page_render.available %}{% tr "project.page_render_ready" %} <strong>{{ page_render.backend_label }}</strong>{% else %}{{ page_render.reason }}{% endif %}
               <a class="alert-link" href="{% url 'studio:settings' %}">{% tr "project.page_render_settings" %}</a>
             </div>
             <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
@@ -434,7 +434,7 @@
               <span class="small text-body-secondary">{% tr "project.pages_export_hint" %}</span>
             </div>
             <div id="pages-empty" class="text-body-secondary">{% tr "project.pages_empty" %}</div>
-            <div id="pages-list" class="d-flex flex-column gap-3" data-page-render-available="{{ page_render.available|yesno:'true,false' }}"></div>
+            <div id="pages-list" class="d-flex flex-column gap-3" data-page-render-available="{{ page_render.available|yesno:'true,false' }}" data-page-render-label="{{ page_render.backend_label }}"></div>
           </div>
 
           <div class="tab-pane fade" id="tab-regions" role="tabpanel">

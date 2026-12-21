@@ -640,10 +640,19 @@ class PageRenderTests(StudioTestBase):
     def _project_with_pages(self) -> tuple[dict, dict]:
         return PagePlannerTests._project_with_pages(self)
 
-    def _encode_png(self, color=(200, 30, 30), size=(64, 64)) -> str:
+    def _png_bytes(self, color=(200, 30, 30), size=(64, 64)) -> bytes:
         buffer = io.BytesIO()
         Image.new("RGB", size, color).save(buffer, format="PNG")
-        return base64.b64encode(buffer.getvalue()).decode("ascii")
+        return buffer.getvalue()
+
+    def _encode_png(self, color=(200, 30, 30), size=(64, 64)) -> str:
+        return base64.b64encode(self._png_bytes(color, size)).decode("ascii")
+
+    @staticmethod
+    def _json_response(data, status=200):
+        response = Mock(status_code=status)
+        response.json.return_value = data
+        return response
 
     def test_page_render_settings_availability_and_ui_controls(self):
         from .services.page_render import page_render_availability
@@ -664,11 +673,31 @@ class PageRenderTests(StudioTestBase):
         page = self.client.get(f"/projects/{project['id']}/")
         self.assertContains(page, 'data-page-render-available="true"')
         self.assertContains(page, "El render final de páginas está configurado")
+        self.assertContains(page, 'data-page-render-label="A1111/Forge WebUI API"')
+        save_settings({"page_render_backend": "comfyui"})
+        missing_comfy = page_render_availability()
+        self.assertFalse(missing_comfy["available"])
+        self.assertIn("ComfyUI", missing_comfy["reason"])
+        save_settings({"page_render_backend": "comfyui", "comfyui_url": "http://127.0.0.1:8188/"})
+        comfy = page_render_availability()
+        self.assertTrue(comfy["available"])
+        self.assertEqual(comfy["backend_label"], "ComfyUI API")
+        save_settings({"page_render_backend": "swarmui"})
+        missing_swarm = page_render_availability()
+        self.assertFalse(missing_swarm["available"])
+        self.assertIn("SwarmUI", missing_swarm["reason"])
+        save_settings({"page_render_backend": "swarmui", "swarmui_url": "http://127.0.0.1:7801/"})
+        swarm = page_render_availability()
+        self.assertTrue(swarm["available"])
+        self.assertEqual(swarm["backend_label"], "SwarmUI API")
         settings_page = self.client.get("/settings/")
         self.assertContains(settings_page, 'id="settings-page-render-backend"')
         self.assertContains(settings_page, 'id="settings-a1111-url"')
+        self.assertContains(settings_page, 'id="settings-comfyui-url"')
+        self.assertContains(settings_page, 'value="comfyui"')
+        self.assertContains(settings_page, 'value="swarmui"')
         project_js = Path(settings.BASE_DIR, "studio", "static", "studio", "project.js").read_text(encoding="utf-8")
-        for marker in ("renderPage", "data-render-page", "pageRender", "pageRenderResultHtml"):
+        for marker in ("renderPage", "data-render-page", "pageRender", "pageRenderResultHtml", "pageRenderBackendLabel"):
             self.assertIn(marker, project_js)
 
     def test_page_render_service_sends_prompts_and_composes_final_png(self):
@@ -724,6 +753,136 @@ class PageRenderTests(StudioTestBase):
         final_image = Image.open(image_path).convert("RGB")
         self.assertEqual(final_image.size, (600, 800))
         self.assertEqual(final_image.getpixel((98, 162)), (200, 30, 30))
+
+    def test_page_render_comfyui_api_backend(self):
+        from .services.page_render import render_page_image
+
+        project, _ = self._project_with_pages()
+        updated = self.put_json(
+            f"/api/projects/{project['id']}/",
+            {
+                "recipe": {
+                    "checkpoint": "comic.safetensors",
+                    "sampler": "euler",
+                    "scheduler": "karras",
+                    "steps": 25,
+                    "cfg": 6,
+                    "seed": 7,
+                    "controlnet": "should-not-be-used",
+                }
+            },
+        )
+        self.assertEqual(updated.status_code, 200, updated.content)
+        saved = updated.json()["project"]
+        save_settings({"page_render_backend": "comfyui", "comfyui_url": "http://127.0.0.1:8188/"})
+        png_bytes = self._png_bytes()
+        submitted: list[str] = []
+
+        def post_side_effect(url, **kwargs):
+            self.assertTrue(url.endswith("/prompt"))
+            prompt_id = f"pid-{len(submitted) + 1}"
+            submitted.append(prompt_id)
+            return self._json_response({"prompt_id": prompt_id})
+
+        def get_side_effect(url, **kwargs):
+            if "/history/" in url:
+                prompt_id = url.rsplit("/", 1)[-1]
+                return self._json_response(
+                    {
+                        prompt_id: {
+                            "status": {"completed": True, "status_str": "success"},
+                            "outputs": {"9": {"images": [{"filename": f"{prompt_id}.png", "subfolder": "", "type": "output"}]}},
+                        }
+                    }
+                )
+            if url.endswith("/view"):
+                response = Mock(status_code=200)
+                response.content = png_bytes
+                return response
+            raise AssertionError(url)
+
+        with patch("studio.services.page_render.requests.post", side_effect=post_side_effect) as fake_post, patch(
+            "studio.services.page_render.requests.get", side_effect=get_side_effect
+        ) as fake_get:
+            result = render_page_image(saved, "pg1", preferences=load_settings(), width=600, height=800)
+        self.assertEqual(fake_post.call_count, 2)
+        self.assertGreaterEqual(fake_get.call_count, 4)
+        self.assertEqual(submitted, ["pid-1", "pid-2"])
+        first_payload = fake_post.call_args_list[0].kwargs["json"]
+        workflow = first_payload["prompt"]
+        self.assertIn("client_id", first_payload)
+        self.assertEqual(workflow["4"]["class_type"], "CheckpointLoaderSimple")
+        self.assertEqual(workflow["4"]["inputs"]["ckpt_name"], "comic.safetensors")
+        self.assertIn("blue hair", workflow["6"]["inputs"]["text"])
+        self.assertIn("in a forest", workflow["6"]["inputs"]["text"])
+        self.assertIn("worst quality", workflow["7"]["inputs"]["text"])
+        self.assertEqual(workflow["5"]["inputs"]["width"] % 8, 0)
+        self.assertEqual(workflow["5"]["inputs"]["height"] % 8, 0)
+        self.assertNotIn("ControlNetLoader", {node["class_type"] for node in workflow.values()})
+        self.assertEqual(result["backend"], "comfyui")
+        self.assertEqual(result["backend_label"], "ComfyUI API")
+        self.assertEqual(result["panel_count"], 2)
+        self.assertTrue(any("plantilla estándar" in warning for warning in result["warnings"]))
+
+    def test_page_render_swarmui_api_backend(self):
+        from .services.page_render import render_page_image
+
+        project, _ = self._project_with_pages()
+        updated = self.put_json(
+            f"/api/projects/{project['id']}/",
+            {
+                "recipe": {
+                    "checkpoint": "comic.safetensors",
+                    "sampler": "Euler a",
+                    "scheduler": "Karras",
+                    "steps": 25,
+                    "cfg": 6.5,
+                    "seed": 7,
+                    "vae": "Automatic",
+                }
+            },
+        )
+        self.assertEqual(updated.status_code, 200, updated.content)
+        saved = updated.json()["project"]
+        save_settings({"page_render_backend": "swarmui", "swarmui_url": "http://127.0.0.1:7801/"})
+        save_provider_secrets({"swarmui_token": "tok123"})
+        png_bytes = self._png_bytes()
+
+        def post_side_effect(url, **kwargs):
+            if url.endswith("/API/GetNewSession"):
+                return self._json_response({"session_id": "sess-1"})
+            if url.endswith("/API/GenerateText2Image"):
+                return self._json_response({"images": ["View/local/raw/out.png"]})
+            raise AssertionError(url)
+
+        def get_side_effect(url, **kwargs):
+            self.assertTrue(url.endswith("/View/local/raw/out.png"))
+            response = Mock(status_code=200)
+            response.content = png_bytes
+            return response
+
+        with patch("studio.services.page_render.requests.post", side_effect=post_side_effect) as fake_post, patch(
+            "studio.services.page_render.requests.get", side_effect=get_side_effect
+        ):
+            result = render_page_image(saved, "pg1", preferences=load_settings(), width=600, height=800)
+        generate_calls = [call for call in fake_post.call_args_list if call.args[0].endswith("/API/GenerateText2Image")]
+        self.assertEqual(len(generate_calls), 2)
+        payload = generate_calls[0].kwargs["json"]
+        self.assertEqual(payload["session_id"], "sess-1")
+        self.assertEqual(payload["images"], 1)
+        self.assertIn("blue hair", payload["prompt"])
+        self.assertIn("worst quality", payload["negativeprompt"])
+        self.assertEqual(payload["model"], "comic.safetensors")
+        self.assertEqual(payload["steps"], 25)
+        self.assertEqual(payload["cfgscale"], 6.5)
+        self.assertEqual(payload["seed"], 7)
+        self.assertEqual(payload["sampler"], "Euler a")
+        self.assertEqual(payload["scheduler"], "Karras")
+        self.assertNotIn("vae", payload)
+        self.assertEqual(generate_calls[0].kwargs.get("cookies"), {"swarm_token": "tok123"})
+        self.assertEqual(result["backend"], "swarmui")
+        self.assertEqual(result["backend_label"], "SwarmUI API")
+        self.assertEqual(result["panel_count"], 2)
 
     def test_page_render_surfaces_backend_http_error(self):
         from .services.page_render import render_page_image
@@ -990,6 +1149,65 @@ class RegionalPromptingTests(StudioTestBase):
         self.assertEqual(manifest["regional_prompting"]["backend"], "swarmui_region")
         self.assertEqual(manifest["regional_prompting"]["adapter"], "regions/swarmui_prompt.txt")
         self.assertEqual(manifest["regional_prompting"]["prompt_file"], "regions/swarmui_prompt.txt")
+
+    def test_latent_couple_backend_export(self):
+        project, saved = self._project_with_regions()
+        saved.setdefault("recipe", {})["regional_backend"] = "latent_couple"
+        updated = self.put_json(f"/api/projects/{project['id']}/", saved)
+        self.assertEqual(updated.status_code, 200, updated.content)
+        response = self.client.get(f"/api/projects/{project['id']}/export/")
+        self.assertEqual(response.status_code, 200, response.content)
+        archive = zipfile.ZipFile(io.BytesIO(response.content))
+        names = set(archive.namelist())
+        self.assertIn("regions/latent_couple.json", names)
+        self.assertIn("regions/latent_couple_prompt.txt", names)
+        self.assertIn("regions/latent_couple_negative.txt", names)
+        plan = json.loads(archive.read("regions.json"))
+        self.assertEqual(plan["backend"], "latent_couple")
+        self.assertEqual(plan["adapter"]["file"], "regions/latent_couple.json")
+        self.assertEqual(plan["adapter"]["type"], "a1111-latent-couple")
+        adapter = json.loads(archive.read("regions/latent_couple.json"))
+        self.assertEqual(adapter["adapter"], "a1111-latent-couple")
+        self.assertIn("AND", adapter["prompt"])
+        self.assertEqual(len(adapter["prompt_chunks"]), 3)
+        self.assertEqual(adapter["prompt_chunks"][1:], ["forest", "castle"])
+        self.assertEqual(adapter["divisions"], "100:100,100:100,100:100")
+        self.assertEqual(adapter["positions"], "0-100:0-100,0-100:0-50,0-50:50-100")
+        self.assertEqual(adapter["weights"], "0.2,1,1")
+        args = adapter["alwayson_scripts"]["Latent Couple extension"]["args"]
+        self.assertEqual(args[:4], [True, "100:100,100:100,100:100", "0-100:0-100,0-100:0-50,0-50:50-100", "0.2,1,1"])
+        self.assertEqual(args[4], adapter["end_at_step"])
+        self.assertTrue(any("Latent Couple: la región 'Left'" in warning for warning in plan["warnings"]))
+        self.assertTrue(any("Latent Couple no admite negativos" in warning for warning in plan["warnings"]))
+        prompt = archive.read("regions/latent_couple_prompt.txt").decode("utf-8")
+        self.assertIn("forest", prompt)
+        self.assertNotIn("blur", prompt)
+        self.assertEqual(
+            archive.read("regions/latent_couple_negative.txt").decode("utf-8").strip(),
+            plan["negative_prompt"],
+        )
+        page = self.client.get(f"/projects/{project['id']}/")
+        self.assertContains(page, 'value="latent_couple"')
+
+    def test_regional_prompter_matrix_primary_backend(self):
+        project, saved = self._project_with_regions()
+        saved.setdefault("recipe", {})["regional_backend"] = "regional_prompter_matrix"
+        updated = self.put_json(f"/api/projects/{project['id']}/", saved)
+        self.assertEqual(updated.status_code, 200, updated.content)
+        response = self.client.get(f"/api/projects/{project['id']}/export/")
+        self.assertEqual(response.status_code, 200, response.content)
+        archive = zipfile.ZipFile(io.BytesIO(response.content))
+        plan = json.loads(archive.read("regions.json"))
+        manifest = json.loads(archive.read("manifest.json"))
+        self.assertEqual(plan["backend"], "regional_prompter_matrix")
+        self.assertEqual(plan["adapter"]["file"], "regions/a1111_matrix.json")
+        self.assertEqual(plan["adapter"]["mode"], "Matrix")
+        self.assertEqual(manifest["regional_prompting"]["adapter"], "regions/a1111_matrix.json")
+        self.assertEqual(manifest["regional_prompting"]["prompt_file"], "regions/a1111_matrix_prompt.txt")
+        self.assertIn("regions/a1111_matrix.json", archive.namelist())
+        self.assertIn("regions/a1111_regional_prompter.json", archive.namelist())
+        page = self.client.get(f"/projects/{project['id']}/")
+        self.assertContains(page, 'value="regional_prompter_matrix"')
 
     def test_matrix_layout_clusters_columns_and_rows(self):
         from .services.regions import _matrix_layout, _matrix_prompt

@@ -144,6 +144,7 @@ STUDIO_DEFAULT_SETTINGS = {
     "extreme_consent": False,
     "extreme_consent_version": "",
     "swarmui_url": "",
+    "comfyui_url": "",
     "page_render_backend": "disabled",
     "a1111_url": "",
     "max_download_mb": 0,

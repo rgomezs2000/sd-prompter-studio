@@ -157,6 +157,7 @@
       fill("settings-swarmui-url", prefs.swarmui_url);
       fill("settings-page-render-backend", prefs.page_render_backend || "disabled");
       fill("settings-a1111-url", prefs.a1111_url);
+      fill("settings-comfyui-url", prefs.comfyui_url);
       fill("settings-max-download-mb", prefs.max_download_mb);
       fill("settings-download-engine", prefs.download_engine || "auto");
       fill("settings-comfy-extensions", prefs.comfy_extensions_enabled);
@@ -202,6 +203,7 @@
       swarmui_url: byId("settings-swarmui-url").value,
       page_render_backend: byId("settings-page-render-backend").value,
       a1111_url: byId("settings-a1111-url").value,
+      comfyui_url: byId("settings-comfyui-url").value,
       max_download_mb: Number(byId("settings-max-download-mb").value || 0),
       download_engine: byId("settings-download-engine").value
     };

@@ -187,19 +187,27 @@
       <div class="card-body">
         <p class="small text-body-secondary">{% tr "settings.page_render_hint" %}</p>
         <div class="row g-2">
-          <div class="col-12 col-md-5">
+          <div class="col-12 col-md-4">
             <label class="form-label" for="settings-page-render-backend">{% tr "settings.page_render_backend" %}</label>
             <select class="form-select" id="settings-page-render-backend">
               <option value="disabled">{% tr "settings.page_render_backend_disabled" %}</option>
               <option value="a1111">{% tr "settings.page_render_backend_a1111" %}</option>
+              <option value="comfyui">{% tr "settings.page_render_backend_comfyui" %}</option>
+              <option value="swarmui">{% tr "settings.page_render_backend_swarmui" %}</option>
             </select>
           </div>
-          <div class="col-12 col-md-7">
+          <div class="col-12 col-md-4">
             <label class="form-label" for="settings-a1111-url">{% tr "settings.a1111_url" %}</label>
             <input class="form-control" id="settings-a1111-url" type="url" placeholder="http://127.0.0.1:7860/" autocomplete="off">
+            <div class="small text-body-secondary mt-1">{% tr "settings.a1111_url_hint" %}</div>
+          </div>
+          <div class="col-12 col-md-4">
+            <label class="form-label" for="settings-comfyui-url">{% tr "settings.comfyui_url" %}</label>
+            <input class="form-control" id="settings-comfyui-url" type="url" placeholder="http://127.0.0.1:8188/" autocomplete="off">
+            <div class="small text-body-secondary mt-1">{% tr "settings.comfyui_url_hint" %}</div>
           </div>
         </div>
-        <p class="small text-body-secondary mt-2 mb-0">{% tr "settings.a1111_url_hint" %}</p>
+        <p class="small text-body-secondary mt-2 mb-0">{% tr "settings.page_render_swarmui_hint" %}</p>
       </div>
     </div>
 

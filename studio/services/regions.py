@@ -306,6 +306,50 @@ def build_region_export(project: dict, compiled: dict, recipe: dict | None = Non
         warnings.append(
             "La sintaxis regional de SwarmUI no admite negativos por región; regions/swarmui_prompt.txt usa el negativo global."
         )
+    latent_grid = 100
+    latent_chunks = ([base_prompt] if base_prompt else []) + region_prompt_plain
+    latent_positions: list[str] = ["0-100:0-100"] if base_prompt else []
+    latent_weights: list[str] = ["0.2"] if base_prompt else []
+    for region in regions:
+        y1 = max(0, min(latent_grid - 1, int(round(float(region["y"]) * latent_grid))))
+        y2 = max(y1 + 1, min(latent_grid, int(round((float(region["y"]) + float(region["height"])) * latent_grid))))
+        x1 = max(0, min(latent_grid - 1, int(round(float(region["x"]) * latent_grid))))
+        x2 = max(x1 + 1, min(latent_grid, int(round((float(region["x"]) + float(region["width"])) * latent_grid))))
+        latent_positions.append(f"{y1}-{y2}:{x1}-{x2}")
+        weight = round(float(region["weight"]), 4)
+        if weight > 1.0:
+            warnings.append(
+                f"Latent Couple: la región '{region['name']}' tiene peso {weight:g}; se limita a 1.0 para la extensión."
+            )
+            weight = 1.0
+        latent_weights.append(f"{max(0.01, weight):g}")
+    if not base_prompt:
+        warnings.append("Latent Couple: no hay prompt base; las zonas no cubiertas por regiones pueden quedar sin prompt.")
+    try:
+        latent_end_step = max(1, min(150, int(recipe.get("steps") or 20)))
+    except (TypeError, ValueError):
+        latent_end_step = 20
+    latent_prompt = "\nAND ".join(chunk for chunk in latent_chunks if chunk)
+    latent_divisions_text = ",".join("100:100" for _ in latent_chunks)
+    latent_positions_text = ",".join(latent_positions)
+    latent_weights_text = ",".join(latent_weights)
+    latent_couple_args = [
+        True,
+        latent_divisions_text,
+        latent_positions_text,
+        latent_weights_text,
+        latent_end_step,
+    ]
+    latent_notes = [
+        "Latent Couple extension (two-shot) es una extensión de terceros para A1111/Forge; este adaptador es experimental y el Studio no la ejecuta.",
+        "Pega regions/latent_couple_prompt.txt en el prompt (subprompts separados por AND) y usa regions/latent_couple_negative.txt como negativo global.",
+        "El adaptador usa una rejilla de 100×100 para las posiciones y limita los pesos de región a 1.0; revisa la máscara visual en la extensión.",
+        "Los negativos por región no se aplican: Latent Couple usa el negativo global.",
+    ]
+    if any(_clean_prompt(region.get("negative")) for region in regions):
+        warnings.append(
+            "Latent Couple no admite negativos por región; regions/latent_couple_prompt.txt usa el negativo global."
+        )
     mask_bytes = _region_mask_image(regions, width, height)
     mask_file = "regions/regional_mask.png"
     adapter_file = "regions/a1111_regional_prompter.json"
@@ -603,10 +647,27 @@ def build_region_export(project: dict, compiled: dict, recipe: dict | None = Non
         backend = "forge_couple"
     if backend == "swarmui":
         backend = "swarmui_region"
-    if backend not in {"regional_prompter", "forge_couple", "forge_couple_mask", "swarmui_region"}:
+    if backend not in {
+        "regional_prompter",
+        "regional_prompter_matrix",
+        "forge_couple",
+        "forge_couple_mask",
+        "swarmui_region",
+        "latent_couple",
+    }:
         warnings.append(f"Backend regional desconocido '{backend}'; se usa Regional Prompter.")
         backend = "regional_prompter"
-    regional_descriptor = plan["adapter"]
+    regional_descriptor = {
+        **plan["adapter"],
+        "prompt_file": "regions/a1111_prompt.txt",
+    }
+    matrix_descriptor = {
+        "file": "regions/a1111_matrix.json",
+        "type": "a1111-forge-regional-prompter",
+        "status": "experimental",
+        "mode": "Matrix",
+        "prompt_file": "regions/a1111_matrix_prompt.txt",
+    }
     forge_descriptor = {
         "file": "regions/forge_couple.json",
         "type": "a1111-forge-couple",
@@ -633,11 +694,41 @@ def build_region_export(project: dict, compiled: dict, recipe: dict | None = Non
         "syntax": "<region:x,y,width,height,strength> prompt",
         "notes": swarmui_notes,
     }
+    latent_couple_descriptor = {
+        "file": "regions/latent_couple.json",
+        "type": "a1111-latent-couple",
+        "status": "experimental",
+        "prompt_file": "regions/latent_couple_prompt.txt",
+        "negative_file": "regions/latent_couple_negative.txt",
+        "grid": "100x100",
+        "notes": latent_notes,
+    }
+    latent_couple_adapter = {
+        "adapter": "a1111-latent-couple",
+        "status": "experimental",
+        "notes": latent_notes,
+        "prompt": latent_prompt,
+        "negative_prompt": negative_prompt,
+        "base_prompt": base_prompt,
+        "region_prompts": region_prompt_plain,
+        "region_negative_prompts": [_clean_prompt(region.get("negative")) for region in regions],
+        "prompt_chunks": latent_chunks,
+        "divisions": latent_divisions_text,
+        "positions": latent_positions_text,
+        "weights": latent_weights_text,
+        "end_at_step": latent_end_step,
+        "grid": "100x100",
+        "width": width,
+        "height": height,
+        "alwayson_scripts": {"Latent Couple extension": {"args": latent_couple_args}},
+    }
     plan["adapters"] = {
         "regional_prompter": regional_descriptor,
+        "regional_prompter_matrix": matrix_descriptor,
         "forge_couple": forge_descriptor,
         "forge_couple_mask": forge_mask_descriptor,
         "swarmui_region": swarmui_descriptor,
+        "latent_couple": latent_couple_descriptor,
     }
     if backend == "forge_couple":
         plan["adapter"] = forge_descriptor
@@ -648,6 +739,14 @@ def build_region_export(project: dict, compiled: dict, recipe: dict | None = Non
     elif backend == "swarmui_region":
         plan["adapter"] = swarmui_descriptor
         warnings.append("Backend regional seleccionado: SwarmUI <region:...>. Pega regions/swarmui_prompt.txt en SwarmUI; el negativo global va en regions/swarmui_negative.txt.")
+    elif backend == "regional_prompter_matrix":
+        plan["adapter"] = matrix_descriptor
+        warnings.append("Backend regional seleccionado: Regional Prompter (Matrix). Usa regions/a1111_matrix_prompt.txt y regions/a1111_matrix.json.")
+    elif backend == "latent_couple":
+        plan["adapter"] = latent_couple_descriptor
+        warnings.append("Backend regional seleccionado: Latent Couple extension. Usa regions/latent_couple.json y regions/latent_couple_prompt.txt.")
+    else:
+        plan["adapter"] = regional_descriptor
     plan["backend"] = backend
     plan["warnings"] = warnings + reasoning
     files = {
@@ -663,6 +762,9 @@ def build_region_export(project: dict, compiled: dict, recipe: dict | None = Non
         "regions/forge_couple_negative.txt": (negative_prompt + "\n").encode("utf-8"),
         "regions/swarmui_prompt.txt": (swarmui_prompt + "\n").encode("utf-8"),
         "regions/swarmui_negative.txt": (negative_prompt + "\n").encode("utf-8"),
+        "regions/latent_couple.json": (json.dumps(latent_couple_adapter, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+        "regions/latent_couple_prompt.txt": (latent_prompt + "\n").encode("utf-8"),
+        "regions/latent_couple_negative.txt": (negative_prompt + "\n").encode("utf-8"),
     }
     files.update(mask_files)
     return {"plan": plan, "adapter": adapter, "matrix_adapter": matrix_adapter, "files": files, "warnings": warnings}

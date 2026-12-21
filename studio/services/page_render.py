@@ -1,13 +1,17 @@
-"""Optional final page render through an external A1111/Forge WebUI API.
+"""Optional final page render through external generation APIs.
 
 The Studio core never runs diffusion locally.  Page execution is an explicit
-opt-in: the operator configures an A1111/Forge WebUI API URL in Settings,
-clicks "Render page" in the page planner, and the Studio sends each compiled
-panel prompt to ``/sdapi/v1/txt2img``.  The returned images are composed into a
-final page PNG with panel borders, page title, dialogue and captions.
+opt-in: the operator configures one external backend in Settings and clicks
+"Render page" in the page planner.  Supported backends:
 
-Without a configured backend the page planner, wireframe and prompt exports
-keep working exactly as before.
+* A1111/Forge WebUI (``/sdapi/v1/txt2img``);
+* ComfyUI (``/prompt`` + ``/history`` + ``/view``, using the generated native
+  txt2img workflow for each panel);
+* SwarmUI (session + ``GenerateText2Image`` + ``/View``).
+
+The returned images are composed into a final page PNG with panel borders,
+page title, dialogue and captions.  Without a configured backend the page
+planner, wireframe and prompt exports keep working exactly as before.
 """
 
 from __future__ import annotations
@@ -15,18 +19,20 @@ from __future__ import annotations
 import base64
 import io
 import re
+import time
 import uuid
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 import requests
 from django.conf import settings
 from django.urls import reverse
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+from .comfy import build_comfyui_workflow
 from .compiler import compile_project
 from .pages import compile_page_plan
-from .settings_store import load_settings
+from .settings_store import load_settings, provider_credentials
 from .storage import ensure_dirs, read_json, safe_project_id, utc_now, write_json
 
 PAGE_WIDTH = 1200
@@ -36,7 +42,15 @@ PAGE_HEADER = 64
 PANEL_MAX_SIDE = 1024
 PANEL_MIN_SIDE = 256
 A1111_TIMEOUT_SECONDS = 900
+COMFYUI_TIMEOUT_SECONDS = 900
+COMFYUI_POLL_SECONDS = 1.0
+SWARMUI_TIMEOUT_SECONDS = 900
 RENDER_ID_PATTERN = re.compile(r"^[a-f0-9]{32}$")
+BACKEND_INFO = {
+    "a1111": {"url_key": "a1111_url", "label": "A1111/Forge WebUI API", "short": "A1111/Forge"},
+    "comfyui": {"url_key": "comfyui_url", "label": "ComfyUI API", "short": "ComfyUI"},
+    "swarmui": {"url_key": "swarmui_url", "label": "SwarmUI API", "short": "SwarmUI"},
+}
 
 
 def _language(preferences: dict | None) -> str:
@@ -52,37 +66,43 @@ def page_render_availability(preferences: dict | None = None) -> dict:
     prefs = preferences if isinstance(preferences, dict) else load_settings()
     language = _language(prefs)
     backend = str(prefs.get("page_render_backend") or "disabled").strip().lower()
-    if backend not in {"disabled", "a1111"}:
+    if backend not in BACKEND_INFO:
         backend = "disabled"
     reason = ""
     if backend == "disabled":
-        reason = (
-            "El render final de páginas está desactivado. Configura un backend A1111/Forge en Ajustes."
-            if language == "es"
-            else "Page rendering is disabled. Configure an A1111/Forge backend in Settings."
+        reason = _message(
+            "El render final de páginas está desactivado. Configura A1111/Forge, ComfyUI o SwarmUI en Ajustes.",
+            "Page rendering is disabled. Configure A1111/Forge, ComfyUI or SwarmUI in Settings.",
+            prefs,
         )
+        backend_label = _message("Desactivado", "Disabled", prefs)
     else:
-        url = str(prefs.get("a1111_url") or "").strip()
+        info = BACKEND_INFO[backend]
+        url = str(prefs.get(info["url_key"]) or "").strip()
         if not url:
-            reason = (
-                "Falta la URL de A1111/Forge en Ajustes para renderizar páginas."
-                if language == "es"
-                else "The A1111/Forge URL is missing in Settings."
+            reason = _message(
+                f"Falta la URL de {info['short']} en Ajustes para renderizar páginas.",
+                f"The {info['short']} URL is missing in Settings.",
+                prefs,
             )
         else:
             try:
-                _a1111_endpoint(url)
+                if backend == "a1111":
+                    _a1111_endpoint(url)
+                else:
+                    _parse_http_url(url)
             except ValueError:
-                reason = (
-                    "La URL de A1111/Forge en Ajustes no es válida."
-                    if language == "es"
-                    else "The A1111/Forge URL in Settings is invalid."
+                reason = _message(
+                    f"La URL de {info['short']} en Ajustes no es válida.",
+                    f"The {info['short']} URL in Settings is invalid.",
+                    prefs,
                 )
+        backend_label = info["label"]
     available = not bool(reason)
     return {
         "available": available,
         "backend": backend,
-        "backend_label": "A1111/Forge WebUI API" if backend == "a1111" else _message("Desactivado", "Disabled", prefs),
+        "backend_label": backend_label,
         "reason": reason,
         "page_width": PAGE_WIDTH,
         "page_height": PAGE_HEIGHT,
@@ -91,26 +111,30 @@ def page_render_availability(preferences: dict | None = None) -> dict:
     }
 
 
-def _a1111_endpoint(url: str) -> tuple[str, tuple[str, str] | None]:
+def _parse_http_url(url: str) -> tuple[str, tuple[str, str] | None]:
     parsed = urlparse(str(url or "").strip())
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ValueError("URL de A1111/Forge inválida.")
+        raise ValueError("URL inválida.")
     try:
         port = parsed.port
     except ValueError as exc:
-        raise ValueError("Puerto inválido en la URL de A1111/Forge.") from exc
+        raise ValueError("Puerto inválido en la URL.") from exc
     hostname = parsed.hostname
     if ":" in hostname and not hostname.startswith("["):
         hostname = f"[{hostname}]"
     netloc = f"{hostname}:{port}" if port else hostname
-    path = parsed.path.rstrip("/")
-    if not path.endswith("/sdapi/v1/txt2img"):
-        path += "/sdapi/v1/txt2img"
-    endpoint = f"{parsed.scheme}://{netloc}{path}"
+    base = f"{parsed.scheme}://{netloc}{parsed.path.rstrip('/')}"
     auth = None
     if parsed.username is not None or parsed.password is not None:
         auth = (unquote(parsed.username or ""), unquote(parsed.password or ""))
-    return endpoint, auth
+    return base, auth
+
+
+def _a1111_endpoint(url: str) -> tuple[str, tuple[str, str] | None]:
+    base, auth = _parse_http_url(url)
+    if base.endswith("/sdapi/v1/txt2img"):
+        return base, auth
+    return f"{base}/sdapi/v1/txt2img", auth
 
 
 def _number(value, default: float, *, low: float, high: float, integer: bool = False):
@@ -206,6 +230,295 @@ def _call_a1111(endpoint: str, auth, payload: dict) -> Image.Image:
         return image.convert("RGB")
     except Exception as exc:  # noqa: BLE001 - malformed base64/image must be a readable error
         raise ValueError("A1111/Forge devolvió una imagen que no se pudo decodificar.") from exc
+
+
+def _decode_image_bytes(raw: bytes, label: str) -> Image.Image:
+    try:
+        image = Image.open(io.BytesIO(raw))
+        image.load()
+        return image.convert("RGB")
+    except Exception as exc:  # noqa: BLE001 - malformed image data must be a readable error
+        raise ValueError(f"{label} devolvió una imagen que no se pudo decodificar.") from exc
+
+
+class _RenderHTTPError(ValueError):
+    """An identifiable upstream HTTP failure with a safe short detail."""
+
+    def __init__(self, message: str, status: int = 0):
+        super().__init__(message)
+        self.status = status
+
+
+def _response_detail(response) -> str:
+    try:
+        data = response.json()
+    except ValueError:
+        return str(getattr(response, "text", "") or "")[:300]
+    if isinstance(data, dict):
+        for key in ("error", "detail", "info", "message"):
+            raw = data.get(key)
+            if raw:
+                return str(raw)[:300]
+    return str(data)[:300]
+
+
+def _post_json(url: str, payload: dict, *, label: str, timeout: float, auth=None, cookies=None) -> dict:
+    try:
+        response = requests.post(url, json=payload, auth=auth, cookies=cookies, timeout=timeout)
+    except requests.Timeout as exc:
+        raise ValueError(f"{label} tardó demasiado en responder.") from exc
+    except requests.RequestException as exc:
+        raise ValueError(
+            f"No se pudo conectar con {label} ({type(exc).__name__}). Comprueba la URL y que esté iniciado."
+        ) from exc
+    if response.status_code >= 400:
+        detail = _response_detail(response)
+        suffix = f": {detail}" if detail else "."
+        raise _RenderHTTPError(f"{label} devolvió HTTP {response.status_code}{suffix}", response.status_code)
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise ValueError(f"{label} devolvió una respuesta que no es JSON.") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"{label} devolvió una respuesta inesperada.")
+    return data
+
+
+def _get_json(url: str, *, label: str, timeout: float = 60.0, auth=None, cookies=None, params=None) -> dict:
+    try:
+        response = requests.get(url, params=params, auth=auth, cookies=cookies, timeout=timeout)
+    except requests.Timeout as exc:
+        raise ValueError(f"{label} tardó demasiado en responder.") from exc
+    except requests.RequestException as exc:
+        raise ValueError(
+            f"No se pudo conectar con {label} ({type(exc).__name__}). Comprueba la URL y que esté iniciado."
+        ) from exc
+    if response.status_code >= 400:
+        detail = _response_detail(response)
+        suffix = f": {detail}" if detail else "."
+        raise _RenderHTTPError(f"{label} devolvió HTTP {response.status_code}{suffix}", response.status_code)
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise ValueError(f"{label} devolvió una respuesta que no es JSON.") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"{label} devolvió una respuesta inesperada.")
+    return data
+
+
+def _get_image(url: str, *, label: str, timeout: float = 120.0, auth=None, cookies=None, params=None) -> Image.Image:
+    try:
+        response = requests.get(url, params=params, auth=auth, cookies=cookies, timeout=timeout)
+    except requests.Timeout as exc:
+        raise ValueError(f"{label} tardó demasiado al entregar la imagen.") from exc
+    except requests.RequestException as exc:
+        raise ValueError(f"No se pudo descargar la imagen de {label} ({type(exc).__name__}).") from exc
+    if response.status_code >= 400:
+        detail = _response_detail(response)
+        suffix = f": {detail}" if detail else "."
+        raise _RenderHTTPError(f"{label} devolvió HTTP {response.status_code}{suffix}", response.status_code)
+    return _decode_image_bytes(response.content, label)
+
+
+def _decode_base64_image(value, label: str) -> Image.Image:
+    encoded = str(value or "")
+    if "," in encoded and encoded.lstrip().startswith("data:"):
+        encoded = encoded.split(",", 1)[1]
+    try:
+        return _decode_image_bytes(base64.b64decode(encoded), label)
+    except ValueError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - malformed base64 must be readable
+        raise ValueError(f"{label} devolvió una imagen que no se pudo decodificar.") from exc
+
+
+def _fetch_backend_image(reference, *, label: str, base: str, auth=None, cookies=None) -> Image.Image:
+    value = str(reference or "").strip()
+    if not value:
+        raise ValueError(f"{label} no devolvió ninguna imagen.")
+    if value.startswith("data:"):
+        return _decode_base64_image(value, label)
+    if value.startswith(("http://", "https://")):
+        return _get_image(value, label=label, auth=auth, cookies=cookies)
+    if not base:
+        raise ValueError(f"{label} devolvió una referencia de imagen no soportada.")
+    return _get_image(f"{base.rstrip('/')}/{quote(value.lstrip('/'), safe='/')}", label=label, auth=auth, cookies=cookies)
+
+
+def _swarmui_cookies() -> dict | None:
+    token = str(provider_credentials().get("swarmui_token") or "").strip()
+    return {"swarm_token": token} if token else None
+
+
+def _swarmui_payload(panel: dict, recipe: dict, width: int, height: int) -> dict:
+    compiled = panel.get("compiled") or {}
+    payload = {
+        "images": 1,
+        "prompt": str(compiled.get("positive") or ""),
+        "negativeprompt": str(compiled.get("negative") or ""),
+        "width": int(width),
+        "height": int(height),
+        "steps": _number(recipe.get("steps"), 20, low=1, high=150, integer=True),
+        "cfgscale": _number(recipe.get("cfg"), 7.0, low=0.0, high=30.0),
+        "seed": _number(recipe.get("seed"), -1, low=-1, high=2147483647, integer=True),
+    }
+    optional = {
+        "model": str(recipe.get("checkpoint") or "").strip(),
+        "vae": str(recipe.get("vae") or "").strip(),
+        "sampler": str(recipe.get("sampler") or "").strip(),
+        "scheduler": str(recipe.get("scheduler") or "").strip(),
+    }
+    if optional["vae"].lower() in {"automatic", "auto", "none"}:
+        optional["vae"] = ""
+    for key, value in optional.items():
+        if value:
+            payload[key] = value
+    return payload
+
+
+def _call_swarmui(base: str, auth, panel: dict, recipe: dict, width: int, height: int) -> Image.Image:
+    cookies = _swarmui_cookies()
+    payload = _swarmui_payload(panel, recipe, width, height)
+
+    def new_session() -> str:
+        data = _post_json(
+            f"{base}/API/GetNewSession",
+            {},
+            label="SwarmUI",
+            timeout=30,
+            auth=auth,
+            cookies=cookies,
+        )
+        if data.get("error"):
+            raise ValueError(f"SwarmUI: {data.get('error')}")
+        session_id = str(data.get("session_id") or "")
+        if not session_id:
+            raise ValueError("SwarmUI no devolvió session_id; revisa la URL, la sesión y el token.")
+        return session_id
+
+    session_id = new_session()
+    response: dict = {}
+    for attempt in range(2):
+        payload["session_id"] = session_id
+        response = _post_json(
+            f"{base}/API/GenerateText2Image",
+            payload,
+            label="SwarmUI",
+            timeout=SWARMUI_TIMEOUT_SECONDS,
+            auth=auth,
+            cookies=cookies,
+        )
+        error_id = str(response.get("error_id") or "")
+        if error_id == "invalid_session_id" and attempt == 0:
+            session_id = new_session()
+            continue
+        if error_id or response.get("error"):
+            raise ValueError(f"SwarmUI: {response.get('error') or error_id}")
+        break
+    images = response.get("images")
+    if not isinstance(images, list) or not images:
+        raise ValueError("SwarmUI no devolvió ninguna imagen.")
+    first = images[0]
+    if isinstance(first, dict):
+        first = first.get("image") or first.get("src") or ""
+    return _fetch_backend_image(first, label="SwarmUI", base=base, auth=auth, cookies=cookies)
+
+
+def _comfyui_api_workflow(project: dict, panel: dict, recipe: dict, width: int, height: int) -> dict:
+    if not str(recipe.get("checkpoint") or "").strip():
+        raise ValueError("La receta necesita un checkpoint para renderizar con ComfyUI.")
+    recipe_copy = dict(recipe)
+    recipe_copy.update(
+        {
+            "workflow_template": "standard",
+            "width": int(width),
+            "height": int(height),
+            "controlnet": "",
+        }
+    )
+    project_copy = dict(project)
+    project_copy["regions"] = []
+    project_copy["pages"] = []
+    compiled = panel.get("compiled") or {}
+    built = build_comfyui_workflow(
+        project_copy,
+        {"positive": str(compiled.get("positive") or ""), "negative": str(compiled.get("negative") or "")},
+        recipe_copy,
+        apply_extensions=False,
+    )
+    return built["api"]
+
+
+def _comfyui_image_reference(outputs: dict) -> dict | None:
+    preferred = outputs.get("9") if isinstance(outputs, dict) else None
+    candidates = []
+    if isinstance(preferred, dict):
+        candidates.extend(preferred.get("images") or [])
+    if not candidates and isinstance(outputs, dict):
+        for output in outputs.values():
+            if isinstance(output, dict):
+                candidates.extend(output.get("images") or [])
+    for candidate in candidates:
+        if isinstance(candidate, dict) and candidate.get("filename"):
+            return candidate
+    return None
+
+
+def _comfyui_error_message(data: dict) -> str:
+    error = data.get("error")
+    if error:
+        return str(error)[:400]
+    node_errors = data.get("node_errors")
+    if node_errors:
+        return f"node_errors={str(node_errors)[:400]}"
+    return "respuesta sin prompt_id"
+
+
+def _call_comfyui(base: str, auth, project: dict, panel: dict, recipe: dict, width: int, height: int) -> Image.Image:
+    workflow = _comfyui_api_workflow(project, panel, recipe, width, height)
+    client_id = uuid.uuid4().hex
+    submitted = _post_json(
+        f"{base}/prompt",
+        {"prompt": workflow, "client_id": client_id},
+        label="ComfyUI",
+        timeout=60,
+        auth=auth,
+    )
+    if submitted.get("error") or submitted.get("node_errors"):
+        raise ValueError("ComfyUI rechazó el workflow: " + _comfyui_error_message(submitted))
+    prompt_id = str(submitted.get("prompt_id") or "")
+    if not prompt_id:
+        raise ValueError("ComfyUI no devolvió prompt_id.")
+    deadline = time.monotonic() + COMFYUI_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        history = _get_json(
+            f"{base}/history/{quote(prompt_id, safe='')}",
+            label="ComfyUI",
+            timeout=60,
+            auth=auth,
+        )
+        entry = history.get(prompt_id) if isinstance(history, dict) else None
+        if isinstance(entry, dict):
+            status = entry.get("status") if isinstance(entry.get("status"), dict) else {}
+            outputs = entry.get("outputs") if isinstance(entry.get("outputs"), dict) else {}
+            reference = _comfyui_image_reference(outputs)
+            if reference:
+                return _get_image(
+                    f"{base}/view",
+                    label="ComfyUI",
+                    params={
+                        "filename": reference.get("filename") or "",
+                        "subfolder": reference.get("subfolder") or "",
+                        "type": reference.get("type") or "output",
+                    },
+                    auth=auth,
+                )
+            if str(status.get("status_str") or "").lower() == "error":
+                raise ValueError("ComfyUI informó un error durante la generación del panel.")
+            if status.get("completed") is True and not reference:
+                raise ValueError("ComfyUI completó el trabajo sin devolver imágenes.")
+        time.sleep(COMFYUI_POLL_SECONDS)
+    raise ValueError("ComfyUI tardó demasiado en completar el panel.")
 
 
 def _generation_dimensions(target_width: float, target_height: float) -> tuple[int, int]:
@@ -359,7 +672,7 @@ def _compose_page(page: dict, frames: list[dict], panel_images: list[Image.Image
 
 
 def render_page_image(project: dict, page_id: str, *, preferences: dict | None = None, width: int = PAGE_WIDTH, height: int = PAGE_HEIGHT) -> dict:
-    """Generate all panels through A1111/Forge and compose one final PNG."""
+    """Generate all panels through the configured backend and compose one final PNG."""
     prefs = preferences if isinstance(preferences, dict) else load_settings()
     availability = page_render_availability(prefs)
     if not availability["available"]:
@@ -390,19 +703,48 @@ def render_page_image(project: dict, page_id: str, *, preferences: dict | None =
             "La página tiene paneles bloqueados por la regla dura de contenido; no se envía nada al backend. "
             "Revisa los paneles: " + ", ".join(str(value) for value in blocked)
         )
+    backend = availability["backend"]
+    backend_label = availability["backend_label"]
     base_compiled = compile_project(project, interface_id="a1111", preferences=prefs)
     recipe = base_compiled.get("recipe") or {}
     frames = _panel_frames(page, width, height)
-    endpoint, auth = _a1111_endpoint(str(prefs.get("a1111_url") or ""))
+    if backend == "comfyui" and not str(recipe.get("checkpoint") or "").strip():
+        raise ValueError("La receta necesita un checkpoint para renderizar con ComfyUI.")
+    endpoint = auth = base = None
+    if backend == "a1111":
+        endpoint, auth = _a1111_endpoint(str(prefs.get("a1111_url") or ""))
+    elif backend == "comfyui":
+        base, auth = _parse_http_url(str(prefs.get("comfyui_url") or ""))
+    elif backend == "swarmui":
+        base, auth = _parse_http_url(str(prefs.get("swarmui_url") or ""))
+    else:
+        raise ValueError("Backend de render no soportado.")
     panel_images: list[Image.Image] = []
     warnings: list[str] = []
+    if backend == "comfyui":
+        warnings.append(
+            "ComfyUI: cada panel usa la plantilla estándar y omite ControlNet y las extensiones del operador."
+        )
+    elif backend == "swarmui":
+        warnings.append(
+            "SwarmUI: se envían prompt, negativo y parámetros de receta compatibles con GenerateText2Image; "
+            "LoRA/embeddings dependen del prompt y ControlNet/ADetailer/upscaler no se mapean."
+        )
     for frame in frames:
         panel = frame["panel"]
         if not str((panel.get("compiled") or {}).get("positive") or "").strip():
             warnings.append(f"Panel {frame['index']} sin prompt positivo; se generó con prompt vacío.")
-        payload = _a1111_payload(panel, recipe, frame["gen_w"], frame["gen_h"])
         try:
-            panel_image = _call_a1111(endpoint, auth, payload)
+            if backend == "a1111":
+                panel_image = _call_a1111(
+                    endpoint,
+                    auth,
+                    _a1111_payload(panel, recipe, frame["gen_w"], frame["gen_h"]),
+                )
+            elif backend == "comfyui":
+                panel_image = _call_comfyui(base, auth, project, panel, recipe, frame["gen_w"], frame["gen_h"])
+            else:
+                panel_image = _call_swarmui(base, auth, panel, recipe, frame["gen_w"], frame["gen_h"])
         except ValueError as exc:
             raise ValueError(f"Panel {frame['index']}: {exc}") from exc
         panel_images.append(panel_image)
@@ -422,8 +764,8 @@ def render_page_image(project: dict, page_id: str, *, preferences: dict | None =
         "page_id": page_id,
         "page_index": page_index,
         "page_title": str(page.get("title") or ""),
-        "backend": "a1111",
-        "backend_label": "A1111/Forge WebUI API",
+        "backend": backend,
+        "backend_label": backend_label,
         "generated_at": generated_at,
         "width": int(width),
         "height": int(height),

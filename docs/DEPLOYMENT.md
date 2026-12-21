@@ -47,9 +47,9 @@ docker compose up --build
 ```
 
 El `Dockerfile` inicia Gunicorn con `--timeout 3600` para permitir el **render síncrono de una página**
-con backend A1111/Forge (varios paneles, cada uno con su propia petición). Esa espera puede ser de minutos;
-el worker web queda ocupado mientras renderiza. Para páginas muy grandes o uso concurrente, aumenta el
-timeout y/o espera a que el render termine antes de lanzar otro.
+con un backend externo A1111/Forge, ComfyUI o SwarmUI (varios paneles, cada uno con su propia petición).
+Esa espera puede ser de minutos; el worker web queda ocupado mientras renderiza. Para páginas muy grandes
+o uso concurrente, aumenta el timeout y/o espera a que el render termine antes de lanzar otro.
 
 Humo automático con Docker (requiere Docker Engine y `curl`):
 
@@ -409,7 +409,7 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
       autenticación si es accesible desde Internet.
 - [ ] Cola: `STUDIO_QUEUE_MODE=worker` + `studio_queue_worker` (o `docker compose`).
 - [ ] `bash scripts/docker_smoke.sh` en un host/CI con Docker o la ejecución verde del workflow de GitHub Actions.
-- [ ] Render de páginas (opcional): en **Ajustes → Ejecución de páginas** elige **A1111/Forge WebUI API** y la URL base del backend (iniciado con `--api`; auth básica vía `http://usuario:clave@host:puerto/`); en **Proyecto → Páginas**, pulsa **Renderizar página** con un proyecto de prueba. Se enviarán solo los prompts compilados de los paneles al backend configurado; comprueba la imagen final, la descarga y que el proyecto NSFW respete la puerta. En este equipo se validó con un A1111 simulado y el navegador; **falta validar contra A1111/Forge real**. Si usas Gunicorn, `--timeout 3600` como en el Dockerfile.
+- [ ] Render de páginas (opcional): en **Ajustes → Ejecución de páginas** elige **A1111/Forge WebUI API**, **ComfyUI API** o **SwarmUI API** y configura la URL base correspondiente (A1111/Forge con `--api`; ComfyUI con su API en `/prompt`; SwarmUI usa la URL y `swarm_token` de los ajustes generales; auth básica vía `http://usuario:clave@host:puerto/`). En **Proyecto → Páginas**, pulsa **Renderizar página** con un proyecto de prueba. Se enviarán solo los prompts compilados de los paneles al backend configurado; comprueba la imagen final, la descarga y que el proyecto NSFW respete la puerta. En este equipo se validó con un A1111 simulado y el navegador, y con ComfyUI/SwarmUI simulados en tests unitarios; **falta validar contra instalaciones reales**. Si usas Gunicorn, `--timeout 3600` como en el Dockerfile.
 - [ ] Diagnóstico semántico: si se usa, endpoint/modelo/clave de visión configurados (la imagen solo se envía con la casilla marcada).
 - [ ] Límite de descarga (`max_download_mb`) acorde al disco si aplica.
 - [ ] Motor de descarga del Hub (`download_engine`) acorde al host; si se usan aria2c/wget/gdown,
@@ -443,14 +443,17 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
   Actions).
 - Envío automático a SwarmUI: implementado contra la API oficial (`GetNewSession` + `ListT2IParams` +
   `AddNewPreset`) y cubierto con pruebas simuladas; falta probarlo contra una instancia SwarmUI real.
-- **Render de páginas**: implementado y cubierto por pruebas unitarias y un flujo real de navegador contra
-  un servidor HTTP A1111 simulado (paneles compuestos, overlay de diálogo/cartela, descarga y candidato sin
-  guardar); **no se validó contra una instalación real de A1111/Forge en este equipo**. Es síncrono por
-  página y usa la API `/sdapi/v1/txt2img`; quedan más backends de render y la ejecución en segundo plano si se
-  necesita uso concurrente. El render se guarda en `data/page_renders/` y no se añade automáticamente al ZIP.
-- **Prompting regional**: los adaptadores actuales (Regional Prompter Mask/Matrix, Forge Couple Advanced/Mask,
-  ComfyUI regional/regional_mask y SwarmUI `<region:...>`) están cubiertos por pruebas de exportación; **validar
-  Forge Couple y la sintaxis SwarmUI contra instalaciones reales**, y añadir más backends regionales, siguen pendientes.
+- **Render de páginas**: implementado para **A1111/Forge**, **ComfyUI** y **SwarmUI** y cubierto por
+  pruebas unitarias simuladas de los tres; el flujo real de navegador se probó contra un A1111 simulado
+  (paneles compuestos, overlay de diálogo/cartela, descarga y candidato sin guardar). **No se validó contra
+  instalaciones reales de A1111/Forge, ComfyUI ni SwarmUI en este equipo**. Es síncrono por página y usa
+  `/sdapi/v1/txt2img`, `/prompt`+`/history`+`/view` o `GenerateText2Image` según el backend; queda la ejecución
+  en segundo plano si se necesita uso concurrente. El render se guarda en `data/page_renders/` y no se añade
+  automáticamente al ZIP.
+- **Prompting regional**: los adaptadores expuestos en Receta son Regional Prompter Mask y Matrix, Forge Couple
+  Advanced/Mask, SwarmUI `<region:...>` y Latent Couple extension; además ComfyUI tiene plantillas nativas
+  regional/regional_mask. Están cubiertos por pruebas de exportación; **validar Forge Couple, SwarmUI y Latent
+  Couple contra instalaciones reales** sigue pendiente.
 - Nodos de terceros de ComfyUI: existe el hook de extensiones del operador con ejemplo ADetailer/Impact
   Pack actualizado al contrato upstream de Impact Pack V9.6.1/Impact Subpack (`UltralyticsDetectorProvider`,
   `SAMLoader`, `FaceDetailer` con `wildcard`) y cubierto por un test de contrato; **no se ha ejecutado
