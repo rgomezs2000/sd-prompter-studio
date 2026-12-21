@@ -311,10 +311,11 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
   torch/timm/safetensors/onnx solo al preparar archivos; el worker final solo usa onnxruntime + numpy.
 - **Aceleración NPU**: instala **un solo** wheel de ONNX Runtime con proveedor NPU: `onnxruntime-qnn`
   (Qualcomm, HTP/NPU), `onnxruntime-openvino` (Intel; requiere instalar OpenVINO Runtime y cargar
-  `setupvars.bat/sh`; el worker usa `device_type=NPU`; el plugin `onnxruntime-ep-openvino` no está
+  `Setupvars.bat/sh`; el worker usa `device_type=NPU`; el plugin `onnxruntime-ep-openvino` no está
   integrado), `onnxruntime-vitisai`/Ryzen AI (AMD; según el SDK de AMD) o `onnxruntime` en macOS arm64
-  (CoreML/ANE; el worker usa `CPUAndNeuralEngine`). CANN/RKNPU dependen de wheels vendor. Elige
-  `Configuración → dispositivo = NPU`; `create_onnx_session` reintenta CPU si la sesión NPU falla. Comprueba
+  (CoreML/ANE; el worker usa `CPUAndNeuralEngine`). La ruta NPU aplica a los workers ONNX (tagger, profundidad/
+  pose ONNX y anatomía); la ruta MediaPipe de manos no usa el dispositivo NPU. CANN/RKNPU dependen de wheels
+  vendor. Elige `Configuración → dispositivo = NPU`; `create_onnx_session` reintenta CPU si la sesión NPU falla. Comprueba
   `studio_doctor --json → npu` (hardware y proveedores reales de onnxruntime) y `studio_smoke` →
   `npu_optional`. En este equipo no hay NPU; no se ha validado inferencia NPU real. Prueba real del fallback:
   con `onnxruntime-openvino` 1.24.1 en un target temporal sin OpenVINO Runtime, el wheel listó
