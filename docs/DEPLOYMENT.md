@@ -452,8 +452,11 @@ Instala con `-Extras`/`--extras` tras descomentar lo necesario en `requirements-
   ComfyUI regional/regional_mask y SwarmUI `<region:...>`) están cubiertos por pruebas de exportación; **validar
   Forge Couple y la sintaxis SwarmUI contra instalaciones reales**, y añadir más backends regionales, siguen pendientes.
 - Nodos de terceros de ComfyUI: existe el hook de extensiones del operador con ejemplo ADetailer/Impact
-  Pack, pero no se ha verificado contra una instalación real de Impact Pack; la plantilla regional usa
-  `ConditioningSetArea`/`ConditioningCombine` nativos.
+  Pack actualizado al contrato upstream de Impact Pack V9.6.1/Impact Subpack (`UltralyticsDetectorProvider`,
+  `SAMLoader`, `FaceDetailer` con `wildcard`) y cubierto por un test de contrato; **no se ha ejecutado
+  contra una instalación real de ComfyUI/Impact Pack**. Las plantillas nativas incluyen `img2img_hires`,
+  `inpaint_hires`, `regional_hires` y `regional_mask_hires`, además de las bases; conviene revisar cada
+  workflow contra la versión real de ComfyUI.
 - Proveedores sin API pública de descarga (MEGA, TeraBox, SeaArt, PixAI, Tensor.Art, Patreon):
   se mantienen como enlace autorizado/archivo local; Discord y X resuelven enlaces autorizados por API y Gumroad productos propios con su API. La cola admite aria2c/wget/gdown para URLs públicas directas y Drive público,
   pero no convierte en descargables sin autorización los enlaces con login, cifrado o paywall.

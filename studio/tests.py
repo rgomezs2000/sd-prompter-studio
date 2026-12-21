@@ -2386,6 +2386,99 @@ class ComfyTemplateAndFeaturesTests(StudioTestBase):
         self.assertIn("comfy/features.json", files)
         self.assertIn(b"LatentUpscaleBy", files["comfy/workflow.json"])
 
+    def test_hires_combination_templates_chain_native_pipelines(self):
+        from .services.comfy import build_comfyui_workflow, comfyui_export_files
+
+        img2img = self._project(template="img2img_hires")
+        img2img["recipe"].update({"init_image": "init.png", "denoise": 0.55})
+        built = build_comfyui_workflow(img2img, compile_project(img2img), resolve_recipe(img2img))
+        types = [node["type"] for node in built["workflow"]["nodes"]]
+        self.assertEqual(types.count("KSampler"), 2)
+        self.assertIn("LatentUpscaleBy", types)
+        self.assertIn("VAEEncode", types)
+        self.assertEqual(built["template"], "img2img_hires")
+        self.assertEqual(built["base_template"], "img2img")
+        self.assertTrue(built["hires_stage"])
+        api = built["api"]
+        self.assertEqual(api["3"]["inputs"]["latent_image"], ["33", 0])
+        self.assertEqual(api["3"]["inputs"]["denoise"], 0.55)
+        self.assertEqual(api["30"]["inputs"]["samples"], ["3", 0])
+        self.assertEqual(api["31"]["inputs"]["latent_image"], ["30", 0])
+        self.assertEqual(api["8"]["inputs"]["samples"], ["31", 0])
+        self.assertTrue(any("Etapa hires" in note for note in built["notes"]))
+        features_file = json.loads(comfyui_export_files(img2img, compile_project(img2img), resolve_recipe(img2img))["comfy/features.json"])
+        self.assertEqual(features_file["template"], "img2img_hires")
+        self.assertEqual(features_file["base_template"], "img2img")
+        self.assertTrue(features_file["hires_stage"])
+        self.assertEqual(features_file["workflow_version"], 0.4)
+
+        inpaint = self._project(template="inpaint_hires")
+        inpaint["recipe"].update({"init_image": "init.png", "init_mask": "mask.png", "mask_grow": 7, "denoise": 0.8})
+        built_inpaint = build_comfyui_workflow(inpaint, compile_project(inpaint), resolve_recipe(inpaint))
+        inpaint_types = [node["type"] for node in built_inpaint["workflow"]["nodes"]]
+        self.assertEqual(inpaint_types.count("KSampler"), 2)
+        self.assertIn("VAEEncodeForInpaint", inpaint_types)
+        self.assertIn("LoadImageMask", inpaint_types)
+        self.assertEqual(built_inpaint["base_template"], "inpaint")
+        self.assertEqual(built_inpaint["api"]["3"]["inputs"]["latent_image"], ["33", 0])
+        self.assertEqual(built_inpaint["api"]["3"]["inputs"]["denoise"], 0.8)
+        self.assertEqual(built_inpaint["api"]["8"]["inputs"]["samples"], ["31", 0])
+
+        def with_regions(project):
+            project["characters"] = []
+            project["regions"] = [
+                {"id": "r1", "name": "Hero", "x": 0.0, "y": 0.0, "width": 0.5, "height": 1.0, "prompt": "1girl, smile", "weight": 1.0},
+                {"id": "r2", "name": "Background", "x": 0.5, "y": 0.0, "width": 0.5, "height": 1.0, "prompt": "forest background", "weight": 1.0},
+            ]
+            return project
+
+        regional = with_regions(self._project(template="regional_hires"))
+        built_regional = build_comfyui_workflow(regional, compile_project(regional), resolve_recipe(regional))
+        regional_types = [node["type"] for node in built_regional["workflow"]["nodes"]]
+        self.assertEqual(regional_types.count("KSampler"), 2)
+        self.assertEqual(regional_types.count("ConditioningSetArea"), 2)
+        self.assertEqual(built_regional["base_template"], "regional")
+        self.assertTrue(built_regional["hires_stage"])
+        self.assertEqual(built_regional["api"]["8"]["inputs"]["samples"], ["31", 0])
+
+        regional_mask = with_regions(self._project(template="regional_mask_hires"))
+        built_mask = build_comfyui_workflow(regional_mask, compile_project(regional_mask), resolve_recipe(regional_mask))
+        mask_types = [node["type"] for node in built_mask["workflow"]["nodes"]]
+        self.assertEqual(mask_types.count("KSampler"), 2)
+        self.assertEqual(mask_types.count("SolidMask"), 4)
+        self.assertEqual(mask_types.count("ConditioningSetMask"), 2)
+        self.assertEqual(built_mask["base_template"], "regional_mask")
+        self.assertEqual(built_mask["api"]["8"]["inputs"]["samples"], ["31", 0])
+
+        no_regions = self._project(template="regional_hires")
+        built_fallback = build_comfyui_workflow(no_regions, compile_project(no_regions), resolve_recipe(no_regions))
+        self.assertEqual(built_fallback["template"], "hires")
+        self.assertEqual(built_fallback["base_template"], "standard")
+        self.assertEqual([node["type"] for node in built_fallback["workflow"]["nodes"]].count("KSampler"), 2)
+        self.assertIn("sin regiones", "\n".join(built_fallback["notes"]))
+
+    def test_adetailer_example_matches_extended_contract(self):
+        example = json.loads(Path("docs/comfy_extensions_adetailer.example.json").read_text(encoding="utf-8"))
+        extension = example["extensions"][0]
+        self.assertIn("Impact-Subpack", extension["requires"])
+        self.assertEqual(extension["upstream_contract"]["impact_pack"], "9.6.1")
+        nodes = extension["nodes"]
+        self.assertEqual(nodes["90"]["class_type"], "UltralyticsDetectorProvider")
+        self.assertEqual(nodes["91"]["class_type"], "SAMLoader")
+        self.assertEqual(nodes["91"]["inputs"]["device_mode"], "AUTO")
+        face = nodes["92"]["inputs"]
+        required = {
+            "image", "model", "clip", "vae", "guide_size", "guide_size_for", "max_size", "seed", "steps", "cfg",
+            "sampler_name", "scheduler", "positive", "negative", "denoise", "feather", "noise_mask", "force_inpaint",
+            "bbox_threshold", "bbox_dilation", "bbox_crop_factor", "sam_detection_hint", "sam_dilation", "sam_threshold",
+            "sam_bbox_expansion", "sam_mask_hint_threshold", "sam_mask_hint_use_negative", "drop_size", "bbox_detector",
+            "wildcard", "cycle",
+        }
+        self.assertTrue(required.issubset(face.keys()))
+        self.assertEqual(face["image"], "__IMAGE__")
+        self.assertEqual(face["bbox_detector"], ["90", "0"])
+        self.assertEqual(face["sam_model_opt"], ["91", "0"])
+
     def test_features_declare_unsupported_third_party_nodes(self):
         from .services.comfy import build_comfyui_workflow
 
@@ -2419,6 +2512,10 @@ class ComfyTemplateAndFeaturesTests(StudioTestBase):
         self.assertContains(page, "regional_mask")
         self.assertContains(page, "inpaint")
         self.assertContains(page, "upscale")
+        self.assertContains(page, "img2img_hires")
+        self.assertContains(page, "inpaint_hires")
+        self.assertContains(page, "regional_hires")
+        self.assertContains(page, "regional_mask_hires")
         self.assertContains(page, 'id="recipe-regional-backend"')
         self.assertContains(page, 'id="recipe-init-mask"')
         self.assertContains(page, 'id="recipe-mask-grow"')

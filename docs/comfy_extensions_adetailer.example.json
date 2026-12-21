@@ -3,8 +3,14 @@
   "extensions": [
     {
       "name": "adetailer_face",
-      "requires": "ComfyUI-Impact-Pack + modelos de detección/SAM instalados en ComfyUI",
-      "notes": "EJEMPLO para workflow_api.json. Los campos y modelos dependen de la versión de Impact Pack: ajústalos a tu instalación. Copia este archivo a data/config/comfy_extensions.json y activa 'Aplicar extensiones ComfyUI' en Configuración. El placeholder __IMAGE__ recibe la imagen decodificada (nodo 8) y la salida pasa al nodo SaveImage.",
+      "requires": "ComfyUI-Impact-Pack 9.6.x + ComfyUI-Impact-Subpack (UltralyticsDetectorProvider desde Impact Pack V8.0) + modelos YOLO/SAM instalados en ComfyUI",
+      "upstream_contract": {
+        "impact_pack": "9.6.1",
+        "impact_subpack": "UltralyticsDetectorProvider",
+        "checked": "2026-12-21",
+        "scope": "Nombres de nodo y campos requeridos comprobados contra las definiciones upstream; no se ejecutó en una instalación real de ComfyUI/Impact Pack en este equipo."
+      },
+      "notes": "EJEMPLO para workflow_api.json. Los campos y modelos dependen de la versión de Impact Pack: ajústalos a tu instalación. Copia este archivo a data/config/comfy_extensions.json y activa 'Aplicar extensiones ComfyUI' en Configuración. El placeholder __IMAGE__ recibe la imagen decodificada (nodo 8) y la salida pasa al nodo SaveImage. FaceDetailer incluye 'wildcard' y SAMLoader 'device_mode' según el contrato upstream V9.6.1; si usas una versión anterior, retira los campos que no existan.",
       "nodes": {
         "90": {
           "class_type": "UltralyticsDetectorProvider",
@@ -12,7 +18,7 @@
         },
         "91": {
           "class_type": "SAMLoader",
-          "inputs": {"model_name": "sam_vit_b_01ec64.pth"}
+          "inputs": {"model_name": "sam_vit_b_01ec64.pth", "device_mode": "AUTO"}
         },
         "92": {
           "class_type": "FaceDetailer",
@@ -25,6 +31,7 @@
             "negative": ["7", "0"],
             "bbox_detector": ["90", "0"],
             "sam_model_opt": ["91", "0"],
+            "wildcard": "",
             "guide_size": 512,
             "guide_size_for": true,
             "max_size": 1024,

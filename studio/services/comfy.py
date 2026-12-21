@@ -9,11 +9,16 @@ prompt text because they become nodes.  Optional native additions:
 * ControlNet when the recipe declares a model (LoadImage is left empty for the
   operator to load their control image);
 * ``workflow_template="hires"``: built-in ``LatentUpscaleBy`` (x1.5) plus a
-  second KSampler (denoise 0.45) before VAE decode.
+  second KSampler (denoise 0.45) before VAE decode;
+* ``img2img`` and ``inpaint`` pipelines, native regional conditioning, native
+  regional masks and image upscale;
+* ``img2img_hires``, ``inpaint_hires``, ``regional_hires`` and
+  ``regional_mask_hires`` combine those pipelines with the native hires stage.
 
-Third-party custom nodes are **not fabricated**: ADetailer, regional prompts,
-upscaler models and pages are reported honestly in ``notes`` and in the
-feature matrix (``comfyui_feature_matrix``), with the requirement they need.
+Third-party custom nodes are **not fabricated**: ADetailer, model upscalers and
+pages are reported honestly in ``notes`` and in the feature matrix
+(``comfyui_feature_matrix``), with the requirement they need.  Operator
+extensions can add API-format nodes through the opt-in hook.
 """
 
 from __future__ import annotations
@@ -23,7 +28,25 @@ import re
 from pathlib import Path
 
 LORA_TOKEN_RE = re.compile(r"<lora:[^>]+>", re.IGNORECASE)
-WORKFLOW_TEMPLATES = {"standard", "hires", "regional", "regional_mask", "img2img", "inpaint", "upscale"}
+WORKFLOW_TEMPLATES = {
+    "standard",
+    "hires",
+    "regional",
+    "regional_mask",
+    "img2img",
+    "inpaint",
+    "upscale",
+    "img2img_hires",
+    "inpaint_hires",
+    "regional_hires",
+    "regional_mask_hires",
+}
+COMBO_TEMPLATES = {
+    "img2img_hires": "img2img",
+    "inpaint_hires": "inpaint",
+    "regional_hires": "regional",
+    "regional_mask_hires": "regional_mask",
+}
 HIRES_SCALE = 1.5
 HIRES_DENOISE = 0.45
 
@@ -60,15 +83,15 @@ def comfyui_feature_matrix(project: dict | None = None, recipe: dict | None = No
         {"feature": "embeddings", "supported": True, "notes": "Se insertan como texto; el web UI debe tener el embedding instalado."},
         {"feature": "sampler", "supported": True, "notes": "KSampler con steps/CFG/semilla/sampler de la receta."},
         {"feature": "controlnet", "supported": True, "optional": True, "notes": "Se genera si la receta declara un modelo; el nodo LoadImage queda vacío para que cargues tu imagen de control."},
-        {"feature": "hires_upscale", "supported": True, "optional": True, "notes": "Plantilla hires: LatentUpscaleBy ×1.5 (bilinear) + segundo KSampler (denoise 0.45)."},
+        {"feature": "hires_upscale", "supported": True, "optional": True, "notes": "Plantillas hires y *_hires: LatentUpscaleBy ×1.5 (bilinear) + segundo KSampler (denoise 0.45); también combina img2img, inpaint y regional/regional_mask con esa etapa."},
         {"feature": "img2img", "supported": True, "optional": True, "notes": "Plantilla img2img: LoadImage (init_image) + VAEEncode + KSampler con denoise configurable."},
         {"feature": "inpaint", "supported": True, "optional": True, "notes": "Plantilla inpaint: LoadImage + LoadImageMask (init_mask o canal alfa) + VAEEncodeForInpaint + KSampler (denoise 1.0 por defecto)."},
         {"feature": "image_upscale", "supported": True, "optional": True, "notes": "Plantilla upscale: LoadImage + ImageScaleBy (upscale_factor) + VAEEncode + KSampler de bajo denoise (0.3 por defecto); no es un upscaler de modelo."},
-        {"feature": "adetailer", "supported": False, "requires": "ComfyUI-Impact-Pack u otro pack de detalle facial", "notes": "El campo adetailer queda en recipe.json; no se generan nodos de terceros."},
+        {"feature": "adetailer", "supported": False, "requires": "ComfyUI-Impact-Pack 9.6.x + ComfyUI-Impact-Subpack (UltralyticsDetectorProvider)", "notes": "El campo adetailer queda en recipe.json; no se generan nodos de terceros. El ejemplo de hook se alineó con el contrato upstream de Impact Pack V9.6.1/Subpack, pero no se ejecutó en una instalación real en este equipo."},
         {"feature": "regional_prompts", "supported": True, "optional": True, "notes": "Plantilla regional: una caja ConditioningSetArea por región combinada con ConditioningCombine (nodos nativos; aproximación por rectángulos)."},
         {"feature": "regional_masks", "supported": True, "optional": True, "notes": "Plantilla regional_mask: máscara blanca por caja con SolidMask + MaskComposite y ConditioningSetMask nativos por región (rectángulos); negativo global."},
         {"feature": "upscaler_models", "supported": False, "requires": "nodos de upscale (Ultimate SD Upscale, ESRGAN…)", "notes": "El campo upscaler queda en recipe.json; la plantilla hires usa LatentUpscaleBy nativo."},
-        {"feature": "pages", "supported": False, "notes": "La ejecución/render de páginas no está integrada."},
+        {"feature": "pages", "supported": False, "notes": "La ejecución/render de páginas no se integra en el workflow de ComfyUI; se ejecuta aparte con un backend externo A1111/Forge configurado en Ajustes."},
         {"feature": "custom_extensions", "supported": True, "optional": True, "notes": "Hook de nodos de terceros (p. ej. ADetailer/Impact Pack) vía data/config/comfy_extensions.json cuando comfy_extensions_enabled=true; se aplica solo a workflow_api.json."},
     ]
 
@@ -211,37 +234,43 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
     checkpoint = str(recipe.get("checkpoint") or "")
     notes = [
         "Workflow generado por SD Prompter Studio (adaptador experimental); no se ejecuta aquí.",
-        "Nodos de terceros (ADetailer, regional, upscaler de modelos) no se generan; consulta comfy/features.json y estas notas.",
+        "Los nodos nativos de ControlNet, hires, img2img, inpaint, upscale y regiones sí se generan; ADetailer y upscalers de modelo requieren nodos de terceros o el hook de extensiones del operador.",
     ]
     template = str(recipe.get("workflow_template") or "standard").strip().lower()
     if template not in WORKFLOW_TEMPLATES:
         notes.append(f"Plantilla de workflow desconocida '{template}'; se usa 'standard'.")
         template = "standard"
-    if template in {"regional", "regional_mask"} and not project.get("regions"):
-        notes.append("Plantilla regional sin regiones: se usa el workflow estándar.")
-        template = "standard"
-    if template == "hires":
+    add_hires = template == "hires" or template in COMBO_TEMPLATES
+    base_template = COMBO_TEMPLATES.get(template, template if template in {"img2img", "inpaint", "upscale", "regional", "regional_mask"} else "standard")
+    if base_template in {"regional", "regional_mask"} and not project.get("regions"):
         notes.append(
-            f"Plantilla hires: LatentUpscaleBy ×{HIRES_SCALE} (bilinear) + segundo KSampler con denoise "
+            "Plantilla regional sin regiones: se usa el workflow " + ("hires" if add_hires else "estándar") + "."
+        )
+        base_template = "standard"
+        template = "hires" if add_hires else "standard"
+    if add_hires:
+        hires_note_prefix = "Plantilla hires" if template == "hires" else f"Etapa hires de la plantilla {template}"
+        notes.append(
+            f"{hires_note_prefix}: LatentUpscaleBy ×{HIRES_SCALE} (bilinear) + segundo KSampler con denoise "
             f"{HIRES_DENOISE}; ajusta scale_by/denoise a tu modelo."
         )
-    if template == "img2img":
+    if base_template == "img2img":
         notes.append(
             "Plantilla img2img: LoadImage 32 (imagen inicial) → VAEEncode → KSampler con denoise de la receta "
             "(por defecto 0.6); carga tu imagen en el nodo LoadImage."
         )
-    if template == "inpaint":
+    if base_template == "inpaint":
         notes.append(
             "Plantilla inpaint: LoadImage 32 (init_image) + LoadImageMask 34 (init_mask o canal alfa) → "
             "VAEEncodeForInpaint con grow_mask_by de la receta (por defecto 6) → KSampler (denoise 1.0 por defecto, "
             "ajustable en la receta)."
         )
-    if template == "upscale":
+    if base_template == "upscale":
         notes.append(
             "Plantilla upscale: LoadImage 32 → ImageScaleBy (upscale_factor, por defecto 2.0) → VAEEncode → "
             "KSampler con denoise bajo (0.3 por defecto); es un reescalado de imagen + img2img, no un upscaler de modelo."
         )
-    if template == "regional_mask":
+    if base_template == "regional_mask":
         notes.append(
             "Plantilla regional_mask: por cada región se construye una máscara blanca con SolidMask + MaskComposite y "
             "se aplica con ConditioningSetMask (nodos nativos); el negativo por región no se aplica (solo el negativo global)."
@@ -256,7 +285,7 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
         )
     upscaler = str(recipe.get("upscaler") or "").strip()
     if upscaler:
-        if template == "hires":
+        if add_hires:
             notes.append(
                 f"Upscaler de la receta ('{upscaler}'): la plantilla hires usa el upscale latente nativo "
                 "LatentUpscaleBy, no ese modelo; añade un nodo de upscale si quieres usarlo."
@@ -267,13 +296,13 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
                 "para el upscale latente nativo o añade tu nodo."
             )
     if project.get("regions"):
-        if template == "regional":
+        if base_template == "regional":
             notes.append(
                 "Plantilla regional: una caja ConditioningSetArea por región combinada con ConditioningCombine "
                 "(nodos nativos de ComfyUI). Aproximación por rectángulos: las regiones pueden solaparse y el "
                 "negativo por región no se aplica (solo el negativo global)."
             )
-        elif template == "regional_mask":
+        elif base_template == "regional_mask":
             notes.append(
                 "Plantilla regional con máscaras: una máscara por caja construida desde las regiones; "
                 "las regiones pueden solaparse y el negativo por región no se aplica."
@@ -284,7 +313,7 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
                 "(ConditioningSetArea) o regional_mask, o el archivo regional exportado; este workflow no las conecta."
             )
     if project.get("pages"):
-        notes.append("Páginas: no se ejecutan ni se convierten en nodos en esta versión.")
+        notes.append("Páginas: no se ejecutan ni se convierten en nodos de ComfyUI; el render final de páginas se hace aparte con el backend A1111/Forge.")
 
     nodes: list[dict] = []
     links: list[list] = []
@@ -375,14 +404,15 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
 
     # Optional regional templates: ConditioningSetArea rectangles or native
     # mask-based conditioning (SolidMask + MaskComposite + ConditioningSetMask).
-    if template in {"regional", "regional_mask"}:
+    if base_template in {"regional", "regional_mask"}:
         regions = _comfy_region_entries(project, width, height)
         if not regions:
             notes.append("Plantilla regional sin regiones: se usa el workflow estándar.")
-            template = "standard"
+            base_template = "standard"
+            template = "hires" if add_hires else "standard"
         else:
             for index, region in enumerate(regions):
-                mask_based = template == "regional_mask"
+                mask_based = base_template == "regional_mask"
                 if mask_based:
                     encode_id = 40 + index * 6
                     base_mask_id = encode_id + 1
@@ -494,7 +524,7 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
                 positive_ref = [combine_id, 0]
 
     # 5: latent (txt2img) or init-image pipelines; 3: sampler.
-    if template == "img2img":
+    if base_template == "img2img":
         init_image = str(recipe.get("init_image") or "")
         nodes.append(_node(32, "LoadImage", {"image": init_image}, title="Imagen inicial (configúrala)"))
         nodes.append(_node(33, "VAEEncode", {"pixels": [32, 0], "vae": [4, 2]}, title="VAE Encode"))
@@ -507,7 +537,7 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
             denoise = max(0.02, min(1.0, float(recipe.get("denoise") if recipe.get("denoise") not in (None, "") else 0.6)))
         except (TypeError, ValueError):
             denoise = 0.6
-    elif template == "inpaint":
+    elif base_template == "inpaint":
         init_image = str(recipe.get("init_image") or "")
         init_mask = str(recipe.get("init_mask") or "")
         nodes.append(_node(32, "LoadImage", {"image": init_image}, title="Imagen inicial (configúrala)"))
@@ -547,7 +577,7 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
                 "Inpaint sin init_mask: la máscara se toma del canal alfa de init_image; usa una imagen con transparencia "
                 "o configura init_mask en la receta."
             )
-    elif template == "upscale":
+    elif base_template == "upscale":
         init_image = str(recipe.get("init_image") or "")
         try:
             upscale_factor = max(
@@ -609,9 +639,9 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
     links.append(_link(next_link, latent_ref[0], latent_ref[1], 3, 3, "LATENT"))
     next_link += 1
 
-    # Optional hires template: native LatentUpscaleBy + second KSampler.
+    # Optional hires stage: native LatentUpscaleBy + second KSampler.
     decode_source: list = [3, 0]
-    if template == "hires":
+    if add_hires:
         nodes.append(
             _node(
                 30,
@@ -720,6 +750,8 @@ def build_comfyui_workflow(project: dict, prompt: dict, recipe: dict) -> dict:
         "api": api,
         "notes": notes,
         "template": template,
+        "base_template": base_template,
+        "hires_stage": add_hires,
         "features": features,
         "extensions": applied_extensions,
     }
@@ -746,6 +778,9 @@ def comfyui_export_files(project: dict, prompt: dict, recipe: dict) -> dict[str,
             json.dumps(
                 {
                     "template": built["template"],
+                    "base_template": built.get("base_template"),
+                    "hires_stage": bool(built.get("hires_stage")),
+                    "workflow_version": built["workflow"].get("version"),
                     "features": built["features"],
                     "extensions": built.get("extensions") or [],
                     "notes": built["notes"],
