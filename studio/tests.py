@@ -2648,6 +2648,7 @@ class LauncherAndUpdateTests(StudioTestBase):
             self.assertIn("Instalador", code_sources)
             self.assertIn("Actualizar", code_sources)
             self.assertNotIn("gradio", code_sources.lower())
+            self.assertNotIn("<details", code_sources)
             if name in {"colab", "kaggle"}:
                 self.assertNotIn("getpass", code_sources)
                 self.assertIn("COMPONENT_URLS", code_sources)
@@ -2747,6 +2748,7 @@ class ConsoleUISetupTests(StudioTestBase):
         markup = ui.panel_html()
         self.assertIn("Celda", markup)
         self.assertIn("Consola", markup)
+        self.assertNotIn("<details", markup)
         self.assertIn("Avisos: 1", markup)
         self.assertIn("25%", markup)
         self.assertIn("&lt;b&gt;", markup)

@@ -369,10 +369,10 @@ class ConsoleUI:
   </div>
   {issue_block}
   {finished_note}
-  <details open style="margin-top:8px;">
-    <summary style="cursor:pointer;font-size:12px;opacity:.8;">Consola</summary>
+  <div style="margin-top:8px;">
+    <div style="font-size:12px;opacity:.8;font-weight:600;">Consola</div>
     <pre style="margin:6px 0 0;padding:8px;max-height:280px;overflow:auto;white-space:pre-wrap;font-size:12px;line-height:1.35;background:rgba(128,128,128,.12);border-radius:6px;">{console_html}</pre>
-  </details>
+  </div>
 </div>
 """.strip()
 
