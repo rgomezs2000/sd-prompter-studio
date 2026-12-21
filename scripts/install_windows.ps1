@@ -31,19 +31,13 @@ if (-not (Test-Path $VenvPython)) {
 
 if (-not $SkipDeps) {
     Write-Host "Instalando dependencias (CPU) en .venv..."
-    & $VenvPython -m pip install --upgrade pip
-    & $VenvPython -m pip install -r requirements.txt
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    if ($Extras -or $env:STUDIO_EXTRAS -eq "1") {
-        Write-Host "Instalando dependencias adicionales (requirements-extra.txt)..."
-        & $VenvPython -m pip install -r requirements-extra.txt
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    }
 }
-
-& $VenvPython manage.py check
+$Runner = Join-Path $Root "scripts\setup_runner.py"
+$RunnerArgs = @($Runner, "install", "--no-upgrade-pip")
+if ($SkipDeps) { $RunnerArgs += "--skip-deps" }
+if ($Extras -or $env:STUDIO_EXTRAS -eq "1") { $RunnerArgs += "--extras" }
+& $VenvPython @RunnerArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& $VenvPython manage.py studio_doctor
 Write-Host ""
 Write-Host "Instalación completa. Para arrancar:"
 Write-Host "  .\scripts\start_windows.ps1   (o doble clic en start-sd-prompter.bat)"

@@ -11,15 +11,13 @@ fi
 PYTHON=".venv/bin/python"
 
 if [ "${STUDIO_SKIP_INSTALL:-0}" != "1" ]; then
-  echo "Instalando dependencias..."
-  "$PYTHON" -m pip install -r requirements.txt
-  if [ "${STUDIO_EXTRAS:-0}" = "1" ]; then
-    "$PYTHON" -m pip install -r requirements-extra.txt
-  fi
+  echo "Instalando/verificando dependencias..."
+  RUNNER_ARGS=(install --no-upgrade-pip)
+  if [ "${STUDIO_EXTRAS:-0}" = "1" ]; then RUNNER_ARGS+=(--extras); fi
+else
+  RUNNER_ARGS=(verify)
 fi
-
-"$PYTHON" manage.py check
-"$PYTHON" manage.py studio_doctor
+"$PYTHON" scripts/setup_runner.py "${RUNNER_ARGS[@]}"
 
 BIND="${STUDIO_BIND:-127.0.0.1}"
 PORT="${STUDIO_PORT:-8000}"

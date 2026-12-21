@@ -14,19 +14,16 @@ if (-not (Test-Path $Python)) {
     python -m venv .venv
 }
 
+$Runner = Join-Path $Root "scripts\setup_runner.py"
 if ($env:STUDIO_SKIP_INSTALL -ne "1") {
-    Write-Host "Instalando dependencias..."
-    & $Python -m pip install -r requirements.txt
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    if ($env:STUDIO_EXTRAS -eq "1") {
-        & $Python -m pip install -r requirements-extra.txt
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    }
+    Write-Host "Instalando/verificando dependencias..."
+    $RunnerArgs = @($Runner, "install", "--no-upgrade-pip")
+    if ($env:STUDIO_EXTRAS -eq "1") { $RunnerArgs += "--extras" }
+} else {
+    $RunnerArgs = @($Runner, "verify")
 }
-
-& $Python manage.py check
+& $Python @RunnerArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& $Python manage.py studio_doctor
 
 if (-not $Bind) {
     if ($env:STUDIO_BIND) { $Bind = $env:STUDIO_BIND } else { $Bind = "127.0.0.1" }

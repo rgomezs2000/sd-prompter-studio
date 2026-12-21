@@ -11,6 +11,8 @@
   default; ``--no-browser``/``STUDIO_OPEN_BROWSER=0`` disable it and
   ``--open-browser`` forces the attempt everywhere (notebooks).
 - The child PID is recorded in ``data/.server.pid`` for the local launcher.
+- The launcher renders the same phased progress/status/console UI used by the
+  installers; the live server log is streamed into that console.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 
+from studio.services.console_ui import ConsoleCommandError, ConsoleUI
 from studio.services.storage import ensure_dirs
 
 
@@ -70,61 +73,87 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         bind = _resolve(options, "bind", "STUDIO_BIND", "127.0.0.1")
         port = int(options.get("port") or os.environ.get("STUDIO_PORT") or 8000)
+        ui = ConsoleUI("Ejecutar SD Prompter Studio", total=2, details=f"{bind}:{port}")
         try:
-            call_command("check")
-        except CommandError as exc:
-            raise CommandError(f"El chequeo de Django falló; no se inicia el servidor.\n{exc}") from exc
+            with ui.phase("Comprobar configuración de Django"):
+                try:
+                    call_command("check")
+                except CommandError as exc:
+                    ui.error(f"El chequeo de Django falló; no se inicia el servidor. {exc}")
+                    ui.finish("No se pudo iniciar por errores de configuración.", state="error")
+                    raise CommandError(f"El chequeo de Django falló; no se inicia el servidor.\n{exc}") from exc
 
-        command = [
-            sys.executable,
-            "manage.py",
-            "studio_serve",
-            "--bind",
-            bind,
-            "--port",
-            str(port),
-            "--tunnel",
-            str(options.get("tunnel") or os.environ.get("STUDIO_TUNNEL") or ""),
-        ]
-        if options.get("no_browser"):
-            command.append("--no-browser")
-        if options.get("open_browser"):
-            command.append("--open-browser")
-        environment = dict(os.environ)
-        environment["STUDIO_PARENT_PID"] = str(os.getpid())
+            command = [
+                sys.executable,
+                "manage.py",
+                "studio_serve",
+                "--bind",
+                bind,
+                "--port",
+                str(port),
+                "--tunnel",
+                str(options.get("tunnel") or os.environ.get("STUDIO_TUNNEL") or ""),
+            ]
+            if options.get("no_browser"):
+                command.append("--no-browser")
+            if options.get("open_browser"):
+                command.append("--open-browser")
+            environment = dict(os.environ)
+            environment["STUDIO_PARENT_PID"] = str(os.getpid())
 
-        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        if os.name == "nt":
-            creation_flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        process = subprocess.Popen(
-            command,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            cwd=str(settings.BASE_DIR),
-            env=environment,
-            creationflags=creation_flags,
-        )
-        try:
-            ensure_dirs()
-            pid_path = settings.STUDIO_DATA_DIR / ".server.pid"
-            pid_path.write_text(str(process.pid), encoding="utf-8")
-        except OSError:
-            pass
-        try:
-            assert process.stdout is not None
-            for line in process.stdout:
-                self.stdout.write(line.rstrip("\n"))
-        except KeyboardInterrupt:
-            self.stdout.write("Interrupción recibida; deteniendo el servidor y el túnel…")
-        finally:
-            _stop_child(process)
+            creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            if os.name == "nt":
+                creation_flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            with ui.phase("Iniciar servidor y túnel"):
+                try:
+                    process = subprocess.Popen(
+                        command,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        cwd=str(settings.BASE_DIR),
+                        env=environment,
+                        creationflags=creation_flags,
+                    )
+                except OSError as exc:
+                    ui.error(f"No se pudo iniciar el servidor: {exc}")
+                    raise ConsoleCommandError(str(exc), 127) from exc
+                try:
+                    ensure_dirs()
+                    pid_path = settings.STUDIO_DATA_DIR / ".server.pid"
+                    pid_path.write_text(str(process.pid), encoding="utf-8")
+                except OSError:
+                    pid_path = None
+            ui.update(100, label="Servidor en ejecución")
+
+            interrupted = False
             try:
-                pid_path = settings.STUDIO_DATA_DIR / ".server.pid"
-                if pid_path.exists() and pid_path.read_text(encoding="utf-8").strip() == str(process.pid):
-                    pid_path.unlink()
-            except OSError:
-                pass
-        self.stdout.write("Servidor detenido.")
+                assert process.stdout is not None
+                for line in process.stdout:
+                    ui.console_line(line.rstrip("\n"))
+            except KeyboardInterrupt:
+                interrupted = True
+                ui.info("Interrupción recibida; deteniendo el servidor y el túnel…")
+            finally:
+                _stop_child(process)
+                try:
+                    if pid_path is not None and pid_path.exists() and pid_path.read_text(encoding="utf-8").strip() == str(process.pid):
+                        pid_path.unlink()
+                except OSError:
+                    pass
+            returncode = process.poll()
+            if interrupted:
+                ui.finish("Servidor detenido.", state="stopped")
+            elif returncode not in (0, None):
+                ui.error(f"El servidor terminó con código {returncode}.")
+                ui.finish("El servidor terminó con errores.", state="error")
+            else:
+                ui.finish("Servidor detenido.")
+        except ConsoleCommandError:
+            if not ui.finished:
+                ui.finish("No se pudo iniciar el servidor.", state="error")
+            raise
+        except KeyboardInterrupt:
+            ui.finish("Servidor detenido.", state="stopped")

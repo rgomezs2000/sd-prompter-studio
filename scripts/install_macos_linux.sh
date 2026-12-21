@@ -24,18 +24,13 @@ if [ ! -x ".venv/bin/python" ]; then
 fi
 PYTHON=".venv/bin/python"
 
+RUNNER_ARGS=(install --no-upgrade-pip)
+if [ "${STUDIO_SKIP_INSTALL:-0}" = "1" ]; then RUNNER_ARGS+=(--skip-deps); fi
+if [ "${STUDIO_EXTRAS:-0}" = "1" ] || [ "${1:-}" = "--extras" ]; then RUNNER_ARGS+=(--extras); fi
 if [ "${STUDIO_SKIP_INSTALL:-0}" != "1" ]; then
   echo "Instalando dependencias (CPU) en .venv..."
-  "$PYTHON" -m pip install --upgrade pip
-  "$PYTHON" -m pip install -r requirements.txt
-  if [ "${STUDIO_EXTRAS:-0}" = "1" ] || [ "${1:-}" = "--extras" ]; then
-    echo "Instalando dependencias adicionales (requirements-extra.txt)..."
-    "$PYTHON" -m pip install -r requirements-extra.txt
-  fi
 fi
-
-"$PYTHON" manage.py check
-"$PYTHON" manage.py studio_doctor
+"$PYTHON" scripts/setup_runner.py "${RUNNER_ARGS[@]}"
 echo ""
 echo "Instalación completa. Para arrancar:"
 echo "  ./scripts/start_macos_linux.sh   (o doble clic en start-sd-prompter.command en macOS)"

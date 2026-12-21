@@ -7,8 +7,12 @@
   are never overwritten; the pull is skipped with a warning).
 - Zip/manual installations: prints the manual update steps instead.
 - Dependency updates: ``pip install --upgrade -r requirements.txt`` (and
-  ``requirements-prod.txt`` when present), then ``collectstatic``, ``check``
-  and ``studio_doctor`` so the update verifies itself.
+  ``requirements-extra.txt``/``requirements-prod.txt`` when present), then
+  static collection, ``check`` and ``studio_doctor`` so the update verifies
+  itself.
+- Console output is phased with progress bars, a live log and a warning/error
+  summary.  The same :class:`~studio.services.console_ui.ConsoleUI` renders an
+  HTML panel when the command is run from a notebook cell.
 """
 
 from __future__ import annotations
@@ -21,6 +25,8 @@ from pathlib import Path
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
+
+from studio.services.console_ui import ConsoleCommandError, ConsoleUI
 
 
 def _find_git() -> str | None:
@@ -71,6 +77,30 @@ def _git_state(root: str) -> dict:
     return {"repo": True, "branch": branch, "remote": remote, "behind": behind, "dirty": dirty}
 
 
+def _dependency_phase_count(root: str) -> int:
+    count = 1  # requirements.txt
+    if _has_requirements(Path(root) / "requirements-extra.txt"):
+        count += 1
+    if (Path(root) / "requirements-prod.txt").exists():
+        count += 1
+    return count
+
+
+def _pip_command(*args: str) -> list[str]:
+    return [
+        sys.executable,
+        "-m",
+        "pip",
+        "install",
+        "--upgrade",
+        "--no-input",
+        "--disable-pip-version-check",
+        "--progress-bar",
+        "off",
+        *args,
+    ]
+
+
 class Command(BaseCommand):
     help = "Actualiza el Studio: código (git), dependencias (pip) y verificación automática."
 
@@ -82,74 +112,102 @@ class Command(BaseCommand):
         dry_run = bool(options.get("dry_run"))
         skip_deps = bool(options.get("skip_deps"))
         root = str(settings.BASE_DIR)
-        self.stdout.write("SD Prompter Studio — actualización")
+        ui = ConsoleUI("SD Prompter Studio — actualización", stream=self.stdout, total=0)
+        ui.info(f"Directorio: {root}")
+        try:
+            state = self._review(ui, root, dry_run=dry_run, skip_deps=skip_deps)
+            if not state.get("repo"):
+                if not dry_run and not skip_deps:
+                    self._update_dependencies(ui, root)
+                ui.finish("Actualización manual requerida (instalación sin git).")
+                return
 
-        state = _git_state(root)
-        if not state.get("repo"):
-            self.stdout.write(f"Instalación sin git: {state.get('reason')}")
-            self.stdout.write(
-                "Actualización manual: reemplaza los archivos de la carpeta y ejecuta "
-                f"'{sys.executable} -m pip install --upgrade -r requirements.txt'."
-            )
-            if not dry_run and not skip_deps:
-                self._update_dependencies(root)
-            return
-
-        self.stdout.write(f"  Rama: {state.get('branch')} · upstream: {state.get('remote') or '—'}")
-        self.stdout.write(f"  Commits pendientes: {state.get('behind')} · cambios locales: {'sí' if state.get('dirty') else 'no'}")
-
-        if state.get("behind"):
-            if state.get("dirty"):
-                self.stdout.write(
-                    self.style.WARNING(
-                        "  Hay cambios locales sin commitear; el pull se omite para no sobrescribirlos."
-                    )
-                )
-            elif dry_run:
-                self.stdout.write(f"  [dry-run] Se haría 'git pull' ({state.get('behind')} commit(s)).")
-            else:
-                git = _find_git()
-                if git:
-                    result = _run([git, "pull", "--ff-only"], root)
-                    if result.returncode == 0:
-                        self.stdout.write(self.style.SUCCESS("  Código actualizado."))
+            if dry_run:
+                with ui.phase("Actualizar código"):
+                    if state.get("behind"):
+                        ui.info(f"[dry-run] Se haría 'git pull --ff-only' ({state.get('behind')} commit(s)).")
                     else:
-                        self.stdout.write(self.style.WARNING(f"  El pull falló: {result.stderr.strip()[:400]}"))
-        else:
-            self.stdout.write("  El código ya está al día.")
+                        ui.info("El código ya está al día.")
+                with ui.phase("Actualizar dependencias"):
+                    ui.info("[dry-run] Dependencias: pip install --upgrade -r requirements.txt (omitido).")
+                ui.finish("Comprobación completada (sin cambios).")
+                return
 
-        if dry_run:
-            self.stdout.write("  [dry-run] Dependencias: pip install --upgrade -r requirements.txt (omitido).")
-            return
+            self._update_code(ui, root, state)
+            if not skip_deps:
+                self._update_dependencies(ui, root)
+            self._verify(ui, root)
+            ui.finish("Actualización completa.")
+        except ConsoleCommandError as exc:
+            ui.finish("Actualización con errores.", state="error")
+            raise CommandError(str(exc)) from exc
+        except Exception as exc:
+            ui.error(str(exc))
+            ui.finish("Actualización con errores.", state="error")
+            raise
 
-        if not skip_deps:
-            self._update_dependencies(root)
-        self._verify(root)
+    def _review(self, ui: ConsoleUI, root: str, *, dry_run: bool, skip_deps: bool) -> dict:
+        with ui.phase("Revisar checkout de git") as review:
+            state = _git_state(root)
+            if state.get("repo"):
+                remaining = 1  # code update phase
+                if dry_run:
+                    remaining += 1  # dependency dry-run info
+                else:
+                    if not skip_deps:
+                        remaining += _dependency_phase_count(root)
+                    remaining += 1  # verification
+            else:
+                remaining = 0
+                if not dry_run and not skip_deps:
+                    remaining += _dependency_phase_count(root)
+            ui.set_total(1 + remaining)
+            review.current = "Revisar checkout de git"
+            if not state.get("repo"):
+                ui.info(f"Instalación sin git: {state.get('reason')}")
+                ui.info(
+                    "Actualización manual: reemplaza los archivos de la carpeta y ejecuta "
+                    f"'{sys.executable} -m pip install --upgrade -r requirements.txt'."
+                )
+            else:
+                ui.info(f"  Rama: {state.get('branch')} · upstream: {state.get('remote') or '—'}")
+                ui.info(
+                    f"  Commits pendientes: {state.get('behind')} · cambios locales: "
+                    f"{'sí' if state.get('dirty') else 'no'}"
+                )
+        return state
 
-    def _update_dependencies(self, root: str) -> None:
-        self.stdout.write("  Actualizando dependencias (pip install --upgrade -r requirements.txt)…")
-        result = _run([sys.executable, "-m", "pip", "install", "--upgrade", "-r", "requirements.txt"], root)
-        if result.returncode != 0:
-            self.stdout.write(self.style.WARNING(f"  pip terminó con errores:\n{result.stdout[-800:]}{result.stderr[-800:]}"))
-        else:
-            self.stdout.write(self.style.SUCCESS("  Dependencias actualizadas."))
+    def _update_code(self, ui: ConsoleUI, root: str, state: dict) -> None:
+        with ui.phase("Actualizar código"):
+            if state.get("behind"):
+                if state.get("dirty"):
+                    ui.warning("Hay cambios locales sin commitear; el pull se omite para no sobrescribirlos.")
+                else:
+                    git = _find_git()
+                    if git:
+                        ui.run([git, "pull", "--ff-only"], cwd=root, check=True)
+                        ui.info("Código actualizado.")
+            else:
+                ui.info("El código ya está al día.")
+
+    def _update_dependencies(self, ui: ConsoleUI, root: str) -> None:
+        with ui.phase("Actualizar dependencias (requirements.txt)"):
+            ui.run(_pip_command("-r", str(Path(root) / "requirements.txt")), cwd=root, check=True)
         extras = Path(root) / "requirements-extra.txt"
-        if extras.exists() and _has_requirements(extras):
-            result = _run([sys.executable, "-m", "pip", "install", "--upgrade", "-r", str(extras)], root)
-            if result.returncode == 0:
-                self.stdout.write(self.style.SUCCESS("  Dependencias adicionales (requirements-extra.txt) actualizadas."))
+        if _has_requirements(extras):
+            with ui.phase("Actualizar dependencias adicionales (requirements-extra.txt)"):
+                ui.run(_pip_command("-r", str(extras)), cwd=root, check=True)
         prod = Path(root) / "requirements-prod.txt"
         if prod.exists():
-            result = _run([sys.executable, "-m", "pip", "install", "--upgrade", "-r", str(prod)], root)
-            if result.returncode == 0:
-                self.stdout.write(self.style.SUCCESS("  Dependencias de producción actualizadas."))
+            with ui.phase("Actualizar dependencias de producción (requirements-prod.txt)"):
+                ui.run(_pip_command("-r", str(prod)), cwd=root, check=True)
 
-    def _verify(self, root: str) -> None:
-        self.stdout.write("  Reconstruyendo estáticos y verificando…")
-        try:
-            call_command("collectstatic", "--noinput", verbosity=0)
-        except CommandError:
-            pass
-        call_command("check")
-        call_command("studio_doctor")
-        self.stdout.write(self.style.SUCCESS("Actualización completa."))
+    def _verify(self, ui: ConsoleUI, root: str) -> None:
+        with ui.phase("Reconstruir estáticos y verificar"):
+            try:
+                call_command("collectstatic", "--noinput", verbosity=0)
+            except CommandError as exc:
+                ui.warning(f"No se pudieron reconstruir los estáticos: {exc}")
+            ui.run([sys.executable, "manage.py", "check"], cwd=root, check=True)
+            ui.run([sys.executable, "manage.py", "studio_doctor"], cwd=root, check=True)
+            ui.info("Verificación completada.")

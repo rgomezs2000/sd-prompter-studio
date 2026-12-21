@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import ast
 import io
 import json
 import os
@@ -2545,18 +2546,139 @@ class LauncherAndUpdateTests(StudioTestBase):
             self.assertTrue(path.is_file(), path)
             notebook = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(notebook.get("nbformat"), 4)
-            sources = " ".join("".join(cell.get("source", [])) for cell in notebook["cells"])
-            code_sources = " ".join(
-                "".join(cell.get("source", [])) for cell in notebook["cells"] if cell.get("cell_type") == "code"
-            )
-            self.assertIn("studio_start", sources)
+            cells = notebook["cells"]
+            sources = " ".join("".join(cell.get("source", [])) for cell in cells)
+            code_cells = [cell for cell in cells if cell.get("cell_type") == "code"]
+            code_sources = "\n".join("".join(cell.get("source", [])) for cell in code_cells)
+            self.assertGreaterEqual(len(code_cells), 6)
+            for cell in code_cells:
+                source = "".join(cell.get("source", []))
+                ast.parse(source)
+                self.assertTrue(
+                    any(marker in source for marker in ("ConsoleUI", "widget_form", "_clone_render")),
+                    f"{name}: celda sin panel de estado/progreso",
+                )
+            self.assertIn("barra de progreso", sources.lower())
+            self.assertIn("Consola", sources)
+            self.assertIn("studio_start", code_sources)
             self.assertIn("--open-browser", code_sources)
-            self.assertIn("requirements.txt", code_sources)
-            self.assertIn("getpass", code_sources)
+            self.assertIn("install_steps", code_sources)
+            self.assertIn("update_steps", code_sources)
             self.assertIn("studio_secrets", code_sources)
-            self.assertIn("studio_fetch", code_sources)
-            self.assertIn("COMPONENT_URLS", code_sources)
+            self.assertIn("Instalador", code_sources)
+            self.assertIn("Actualizar", code_sources)
             self.assertNotIn("gradio", code_sources.lower())
+            if name in {"colab", "kaggle"}:
+                self.assertIn("getpass", code_sources)
+                self.assertIn("COMPONENT_URLS", code_sources)
+                self.assertIn("#@param", code_sources)
+                for cell in code_cells:
+                    source = "".join(cell.get("source", [])).lstrip()
+                    self.assertTrue(source.startswith("#@title"), f"{name}: celda sin título de formulario")
+            else:
+                self.assertIn("ipywidgets", code_sources)
+                self.assertIn("widget_form", code_sources)
+                self.assertIn("component_urls", code_sources)
+                self.assertGreaterEqual(code_sources.count("widget_form("), 3)
+                self.assertIn("Tokens opcionales", code_sources)
+
+
+class ConsoleUISetupTests(StudioTestBase):
+    def test_console_ui_cli_progress_warnings_errors(self):
+        from .services.console_ui import ConsoleCommandError, ConsoleUI
+
+        buffer = io.StringIO()
+        ui = ConsoleUI("Prueba", notebook=False, stream=buffer, total=2)
+        with ui.phase("Fase uno"):
+            ui.run([sys.executable, "-c", "print('aviso: demo'); print('ERROR: demo')"], check=False)
+        with ui.phase("Fase dos"):
+            ui.info("fin")
+        result = ui.finish("Hecho")
+        text = buffer.getvalue()
+        self.assertIn("Fase 1/2", text)
+        self.assertIn("Fase 2/2", text)
+        self.assertIn("Avisos detectados: 1", text)
+        self.assertIn("Errores detectados: 1", text)
+        self.assertEqual(result["state"], "error")
+        self.assertFalse(result["ok"])
+
+        failing = ConsoleUI("Fallo", notebook=False, stream=io.StringIO(), total=1)
+        with self.assertRaises(ConsoleCommandError):
+            failing.run([sys.executable, "-c", "import sys; print('ERROR: boom'); sys.exit(3)"], check=True)
+        self.assertTrue(failing.errors)
+
+    def test_console_ui_panel_progress_and_escaping(self):
+        from .services.console_ui import ConsoleUI
+
+        ui = ConsoleUI("Celda", notebook=False, stream=io.StringIO(), total=1)
+        with ui.phase("Preparar"):
+            pass
+        self.assertEqual(ui.percent, 100.0)
+        ui.set_total(4)
+        self.assertAlmostEqual(ui.percent, 25.0)
+        ui.warning("aviso de prueba")
+        ui.info("línea <b>")
+        markup = ui.panel_html()
+        self.assertIn("Celda", markup)
+        self.assertIn("Consola", markup)
+        self.assertIn("Avisos: 1", markup)
+        self.assertIn("25%", markup)
+        self.assertIn("&lt;b&gt;", markup)
+        self.assertIn('role="status"', markup)
+
+    def test_setup_steps_build_platform_independent_plans(self):
+        from .services.console_ui import ConsoleUI
+        from .services.setup_steps import (
+            component_steps,
+            dependency_steps,
+            parse_component_urls,
+            parse_package_specs,
+            update_steps,
+        )
+
+        root = Path(settings.BASE_DIR)
+        self.assertEqual(
+            parse_package_specs("onnxruntime, numpy\n# comentario\nfoo==1.2"),
+            [["onnxruntime"], ["numpy"], ["foo==1.2"]],
+        )
+        urls = parse_component_urls("https://a.test/a.safetensors?x=1,2; https://b.test/b.safetensors")
+        self.assertEqual(urls, ["https://a.test/a.safetensors?x=1,2", "https://b.test/b.safetensors"])
+        steps = dependency_steps(
+            python=sys.executable, root=root, upgrade_pip=False, extras=False, extra_packages="numpy"
+        )
+        self.assertEqual(len(steps), 2)
+        self.assertTrue(any("requirements.txt" in " ".join(step.command or []) for step in steps))
+        self.assertTrue(any((step.command or [])[-1:] == ["numpy"] for step in steps))
+        components = component_steps(python=sys.executable, root=root, component_urls=urls)
+        self.assertEqual(len(components), 2)
+        self.assertIn("studio_fetch", " ".join(components[0].command or []))
+
+        buffer = io.StringIO()
+        ui = ConsoleUI("Actualizar temp", notebook=False, stream=buffer, total=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            update_steps(ui, python=sys.executable, root=Path(tmp), dry_run=True, skip_deps=True, verify=False)
+        ui.finish("Comprobación")
+        output = buffer.getvalue()
+        self.assertIn("No se detectó un checkout de git", output)
+        self.assertIn("Modo de comprobación: pip no se ejecuta", output)
+
+    def test_local_scripts_and_commands_use_phased_ui(self):
+        for rel in (
+            "scripts/install_windows.ps1",
+            "scripts/install_macos_linux.sh",
+            "scripts/start_windows.ps1",
+            "scripts/start_macos_linux.sh",
+        ):
+            text = (Path(settings.BASE_DIR) / rel).read_text(encoding="utf-8")
+            self.assertIn("setup_runner.py", text, rel)
+        self.assertTrue((Path(settings.BASE_DIR) / "scripts" / "setup_runner.py").is_file())
+        for rel in (
+            "studio/management/commands/studio_update.py",
+            "studio/management/commands/studio_start.py",
+            "studio/services/console_ui.py",
+        ):
+            text = (Path(settings.BASE_DIR) / rel).read_text(encoding="utf-8")
+            self.assertIn("ConsoleUI", text, rel)
 
 
 class ComfyTemplateAndFeaturesTests(StudioTestBase):

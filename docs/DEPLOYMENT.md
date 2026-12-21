@@ -29,6 +29,36 @@ Cadena ejecutada:
 Los analizadores opcionales (tagger, depth, pose) y el estático recogido son informes opcionales si aún no
 están instalados/recogidos.
 
+### 1.1 Interfaz de consola, progreso y errores
+
+Los instaladores llaman a `scripts/setup_runner.py`; el actualizador (`manage.py studio_update`) y el
+arranque (`manage.py studio_start`) usan el mismo `ConsoleUI` de `studio/services/console_ui.py`. La salida
+muestra fases (`Fase 1/N`), barra de progreso, estado, consola en streaming y un resumen final con avisos y
+errores detectados en la salida de los comandos (y código de salida distinto de cero). Las mismas funciones
+de `studio/services/setup_steps.py` alimentan los cuadernos.
+
+```powershell
+# Windows: instalar sin actualizar pip automáticamente
+powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1
+# solo verificar dependencias/Django
+.venv\Scripts\python.exe scripts\setup_runner.py verify
+# actualizar con progreso
+.venv\Scripts\python.exe manage.py studio_update
+```
+
+```bash
+# Linux/macOS
+bash scripts/install_macos_linux.sh
+.venv/bin/python scripts/setup_runner.py verify
+.venv/bin/python manage.py studio_update
+```
+
+Los instaladores no actualizan pip por sí solos para evitar descargas innecesarias; si se necesita,
+ejecuta `python -m pip install --upgrade pip` en el `.venv`. Los cuadernos muestran un panel por celda
+con estado, barra de progreso, consola y resumen de avisos/errores; Colab/Kaggle usan formularios nativos
+`#@param` y Lightning usa formularios ipywidgets. Si un comando falla, el panel queda en estado **Con
+errores** y se muestran los últimos avisos/errores (también en el stdout de la consola local).
+
 ## 2. Docker
 
 ```bash
@@ -313,8 +343,15 @@ incluyen. No subas `data/` al repositorio.
 
 Los cuadernos de `notebooks/` instalan dependencias, piden tokens con campos ocultos, descargan extras y
 arrancan `studio_start` con túnel (`google.colab.kernel.proxyPort`, `LIGHTNING_APP_STATE_URL`, o
-`cloudflared`/`ngrok` aportados por el operador). Al cerrar el lanzador se detienen servidor y túnel
-(vigilante de padre en `studio_serve`). La app no incluye Gradio ni login: protege el túnel.
+`cloudflared`/`ngrok` aportados por el operador). **Cada celda** muestra un panel con estado, barra de
+progreso, consola y resumen de avisos/errores. Los cuadernos incluyen celdas de clonado, instalador,
+**actualizador** (git pull + dependencias + verificación, con modo Solo comprobar), configuración, túnel
+(Colab/Kaggle) y arranque; Colab/Kaggle usan formularios nativos `#@param` y Lightning usa formularios
+`ipywidgets` (la celda de interfaz instala/verifica `ipywidgets`). Los tokens se introducen en campos
+ocultos o enmascarados. Si se actualiza código durante una sesión, reinicia el entorno. En Lightning, la
+celda de arranque usa un botón y el servidor queda en ejecución hasta interrumpir el kernel o usar el botón
+de parada de Jupyter/VS Code. Al cerrar el lanzador local o detener la celda (Colab/Kaggle) se detienen
+servidor y túnel (vigilante de padre en `studio_serve`). La app no incluye Gradio ni login: protege el túnel.
 
 ## 6. Analizadores opcionales
 
