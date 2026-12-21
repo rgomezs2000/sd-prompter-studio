@@ -2550,6 +2550,7 @@ class LauncherAndUpdateTests(StudioTestBase):
             sources = " ".join("".join(cell.get("source", [])) for cell in cells)
             code_cells = [cell for cell in cells if cell.get("cell_type") == "code"]
             code_sources = "\n".join("".join(cell.get("source", [])) for cell in code_cells)
+            code_by_cell = ["".join(cell.get("source", [])) for cell in code_cells]
             self.assertGreaterEqual(len(code_cells), 6)
             for cell in code_cells:
                 source = "".join(cell.get("source", []))
@@ -2575,12 +2576,20 @@ class LauncherAndUpdateTests(StudioTestBase):
                 for cell in code_cells:
                     source = "".join(cell.get("source", [])).lstrip()
                     self.assertTrue(source.startswith("#@title"), f"{name}: celda sin título de formulario")
+                config_cells = [source for source in code_by_cell if "Configurar entorno" in source]
+                self.assertEqual(len(config_cells), 1)
+                self.assertIn("#@param", config_cells[0])
+                self.assertIn("DATA_DIR", config_cells[0])
             else:
                 self.assertIn("ipywidgets", code_sources)
                 self.assertIn("widget_form", code_sources)
                 self.assertIn("component_urls", code_sources)
                 self.assertGreaterEqual(code_sources.count("widget_form("), 3)
                 self.assertIn("Tokens opcionales", code_sources)
+                config_cells = [source for source in code_by_cell if "Configurar entorno" in source]
+                self.assertEqual(len(config_cells), 1)
+                self.assertIn("widget_form(", config_cells[0])
+                self.assertIn('"data_dir"', config_cells[0])
 
 
 class ConsoleUISetupTests(StudioTestBase):
