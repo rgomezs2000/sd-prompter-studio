@@ -2666,13 +2666,29 @@ class LauncherAndUpdateTests(StudioTestBase):
                 self.assertIn("OPTIMIZE_RESOURCES", config_cells[0])
                 self.assertIn("RESOURCE_PROFILE", config_cells[0])
                 self.assertIn("studio_optimize", config_cells[0])
-                self.assertIn("widget_form", config_cells[0])
-                self.assertIn("Tokens opcionales", config_cells[0])
-                self.assertIn('"kind": "password"', config_cells[0])
-                self.assertLess(
-                    config_cells[0].index("STUDIO_DATA_DIR"),
-                    config_cells[0].index("Tokens opcionales"),
-                )
+                clone_cells = [
+                    source
+                    for source in code_by_cell
+                    if source.lstrip().startswith("#@title 0) Clonar repositorio")
+                ]
+                self.assertEqual(len(clone_cells), 1)
+                self.assertNotIn("#@param", clone_cells[0])
+                install_cells = [
+                    source
+                    for source in code_by_cell
+                    if source.lstrip().startswith("#@title 1) Instalador")
+                ]
+                self.assertEqual(len(install_cells), 1)
+                self.assertIn('CIVITAI_API_KEY = "" #@param', install_cells[0])
+                self.assertIn('HUGGINGFACE_TOKEN = "" #@param', install_cells[0])
+                self.assertIn("studio_secrets", install_cells[0])
+                update_cells = [
+                    source
+                    for source in code_by_cell
+                    if source.lstrip().startswith("#@title 2) Actualizar")
+                ]
+                self.assertEqual(len(update_cells), 1)
+                self.assertIn("(opcional)", update_cells[0].splitlines()[0])
             else:
                 self.assertIn("ipywidgets", code_sources)
                 self.assertIn("widget_form", code_sources)
