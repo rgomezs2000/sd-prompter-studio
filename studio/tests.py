@@ -5763,6 +5763,9 @@ class TaxonomyTests(StudioTestBase):
         )
         saved_first = self.put_json("/api/taxonomy/", first)
         self.assertEqual(saved_first.status_code, 200, saved_first.content)
+        first_history = self.client.get("/api/taxonomy/history/").json()["snapshots"]
+        self.assertTrue(first_history)
+        self.assertTrue(first_history[0]["options"])
 
         second = json.loads(json.dumps(first))
         second["scope"]["scene"][1]["options"] = second["scope"]["scene"][1]["options"][1:]

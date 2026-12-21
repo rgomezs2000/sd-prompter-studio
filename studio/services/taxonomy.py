@@ -1379,8 +1379,9 @@ def save_taxonomy(data: dict) -> dict:
         normalized["version"] = datetime.now(timezone.utc).strftime("%Y-%m-%d.%H%M%S")
     else:
         normalized["version"] = provided
-    if taxonomy_source() == "custom":
-        snapshot_taxonomy(get_taxonomy())
+    # Keep the version being replaced, including the built-in taxonomy on the
+    # first custom save, so history and import previews can always roll back.
+    snapshot_taxonomy(get_taxonomy())
     write_json(_taxonomy_path(), normalized)
     refresh_taxonomy()
     return get_taxonomy()
@@ -1423,7 +1424,7 @@ def _snapshot_counts(taxonomy: dict) -> dict:
 def snapshot_taxonomy(taxonomy: dict | None = None) -> dict:
     """Store a versioned snapshot of the (current) custom taxonomy."""
     target = copy.deepcopy(taxonomy) if taxonomy is not None else get_taxonomy()
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
     filename = f"{stamp}-{uuid.uuid4().hex[:6]}.json"
     write_json(_history_dir() / filename, target)
     _trim_history()
@@ -1434,8 +1435,18 @@ def snapshot_taxonomy(taxonomy: dict | None = None) -> dict:
     }
 
 
+def _history_entries() -> list[Path]:
+    entries = list(_history_dir().glob("*.json"))
+    def _key(entry: Path):
+        try:
+            return (entry.stat().st_mtime_ns, entry.name)
+        except OSError:
+            return (0, entry.name)
+    return sorted(entries, key=_key)
+
+
 def _trim_history() -> None:
-    entries = sorted(_history_dir().glob("*.json"))
+    entries = _history_entries()
     for entry in entries[:-HISTORY_LIMIT]:
         try:
             entry.unlink()
@@ -1445,7 +1456,7 @@ def _trim_history() -> None:
 
 def taxonomy_history() -> list[dict]:
     items: list[dict] = []
-    for entry in sorted(_history_dir().glob("*.json"), reverse=True):
+    for entry in reversed(_history_entries()):
         try:
             data = json.loads(entry.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
