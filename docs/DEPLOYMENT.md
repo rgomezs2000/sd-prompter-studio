@@ -77,7 +77,15 @@ Los argumentos se reenvían al script interno; por ejemplo `install-sd-prompter.
 Los instaladores no actualizan pip por sí solos para evitar descargas innecesarias; si se necesita,
 ejecuta `python -m pip install --upgrade pip` en el `.venv`. En entornos Windows Store donde el Python del
 `.venv` no tenga permisos sobre `%TEMP%`/`%LOCALAPPDATA%`, el instalador configura el temporal y la caché
-de pip dentro del proyecto (`data/.tmp/pip` y `data/.pip-cache`) para evitar cuelgues. Los cuadernos muestran un panel por celda
+de pip dentro del proyecto (`data/.tmp/pip` y `data/.pip-cache`) para evitar cuelgues.
+
+**Arranque sin reinstalar:** los scripts `start-sd-prompter.*` llaman a `setup_runner.py ensure` en lugar de
+instalar siempre. El marcador `.venv/.sd-prompter-installed.json` guarda la versión de Python y el hash de
+`requirements.txt`; si está vigente y las dependencias base se pueden importar, **pip no se ejecuta**. Si
+falta el entorno, el marcador no existe, las importaciones fallan o cambia `requirements.txt`, se instala
+primero. `STUDIO_FORCE_INSTALL=1` fuerza la reinstalación; `STUDIO_SKIP_INSTALL=1` omite la instalación y
+solo verifica el entorno (check/doctor); `STUDIO_EXTRAS=1` instala extras cuando no están registrados. `studio_update`
+regenera el marcador tras instalar dependencias. Los cuadernos muestran un panel por celda
 con estado, barra de progreso, consola y resumen de avisos/errores; Colab/Kaggle usan formularios nativos
 `#@param` y Lightning usa formularios ipywidgets. Si un comando falla, el panel queda en estado **Con
 errores** y se muestran los últimos avisos/errores (también en el stdout de la consola local).
@@ -112,7 +120,7 @@ descargas simultáneas innecesarias:
   `RESOURCE_PROFILE`; al ejecutarla llama a `manage.py studio_optimize --apply` y muestra la salida en el
   panel de la celda. En Lightning son los campos equivalentes del widget.
 - **Pruebas:** 4 pruebas nuevas (perfiles, entorno de hilos, API/UI y `SessionOptions`), integradas en la
-  suite; el total llega a **274** junto con las del apartado 1.3.
+  suite; el total llega a **275** junto con las del apartado 1.3 y el marcador de arranque.
 
 ### 1.3 Límite de tokens, banco de tags completo y metadatos SwarmUI
 
@@ -132,7 +140,7 @@ descargas simultáneas innecesarias:
   `negativeprompt`, parámetros normalizados (`cfgscale`→`cfg_scale`, etc.), `sui_extra_data` y `sui_models`,
   y se ejecutan las correcciones. Validado con un PNG real de SwarmUI en este equipo.
 - **Pruebas:** 3 pruebas nuevas (límite máximo, banco/paginación y metadatos SwarmUI) además de las 4 del
-  optimizador; total **274**.
+  optimizador y la del marcador de arranque; total **275**.
 
 ## 2. Docker
 
@@ -399,6 +407,11 @@ Detrás de un proxy con TLS (`nginx`, Caddy, túnel):
 | `STUDIO_PROXY_SSL` | `1` detrás de proxy TLS |
 | `STUDIO_SECURE_COOKIES` | `1`/`0` para cookies `Secure` con `STUDIO_DEBUG=0`; por defecto sigue a `STUDIO_HTTPS_REDIRECT` (Docker lo deja en 0 para HTTP local) |
 | `STUDIO_QUEUE_MODE` | `inline` (hilos en el web) o `worker` (con `studio_queue_worker`) |
+| `STUDIO_SKIP_INSTALL` | `1` para que el arranque no instale y solo ejecute la verificación |
+| `STUDIO_FORCE_INSTALL` | `1` para forzar la reinstalación en el arranque aunque el marcador esté vigente |
+| `STUDIO_EXTRAS` | `1` para instalar `requirements-extra.txt` desde el instalador/arranque si no estaba registrado |
+| `STUDIO_BIND` / `STUDIO_PORT` | Dirección y puerto del arranque local |
+| `STUDIO_OPEN_BROWSER` | `0` para no abrir el navegador automáticamente |
 | `STUDIO_DATA_DIR` | Directorio de datos (proyectos, assets, tokens, settings); en Docker `/app/data` |
 | `STUDIO_UPLOAD_MEMORY_LIMIT` / `STUDIO_UPLOAD_FILE_LIMIT` | Límites de subida |
 | `STUDIO_TAGGER_MODEL` / `STUDIO_TAGGER_LABELS` | Modelo ONNX y etiquetas del tagger local (opcional) |

@@ -2786,6 +2786,47 @@ class ConsoleUISetupTests(StudioTestBase):
                 )
             self.assertIn("ENV_OK=ok", buffer.getvalue())
 
+    def test_start_uses_install_marker_and_only_reinstalls_when_needed(self):
+        from .services.setup_steps import (
+            installation_marker_path,
+            installation_ready,
+            read_installation_marker,
+            write_installation_marker,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "requirements.txt").write_text("Django>=5.2\n", encoding="utf-8")
+            (root / "requirements-extra.txt").write_text("# extras\n", encoding="utf-8")
+            self.assertFalse(installation_ready(root), "sin marcador no debe considerarse instalado")
+            marker_path = write_installation_marker(root, extras=False)
+            self.assertTrue(marker_path.is_file())
+            self.assertTrue(installation_ready(root))
+            marker = read_installation_marker(root)
+            self.assertEqual(marker.get("schema"), 1)
+            self.assertFalse(marker.get("extras"))
+            (root / "requirements.txt").write_text("Django>=5.3\n", encoding="utf-8")
+            self.assertFalse(installation_ready(root), "requirements cambiados deben pedir instalación")
+            write_installation_marker(root, extras=True)
+            self.assertTrue(installation_ready(root))
+            self.assertTrue(installation_ready(root, extras=True))
+            (root / "requirements-extra.txt").write_text("numpy\n", encoding="utf-8")
+            self.assertTrue(installation_ready(root), "el núcleo sigue vigente sin extras")
+            self.assertFalse(installation_ready(root, extras=True), "extras cambiados deben pedir instalación")
+            self.assertTrue(installation_marker_path(root).is_relative_to(root.resolve()))
+
+        base = Path(settings.BASE_DIR)
+        for rel in ("scripts/start_windows.ps1", "scripts/start_macos_linux.sh"):
+            text = (base / rel).read_text(encoding="utf-8")
+            self.assertIn("ensure", text, rel)
+            self.assertIn("STUDIO_FORCE_INSTALL", text, rel)
+            self.assertIn("STUDIO_SKIP_INSTALL", text, rel)
+        runner = (base / "scripts" / "setup_runner.py").read_text(encoding="utf-8")
+        self.assertIn("installation_ready", runner)
+        self.assertIn("write_installation_marker", runner)
+        update = (base / "studio" / "management" / "commands" / "studio_update.py").read_text(encoding="utf-8")
+        self.assertIn("write_installation_marker", update)
+
     def test_cross_platform_direct_entrypoints(self):
         base = Path(settings.BASE_DIR)
         windows = {

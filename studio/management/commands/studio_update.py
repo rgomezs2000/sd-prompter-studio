@@ -27,7 +27,11 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 
 from studio.services.console_ui import ConsoleCommandError, ConsoleUI
-from studio.services.setup_steps import pip_environment
+from studio.services.setup_steps import (
+    is_local_venv,
+    pip_environment,
+    write_installation_marker,
+)
 
 
 def _find_git() -> str | None:
@@ -203,6 +207,8 @@ class Command(BaseCommand):
         if prod.exists():
             with ui.phase("Actualizar dependencias de producción (requirements-prod.txt)"):
                 ui.run(_pip_command("-r", str(prod)), cwd=root, check=True, env=pip_env)
+        if is_local_venv(Path(root)):
+            write_installation_marker(Path(root), extras=_has_requirements(extras))
 
     def _verify(self, ui: ConsoleUI, root: str) -> None:
         with ui.phase("Reconstruir estáticos y verificar"):

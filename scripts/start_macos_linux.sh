@@ -10,12 +10,14 @@ if [ ! -x ".venv/bin/python" ]; then
 fi
 PYTHON=".venv/bin/python"
 
-if [ "${STUDIO_SKIP_INSTALL:-0}" != "1" ]; then
-  echo "Instalando/verificando dependencias..."
-  RUNNER_ARGS=(install --no-upgrade-pip)
-  if [ "${STUDIO_EXTRAS:-0}" = "1" ]; then RUNNER_ARGS+=(--extras); fi
-else
+if [ "${STUDIO_SKIP_INSTALL:-0}" = "1" ]; then
+  echo "Comprobando entorno (instalación omitida)..."
   RUNNER_ARGS=(verify)
+else
+  echo "Comprobando instalación..."
+  RUNNER_ARGS=(ensure --no-upgrade-pip)
+  if [ "${STUDIO_EXTRAS:-0}" = "1" ]; then RUNNER_ARGS+=(--extras); fi
+  if [ "${STUDIO_FORCE_INSTALL:-0}" = "1" ]; then RUNNER_ARGS+=(--force); fi
 fi
 "$PYTHON" scripts/setup_runner.py "${RUNNER_ARGS[@]}"
 

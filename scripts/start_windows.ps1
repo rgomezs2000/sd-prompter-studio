@@ -15,12 +15,14 @@ if (-not (Test-Path $Python)) {
 }
 
 $Runner = Join-Path $Root "scripts\setup_runner.py"
-if ($env:STUDIO_SKIP_INSTALL -ne "1") {
-    Write-Host "Instalando/verificando dependencias..."
-    $RunnerArgs = @($Runner, "install", "--no-upgrade-pip")
-    if ($env:STUDIO_EXTRAS -eq "1") { $RunnerArgs += "--extras" }
-} else {
+if ($env:STUDIO_SKIP_INSTALL -eq "1") {
+    Write-Host "Comprobando entorno (instalación omitida)..."
     $RunnerArgs = @($Runner, "verify")
+} else {
+    Write-Host "Comprobando instalación..."
+    $RunnerArgs = @($Runner, "ensure", "--no-upgrade-pip")
+    if ($env:STUDIO_EXTRAS -eq "1") { $RunnerArgs += "--extras" }
+    if ($env:STUDIO_FORCE_INSTALL -eq "1") { $RunnerArgs += "--force" }
 }
 & $Python @RunnerArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

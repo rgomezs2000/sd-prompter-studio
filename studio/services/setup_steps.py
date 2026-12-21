@@ -12,6 +12,9 @@ Python interpreter and all output is streamed through that UI.
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
+import json
 import os
 import re
 import shlex
@@ -19,6 +22,7 @@ import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, List, Optional, Sequence, Tuple
 
@@ -26,6 +30,9 @@ from .console_ui import ConsoleUI
 
 _SPLIT_RE = re.compile(r"[\n,;]+")
 _PIP_FLAGS = ("--disable-pip-version-check", "--progress-bar", "off")
+INSTALL_MARKER_NAME = ".sd-prompter-installed.json"
+INSTALL_MARKER_SCHEMA = 1
+CORE_IMPORT_MODULES = ("django", "PIL", "requests", "psutil", "whitenoise", "mercurial")
 
 
 @dataclass
@@ -40,6 +47,85 @@ class Step:
 
 def project_root() -> Path:
     return Path(__file__).resolve().parents[2]
+
+
+def is_local_venv(root: Optional[Path] = None) -> bool:
+    """True when the current interpreter runs from ``<root>/.venv``."""
+
+    root = Path(root or project_root()).resolve()
+    try:
+        return Path(sys.prefix).resolve() == (root / ".venv").resolve()
+    except OSError:
+        return False
+
+
+def installation_marker_path(root: Optional[Path] = None) -> Path:
+    return Path(root or project_root()).resolve() / ".venv" / INSTALL_MARKER_NAME
+
+
+def _requirements_hash(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def read_installation_marker(root: Optional[Path] = None) -> dict:
+    try:
+        payload = json.loads(installation_marker_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def core_dependencies_importable() -> bool:
+    """Check that the base requirements can be imported without running pip."""
+
+    try:
+        return all(importlib.util.find_spec(name) is not None for name in CORE_IMPORT_MODULES)
+    except (ImportError, ValueError, ModuleNotFoundError):
+        return False
+
+
+def write_installation_marker(
+    root: Optional[Path] = None,
+    *,
+    extras: bool = False,
+) -> Path:
+    """Record a completed local install for the current requirements and Python."""
+
+    root = Path(root or project_root()).resolve()
+    marker = installation_marker_path(root)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "schema": INSTALL_MARKER_SCHEMA,
+        "installed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "python": sys.version.split()[0],
+        "requirements_hash": _requirements_hash(root / "requirements.txt"),
+        "extras": bool(extras),
+        "extras_hash": _requirements_hash(root / "requirements-extra.txt") if extras else "",
+    }
+    marker.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return marker
+
+
+def installation_ready(root: Optional[Path] = None, *, extras: bool = False) -> bool:
+    """Return True if the local venv marker matches current requirements."""
+
+    root = Path(root or project_root()).resolve()
+    marker = read_installation_marker(root)
+    if marker.get("schema") != INSTALL_MARKER_SCHEMA:
+        return False
+    if marker.get("python") != sys.version.split()[0]:
+        return False
+    if marker.get("requirements_hash") != _requirements_hash(root / "requirements.txt"):
+        return False
+    if extras:
+        if not marker.get("extras"):
+            return False
+        if marker.get("extras_hash") != _requirements_hash(root / "requirements-extra.txt"):
+            return False
+    return core_dependencies_importable()
 
 
 def pip_environment(root: Optional[Path] = None) -> dict[str, str]:
