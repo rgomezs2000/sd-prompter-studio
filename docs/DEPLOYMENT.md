@@ -244,6 +244,12 @@ npm run screen-reader
   también quedó limpia tras corregir contraste del footer, etiquetas de campos/botones icono-only,
   DataTables (filas/búsqueda/ARIA) y la tabla desplazable de hardware. La ruta WebKit prueba el motor de
   Safari, no Safari.app.
+- **Ampliación WCAG 2.1 A/AA** (7 páginas principales, Chromium escritorio): quedó en **0 violaciones**
+  tras corregir el nombre accesible del enlace de marca (la insignia de versión se movió fuera del enlace y
+  el icono es `aria-hidden`), añadir `aria-current="page"` a la navegación activa y traducir el
+  `aria-label` del botón de navegación colapsado. El smoke oficial re-ejecutado (Chromium/Firefox/WebKit ×
+  5 viewports, 7 páginas, 105 scans) terminó con 0 violaciones axe A/AA, 0 errores de consola y 0 fallos de
+  layout.
 - **NVDA real** (Guidepup 0.41.0 + NVDA 0.2.1-2026.3.2 + Playwright Chromium 1.66.1 en Windows, sesión
   desbloqueada): se verificó que anuncia el enlace «Saltar al contenido», que activarlo mueve el foco a
   `#main-content`, y que anuncia el `<h1>`, botones, campos y el enlace de volver con su nombre accesible.

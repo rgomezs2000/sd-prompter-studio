@@ -35,22 +35,24 @@
   <a class="visually-hidden-focusable studio-skip-link" href="#main-content">{% tr "a11y.skip_to_content" %}</a>
   <nav class="navbar navbar-expand-lg studio-nav border-bottom sticky-top" aria-label="{% tr "nav.main" %}">
     <div class="container-fluid">
-      <a class="navbar-brand fw-semibold d-flex align-items-center gap-2" href="{% url 'studio:dashboard' %}" aria-label="{% tr "app.name" %}">
-        <span class="brand-mark"><i class="bi bi-stars"></i></span>
-        <span class="d-none d-sm-inline">{% tr "app.name" %}</span>
+      <span class="d-flex align-items-center gap-2">
+        <a class="navbar-brand fw-semibold d-flex align-items-center gap-2" href="{% url 'studio:dashboard' %}" aria-label="{% tr "app.name" %}">
+          <span class="brand-mark"><i class="bi bi-stars" aria-hidden="true"></i></span>
+          <span class="d-none d-sm-inline">{% tr "app.name" %}</span>
+        </a>
         <span class="badge text-bg-secondary fw-normal d-none d-xl-inline">v0.1</span>
-      </a>
-      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#studio-nav" aria-controls="studio-nav" aria-expanded="false" aria-label="Toggle navigation">
+      </span>
+      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#studio-nav" aria-controls="studio-nav" aria-expanded="false" aria-label="{% tr "nav.toggle" %}">
         <span class="navbar-toggler-icon"></span>
       </button>
       <div class="collapse navbar-collapse" id="studio-nav">
         <ul class="navbar-nav me-auto gap-lg-1">
-          <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}" href="{% url 'studio:dashboard' %}"><i class="bi bi-grid me-1"></i>{% tr "nav.dashboard" %}</a></li>
-          <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'hub' %}active{% endif %}" href="{% url 'studio:hub' %}"><i class="bi bi-box-seam me-1"></i>{% tr "nav.hub" %}</a></li>
-          <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'convert' %}active{% endif %}" href="{% url 'studio:convert' %}"><i class="bi bi-arrow-left-right me-1"></i>{% tr "nav.convert" %}</a></li>
-          <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'import' %}active{% endif %}" href="{% url 'studio:import' %}"><i class="bi bi-box-arrow-in-down me-1"></i>{% tr "nav.import" %}</a></li>
-          <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'diagnose' %}active{% endif %}" href="{% url 'studio:diagnose' %}"><i class="bi bi-activity me-1"></i>{% tr "nav.diagnose" %}</a></li>
-        <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'reference' %}active{% endif %}" href="{% url 'studio:reference' %}"><i class="bi bi-image me-1"></i>{% tr "nav.reference" %}</a></li>
+          <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}" href="{% url 'studio:dashboard' %}"{% if request.resolver_match.url_name == 'dashboard' %} aria-current="page"{% endif %}><i class="bi bi-grid me-1" aria-hidden="true"></i>{% tr "nav.dashboard" %}</a></li>
+          <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'hub' %}active{% endif %}" href="{% url 'studio:hub' %}"{% if request.resolver_match.url_name == 'hub' %} aria-current="page"{% endif %}><i class="bi bi-box-seam me-1" aria-hidden="true"></i>{% tr "nav.hub" %}</a></li>
+          <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'convert' %}active{% endif %}" href="{% url 'studio:convert' %}"{% if request.resolver_match.url_name == 'convert' %} aria-current="page"{% endif %}><i class="bi bi-arrow-left-right me-1" aria-hidden="true"></i>{% tr "nav.convert" %}</a></li>
+          <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'import' %}active{% endif %}" href="{% url 'studio:import' %}"{% if request.resolver_match.url_name == 'import' %} aria-current="page"{% endif %}><i class="bi bi-box-arrow-in-down me-1" aria-hidden="true"></i>{% tr "nav.import" %}</a></li>
+          <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'diagnose' %}active{% endif %}" href="{% url 'studio:diagnose' %}"{% if request.resolver_match.url_name == 'diagnose' %} aria-current="page"{% endif %}><i class="bi bi-activity me-1" aria-hidden="true"></i>{% tr "nav.diagnose" %}</a></li>
+        <li class="nav-item"><a class="nav-link {% if request.resolver_match.url_name == 'reference' %}active{% endif %}" href="{% url 'studio:reference' %}"{% if request.resolver_match.url_name == 'reference' %} aria-current="page"{% endif %}><i class="bi bi-image me-1" aria-hidden="true"></i>{% tr "nav.reference" %}</a></li>
         </ul>
         <div class="d-flex flex-column flex-lg-row align-items-lg-center gap-2 py-2 py-lg-0">
           <form class="d-flex align-items-center gap-1" method="post" action="{% url 'studio:set_language' %}" id="language-form">

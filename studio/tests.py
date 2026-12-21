@@ -4760,6 +4760,11 @@ class AccessibilityShortcutTests(StudioTestBase):
         project = self.create_project(title="A11y project")
         home = self.client.get("/")
         self.assertContains(home, 'aria-label="SD Prompter Studio"')
+        self.assertContains(home, 'aria-current="page"')
+        home_html = home.content.decode("utf-8")
+        brand_html = home_html.split('class="navbar-brand', 1)[1].split("</a>", 1)[0]
+        self.assertNotIn("v0.1", brand_html)
+        self.assertIn('aria-hidden="true"', brand_html)
         self.assertContains(home, 'title="Editar"')
         self.assertContains(home, 'aria-label="Editar"')
         editor = self.client.get(f"/projects/{project['id']}/")
