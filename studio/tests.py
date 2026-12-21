@@ -2726,6 +2726,8 @@ class ComfyTemplateAndFeaturesTests(StudioTestBase):
         project = self.create_project()
         page = self.client.get(f"/projects/{project['id']}/")
         self.assertContains(page, 'id="recipe-workflow-template"')
+        self.assertContains(page, 'id="recipe-checkpoint-hint"')
+        self.assertIn("Recetas por checkpoint", page.content.decode("utf-8"))
         self.assertContains(page, "workflow_template")
         self.assertContains(page, "regional_mask")
         self.assertContains(page, "inpaint")
