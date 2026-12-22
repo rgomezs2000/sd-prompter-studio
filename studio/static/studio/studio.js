@@ -87,12 +87,24 @@
     var response = await fetch(url, init);
     var text = await response.text();
     var data = null;
+    var gradioUnavailable = false;
     if (text) {
       try {
         data = JSON.parse(text);
       } catch (error) {
-        data = { ok: false, error: text.slice(0, 500) };
+        var lowerText = text.toLowerCase();
+        if (lowerText.indexOf("no interface is running") !== -1 && lowerText.indexOf("gradio.app/assets/gradio.svg") !== -1) {
+          gradioUnavailable = true;
+          data = { ok: false, error: t("common.gradio_tunnel_unavailable", "The public Gradio tunnel is no longer connected. Restart the notebook's start cell and open its new link.") };
+        } else {
+          data = { ok: false, error: text.slice(0, 500) };
+        }
       }
+    }
+    if (gradioUnavailable) {
+      var tunnelError = new Error(data.error);
+      tunnelError.status = response.status;
+      throw tunnelError;
     }
     if (!response.ok) {
       if (data && data.code === "nsfw_gate_required") {

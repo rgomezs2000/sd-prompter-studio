@@ -29,6 +29,10 @@ Cadena ejecutada:
 Los analizadores opcionales (tagger, depth, pose) y el estático recogido son informes opcionales si aún no
 están instalados/recogidos.
 
+Al arrancar con `STUDIO_DEBUG=0`, `studio_start` recoge los estáticos antes de iniciar el servidor para que
+WhiteNoise sirva también los archivos CSS y JavaScript en notebooks y túneles. Las URLs estáticas son
+absolutas (`/static/`), de modo que siguen funcionando dentro de páginas de proyecto anidadas.
+
 ### 1.1 Interfaz de consola, progreso y errores
 
 Los instaladores llaman a `scripts/setup_runner.py`; el actualizador (`manage.py studio_update`) y el
