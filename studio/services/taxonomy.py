@@ -22,7 +22,7 @@ from django.conf import settings
 
 from .storage import ensure_dirs, write_json
 
-TAXONOMY_VERSION = "2026-12-20.2"
+TAXONOMY_VERSION = "2026-12-20.3"
 ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 COLOR_PATTERN = re.compile(r"^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?(?:[0-9a-fA-F]{2})?$")
 ATTRIBUTE_TEXT_FIELDS = ("size", "style", "shape")
@@ -129,7 +129,8 @@ SCENE = [
         "Environment and props",
         [
             _opt("env_forest", "Bosque", "Forest", ["forest", "trees"], "a forest with tall trees"),
-            _opt("env_beach", "Playa", "Beach", ["beach", "ocean"], "a sandy beach by the ocean"),
+            _opt("env_beach", "Playa", "Beach", ["beach"], "a sandy beach"),
+            _opt("env_ocean", "Océano", "Ocean", ["ocean"], "an ocean scene"),
             _opt("env_city", "Ciudad", "City", ["city", "street"], "a city street"),
             _opt("env_room", "Habitación", "Room", ["indoors", "room"], "an interior room"),
             _opt("env_tavern", "Taberna", "Tavern", ["tavern", "indoors"], "a warm tavern interior"),
@@ -138,7 +139,7 @@ SCENE = [
             _opt("env_garden", "Jardín", "Garden", ["garden", "flowers"], "a flower garden"),
             _opt("env_ruins", "Ruinas", "Ruins", ["ruins", "ancient"], "ancient ruins"),
             _opt("env_space", "Estación espacial", "Space station", ["space station", "sci-fi"], "a sci-fi space station"),
-            _opt("env_underwater", "Bajo el agua", "Underwater", ["underwater", "ocean"], "an underwater scene"),
+            _opt("env_underwater", "Bajo el agua", "Underwater", ["underwater"], "an underwater scene"),
             _opt("env_studio", "Estudio fotográfico", "Photo studio", ["photo studio", "backdrop"], "a photo studio with a plain backdrop"),
             _opt("env_streetnight", "Calle nocturna", "Night street", ["night", "city street", "neon"], "a rainy city street at night"),
         ],
