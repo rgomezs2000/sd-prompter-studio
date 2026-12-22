@@ -6,6 +6,7 @@ from django.conf import settings
 
 from .services.i18n import available_languages, get_translations
 from .services.safety import extreme_consent_valid, nsfw_ack_valid
+from .services.tunnel import detect_environment
 
 
 def ui_context(request):
@@ -25,4 +26,5 @@ def ui_context(request):
         "studio_nsfw_ack": nsfw_ack,
         "studio_extreme_consent": nsfw_ack and extreme_consent_valid(prefs),
         "studio_data_dir": str(settings.STUDIO_DATA_DIR),
+        "studio_environment": detect_environment(),
     }

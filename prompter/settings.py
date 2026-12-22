@@ -75,7 +75,7 @@ TIME_ZONE = os.environ.get("STUDIO_TIME_ZONE", "America/Caracas")
 USE_I18N = True
 USE_TZ = True
 
-STATIC_URL = "static/"
+STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = []
 STORAGES = {

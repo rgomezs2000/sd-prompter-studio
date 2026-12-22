@@ -144,6 +144,22 @@ class StudioFoundationTests(StudioTestBase):
         response = self.client.get("/")
         self.assertIn(b"SD Prompter Studio", response.content)
 
+    def test_dashboard_explains_runtime_storage_in_notebooks(self):
+        environment = {
+            "COLAB_GPU": "",
+            "COLAB_TPU_ADDR": "",
+            "KAGGLE_KERNEL_RUN_TYPE": "",
+            "LIGHTNING_APP_STATE_URL": "",
+            "LIGHTNING_STUDIO": "",
+        }
+        with patch.dict(os.environ, {**environment, "COLAB_RELEASE_TAG": "test"}):
+            colab_page = self.client.get("/")
+            self.assertContains(colab_page, "runtime del cuaderno")
+            self.assertContains(colab_page, "aparte de tu computadora")
+        with patch.dict(os.environ, {**environment, "LIGHTNING_STUDIO": "1"}):
+            lightning_page = self.client.get("/")
+            self.assertContains(lightning_page, "disco de este Lightning Studio")
+
     def test_photoswipe_cdn_and_gallery_helper_present(self):
         response = self.client.get("/")
         self.assertContains(response, "photoswipe@5.4.4")
@@ -1319,13 +1335,26 @@ class PackagingTests(StudioTestBase):
         static_root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, static_root, True)
         with override_settings(DEBUG=False, SECURE_SSL_REDIRECT=False, STATIC_ROOT=Path(static_root)):
-            call_command("collectstatic", interactive=False, verbosity=0)
+            from studio.management.commands.studio_serve import _ensure_static_assets
+
+            _ensure_static_assets(io.StringIO())
             self.assertTrue((Path(static_root) / "studio/studio.css").is_file())
-            response = self.client.get("/static/studio/studio.css")
-            self.assertEqual(response.status_code, 200)
-            content = b"".join(response.streaming_content)
-            self.assertTrue(content)
-            response.close()
+            self.assertTrue((Path(static_root) / "studio/dashboard.js").is_file())
+            self.assertTrue((Path(static_root) / "studio/project.js").is_file())
+            page = self.client.get("/")
+            self.assertContains(page, 'href="/static/studio/studio.css"')
+            self.assertContains(page, 'src="/static/studio/dashboard.js"')
+            project = new_project("Static assets")
+            project_page = self.client.get(f"/projects/{project['id']}/")
+            self.assertContains(project_page, 'href="/static/studio/studio.css"')
+            self.assertContains(project_page, 'src="/static/studio/project.js"')
+            for path in ("/static/studio/studio.css", "/static/studio/dashboard.js", "/static/studio/project.js"):
+                with self.subTest(path=path):
+                    response = self.client.get(path)
+                    self.assertEqual(response.status_code, 200)
+                    content = b"".join(response.streaming_content)
+                    self.assertTrue(content)
+                    response.close()
 
 
 class SafetyTests(StudioTestBase):
@@ -2916,6 +2945,37 @@ class LauncherAndUpdateTests(StudioTestBase):
             self.assertIn("https://abc.pinggy-free.link", settings.CSRF_TRUSTED_ORIGINS)
             self.assertIn("https://abc.trycloudflare.com", settings.CSRF_TRUSTED_ORIGINS)
             self.assertIn("https://proxy.example", settings.CSRF_TRUSTED_ORIGINS)
+
+    def test_project_creation_works_through_trusted_https_tunnel_origin(self):
+        from studio.management.commands.studio_serve import _trust_exposed_origins
+
+        report = {
+            "local_url": "http://127.0.0.1:8000/",
+            "proxy_url": "",
+            "tunnel_urls": {"gradio": "https://abc.gradio.live/"},
+        }
+        with override_settings(
+            DEBUG=False,
+            ALLOWED_HOSTS=["127.0.0.1"],
+            CSRF_TRUSTED_ORIGINS=[],
+            SECURE_SSL_REDIRECT=False,
+        ), patch.dict(os.environ, {}, clear=False):
+            _trust_exposed_origins(report)
+            client = Client(enforce_csrf_checks=True)
+            page = client.get("/", secure=True, HTTP_HOST="abc.gradio.live")
+            self.assertEqual(page.status_code, 200)
+            csrf_token = client.cookies["csrftoken"].value
+            response = client.post(
+                "/api/projects/create/",
+                data=json.dumps({"title": "Notebook project", "profile": "sdxl_illustrious"}),
+                content_type="application/json",
+                secure=True,
+                HTTP_HOST="abc.gradio.live",
+                HTTP_ORIGIN="https://abc.gradio.live",
+                HTTP_X_CSRFTOKEN=csrf_token,
+            )
+            self.assertEqual(response.status_code, 201, response.content)
+            self.assertEqual(response.json()["project"]["title"], "Notebook project")
 
     def test_open_in_browser_force_in_cloud(self):
         with patch.dict(os.environ, {"KAGGLE_KERNEL_RUN_TYPE": "x", "STUDIO_OPEN_BROWSER": "1"}, clear=False), patch(

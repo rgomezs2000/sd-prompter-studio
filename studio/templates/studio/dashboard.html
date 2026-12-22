@@ -33,9 +33,17 @@
   </div>
   <div class="col-12 col-md-4">
     <div class="studio-card p-3 h-100">
-      <div class="studio-section-title"><i class="bi bi-database-slash me-1"></i>{% tr "dashboard.local_only" %}</div>
+      <div class="studio-section-title"><i class="bi bi-database-slash me-1"></i>{% if studio_environment == "local" %}{% tr "dashboard.local_only" %}{% else %}{% tr "dashboard.runtime_state" %}{% endif %}</div>
       <div class="fw-semibold">{% tr "dashboard.local_only_value" %}</div>
-      <div class="text-body-secondary small">{% tr "dashboard.local_only_hint" %}</div>
+      <div class="text-body-secondary small">
+        {% if studio_environment == "local" %}
+          {% tr "dashboard.local_only_hint" %}
+        {% elif studio_environment == "lightning" %}
+          {% tr "dashboard.lightning_hint" %}
+        {% else %}
+          {% tr "dashboard.notebook_hint" %}
+        {% endif %}
+      </div>
       {% if low_memory_active %}<span class="badge text-bg-warning mt-2"><i class="bi bi-memory me-1"></i>{% tr "dashboard.low_memory" %}</span>{% endif %}
     </div>
   </div>
