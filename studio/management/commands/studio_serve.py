@@ -18,11 +18,13 @@ from __future__ import annotations
 
 import os
 import threading
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import psutil
+from django.conf import settings
 from django.core.management import call_command
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from studio.services.storage import ensure_dirs
 from studio.services.tunnel import (
@@ -34,6 +36,42 @@ from studio.services.tunnel import (
     stop_tunnel,
     wait_until_ready,
 )
+
+
+def _ensure_static_assets(stdout) -> None:
+    """Collect static files when DEBUG=0.
+
+    ``staticfiles/`` is gitignored, so a fresh cloud checkout has no collected
+    CSS/JS.  With DEBUG=0 WhiteNoise would serve nothing while the page still
+    loaded Bootstrap and jQuery from CDN, leaving an unstyled UI and inactive
+    buttons.  Collecting here keeps the launcher, Docker-less cloud runs and
+    the public-tunnel flows working without a manual step.
+    """
+    if settings.DEBUG:
+        return
+    studio_static = Path(settings.STATIC_ROOT) / "studio"
+    had_assets = (studio_static / "studio.css").is_file() and (
+        studio_static / "studio.js"
+    ).is_file()
+    stdout.write("Recolectando estáticos...")
+    stdout.flush()
+    try:
+        call_command("collectstatic", interactive=False, verbosity=0)
+    except Exception as exc:  # noqa: BLE001
+        if not had_assets:
+            raise CommandError(
+                "No se pudieron recolectar los estáticos y no había una copia previa. "
+                "Con DEBUG=0 la interfaz quedaría sin CSS/JS; corregí el error y reintentá: "
+                f"{exc}"
+            ) from exc
+        stdout.write(
+            "Aviso: no se pudieron actualizar los estáticos; se usará la copia existente: "
+            + str(exc)
+        )
+        stdout.flush()
+        return
+    stdout.write("Estáticos listos.")
+    stdout.flush()
 
 
 def _trust_exposed_origins(report: dict) -> None:
@@ -136,6 +174,9 @@ class Command(BaseCommand):
             )
             tunnel_handles = dict(report.get("tunnel_handles") or {})
             _trust_exposed_origins(report)
+            # After the tunnels and before Django starts: cloud checkouts do
+            # not contain staticfiles/ until this runs.
+            _ensure_static_assets(self.stdout)
             self.stdout.write("Túneles preparados; iniciando servidor...")
             self.stdout.flush()
 

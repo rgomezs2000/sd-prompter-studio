@@ -73,7 +73,7 @@ def detect_environment() -> str:
         return "colab"
     if os.environ.get("KAGGLE_KERNEL_RUN_TYPE") or os.environ.get("KAGGLE_URL_BASE"):
         return "kaggle"
-    if os.environ.get("LIGHTNING_APP_STATE_URL") or os.environ.get("LIGHTNING_CLOUD_PROJECT_ID"):
+    if os.environ.get("LIGHTNING_APP_STATE_URL") or os.environ.get("LIGHTNING_STUDIO") or os.environ.get("LIGHTNING_CLOUD_PROJECT_ID"):
         return "lightning"
     return "local"
 

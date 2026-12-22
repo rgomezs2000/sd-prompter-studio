@@ -86,9 +86,13 @@ def detect_environment() -> str:
     env = os.environ
     if env.get("COLAB_GPU") or env.get("COLAB_TPU_ADDR") or env.get("COLAB_RELEASE_TAG"):
         return "colab"
-    if env.get("KAGGLE_KERNEL_RUN_TYPE"):
+    if env.get("KAGGLE_KERNEL_RUN_TYPE") or env.get("KAGGLE_URL_BASE"):
         return "kaggle"
-    if env.get("LIGHTNING_APP_STATE_URL") or env.get("LIGHTNING_STUDIO"):
+    if (
+        env.get("LIGHTNING_APP_STATE_URL")
+        or env.get("LIGHTNING_STUDIO")
+        or env.get("LIGHTNING_CLOUD_PROJECT_ID")
+    ):
         return "lightning"
     return "local"
 
@@ -103,13 +107,13 @@ def proxy_url(port: int) -> str:
         try:
             from google.colab.output import eval_js  # type: ignore[import-not-found]
 
-            value = str(eval_js(f"google.colab.kernel.proxyPort({int(port)})") or "")
-            return value if value.startswith("http") else ""
+            value = str(eval_js(f"google.colab.kernel.proxyPort({int(port)})") or "").strip()
+            return value if value.startswith(("http://", "https://")) else ""
         except Exception:
             return ""
     if environment == "lightning":
-        base = str(os.environ.get("LIGHTNING_APP_STATE_URL") or "").rstrip("/")
-        return base or ""
+        base = str(os.environ.get("LIGHTNING_APP_STATE_URL") or "").strip().rstrip("/")
+        return base if base.startswith(("http://", "https://")) else ""
     return ""
 
 

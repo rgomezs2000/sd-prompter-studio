@@ -120,7 +120,7 @@ descargas simultáneas innecesarias:
   `RESOURCE_PROFILE`; al ejecutarla llama a `manage.py studio_optimize --apply` y muestra la salida en el
   panel de la celda. En Lightning son los campos equivalentes del widget.
 - **Pruebas:** 4 pruebas nuevas (perfiles, entorno de hilos, API/UI y `SessionOptions`), integradas en la
-  suite; el total llega a **297** junto con las del apartado 1.3, el motor de descripción (1.4) y el
+  suite; el total llega a **298** junto con las del apartado 1.3, el motor de descripción (1.4) y el
   marcador de arranque.
 
 ### 1.3 Límite de tokens, banco de tags completo y metadatos SwarmUI
@@ -143,8 +143,8 @@ descargas simultáneas innecesarias:
 - **Pruebas:** 3 pruebas nuevas (límite máximo, banco/paginación y metadatos SwarmUI), 3 de exposición
   multi-túnel (Gradio/Pinggy/Cloudflare, preparación de proveedores y CSRF/hosts), 6 del LLM local en la nube
   (comando, instalación portable, extracción de `.tar.zst`, servidor desacoplado, estado y configuración),
-  además de las 4 del optimizador y la del marcador de arranque; total **297** (13 pruebas nuevas del motor
-  de descripción y adjuntos en la sección 1.4).
+  1 de recolección automática de estáticos con `DEBUG=0`, además de las 4 del optimizador y la del marcador
+  de arranque; total **298** (13 pruebas nuevas del motor de descripción y adjuntos en la sección 1.4).
 
 ### 1.4 Descripción → prompt (LLM opcional)
 
@@ -549,7 +549,10 @@ inicia el servidor y **recién cuando Django responde** imprime los enlaces y ac
 Gradio es el enlace principal cuando su túnel responde; Pinggy, Cloudflare y el proxy del entorno quedan como
 alternativas. Los hosts/orígenes exactos de todos los enlaces se añaden a `ALLOWED_HOSTS` y
 `CSRF_TRUSTED_ORIGINS` antes de arrancar el middleware, para que formularios y AJAX funcionen desde
-cualquiera de ellos. Los fallos de un proveedor se informan como avisos y no impiden probar los demás.
+cualquiera de ellos. Con `DEBUG=0`, `studio_serve` ejecuta además `collectstatic` después de generar los
+túneles y antes de iniciar Django; `staticfiles/` está ignorado por Git y sin este paso la nube cargaría el
+HTML con Bootstrap/jQuery desde CDN pero sin `studio.css`/`studio.js` (página a medio estilar y botones
+inactivos). Los fallos de un proveedor se informan como avisos y no impiden probar los demás.
 Los túneles no tienen login: el proxy de Colab o la URL de Lightning conservan su control de acceso, pero
 Gradio/Pinggy/Cloudflare son públicos mientras el servidor corre. Pinggy gratis muestra una página de aviso y
 vence aproximadamente a los 60 minutos.

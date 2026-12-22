@@ -2520,6 +2520,9 @@ class AssetsServerSideTests(StudioTestBase):
 
 class LauncherAndUpdateTests(StudioTestBase):
     def test_tunnel_detects_environments(self):
+        from studio.services.console_ui import detect_environment as ui_detect_environment
+        from studio.services.tunnel import proxy_url
+
         with patch.dict(
             os.environ,
             {
@@ -2527,11 +2530,31 @@ class LauncherAndUpdateTests(StudioTestBase):
                 "COLAB_TPU_ADDR": "",
                 "COLAB_RELEASE_TAG": "",
                 "KAGGLE_KERNEL_RUN_TYPE": "InteractiveSession",
+                "KAGGLE_URL_BASE": "",
                 "LIGHTNING_APP_STATE_URL": "",
+                "LIGHTNING_STUDIO": "",
+                "LIGHTNING_CLOUD_PROJECT_ID": "",
             },
             clear=False,
         ):
             self.assertEqual(detect_environment(), "kaggle")
+            self.assertEqual(ui_detect_environment(), "kaggle")
+        with patch.dict(
+            os.environ,
+            {
+                "COLAB_GPU": "",
+                "COLAB_TPU_ADDR": "",
+                "COLAB_RELEASE_TAG": "",
+                "KAGGLE_KERNEL_RUN_TYPE": "",
+                "KAGGLE_URL_BASE": "https://www.kaggle.com",
+                "LIGHTNING_APP_STATE_URL": "",
+                "LIGHTNING_STUDIO": "",
+                "LIGHTNING_CLOUD_PROJECT_ID": "",
+            },
+            clear=False,
+        ):
+            self.assertEqual(detect_environment(), "kaggle")
+            self.assertEqual(ui_detect_environment(), "kaggle")
         with patch.dict(
             os.environ,
             {
@@ -2539,36 +2562,81 @@ class LauncherAndUpdateTests(StudioTestBase):
                 "COLAB_TPU_ADDR": "",
                 "COLAB_RELEASE_TAG": "2026.12",
                 "KAGGLE_KERNEL_RUN_TYPE": "",
+                "KAGGLE_URL_BASE": "",
                 "LIGHTNING_APP_STATE_URL": "",
+                "LIGHTNING_STUDIO": "",
+                "LIGHTNING_CLOUD_PROJECT_ID": "",
             },
             clear=False,
         ):
             self.assertEqual(detect_environment(), "colab")
-        with patch.dict(os.environ, {"COLAB_GPU": "1", "KAGGLE_KERNEL_RUN_TYPE": ""}, clear=False):
+            self.assertEqual(ui_detect_environment(), "colab")
+        with patch.dict(os.environ, {"COLAB_GPU": "1", "KAGGLE_KERNEL_RUN_TYPE": "", "KAGGLE_URL_BASE": ""}, clear=False):
             self.assertEqual(detect_environment(), "colab")
+            self.assertEqual(ui_detect_environment(), "colab")
         with patch.dict(
             os.environ,
             {
                 "COLAB_GPU": "",
                 "COLAB_RELEASE_TAG": "",
                 "KAGGLE_KERNEL_RUN_TYPE": "",
+                "KAGGLE_URL_BASE": "",
                 "LIGHTNING_APP_STATE_URL": "https://app.lightning.ai/x",
+                "LIGHTNING_STUDIO": "",
+                "LIGHTNING_CLOUD_PROJECT_ID": "",
+                "STUDIO_PROXY_URL": "",
             },
             clear=False,
         ):
             self.assertEqual(detect_environment(), "lightning")
+            self.assertEqual(ui_detect_environment(), "lightning")
+            self.assertEqual(proxy_url(8000), "https://app.lightning.ai/x")
         with patch.dict(
             os.environ,
             {
                 "COLAB_GPU": "",
                 "COLAB_RELEASE_TAG": "",
                 "KAGGLE_KERNEL_RUN_TYPE": "",
+                "KAGGLE_URL_BASE": "",
+                "LIGHTNING_APP_STATE_URL": "not-a-url",
+                "LIGHTNING_STUDIO": "",
+                "LIGHTNING_CLOUD_PROJECT_ID": "",
+                "STUDIO_PROXY_URL": "",
+            },
+            clear=False,
+        ):
+            self.assertEqual(proxy_url(8000), "")
+        with patch.dict(
+            os.environ,
+            {
+                "COLAB_GPU": "",
+                "COLAB_RELEASE_TAG": "",
+                "KAGGLE_KERNEL_RUN_TYPE": "",
+                "KAGGLE_URL_BASE": "",
                 "LIGHTNING_APP_STATE_URL": "",
+                "LIGHTNING_STUDIO": "1",
+                "LIGHTNING_CLOUD_PROJECT_ID": "",
+            },
+            clear=False,
+        ):
+            self.assertEqual(detect_environment(), "lightning")
+            self.assertEqual(ui_detect_environment(), "lightning")
+        with patch.dict(
+            os.environ,
+            {
+                "COLAB_GPU": "",
+                "COLAB_RELEASE_TAG": "",
+                "KAGGLE_KERNEL_RUN_TYPE": "",
+                "KAGGLE_URL_BASE": "",
+                "LIGHTNING_APP_STATE_URL": "",
+                "LIGHTNING_STUDIO": "",
+                "LIGHTNING_CLOUD_PROJECT_ID": "",
                 "STUDIO_PROXY_URL": "",
             },
             clear=False,
         ):
             self.assertEqual(detect_environment(), "local")
+            self.assertEqual(ui_detect_environment(), "local")
 
     def test_open_in_browser_local_and_disabled(self):
         with patch.dict(os.environ, {"STUDIO_OPEN_BROWSER": "1"}, clear=False), patch(
@@ -2779,6 +2847,50 @@ class LauncherAndUpdateTests(StudioTestBase):
             self.assertEqual(ui.warnings, [])
             for name in ("STUDIO_TUNNEL", "STUDIO_TUNNELS", "STUDIO_PRIMARY_TUNNEL"):
                 self.assertNotIn(name, os.environ)
+
+    def test_studio_serve_collects_staticfiles_in_production_mode(self):
+        from django.core.management.base import CommandError
+
+        from studio.management.commands.studio_serve import _ensure_static_assets
+
+        static_root = Path(settings.STUDIO_DATA_DIR) / "static-collect-test"
+        with override_settings(DEBUG=False, STATIC_ROOT=static_root), patch(
+            "studio.management.commands.studio_serve.call_command"
+        ) as collect:
+            _ensure_static_assets(io.StringIO())
+        collect.assert_called_once_with("collectstatic", interactive=False, verbosity=0)
+
+        with override_settings(DEBUG=True), patch(
+            "studio.management.commands.studio_serve.call_command"
+        ) as collect:
+            _ensure_static_assets(io.StringIO())
+        collect.assert_not_called()
+
+        with override_settings(DEBUG=False, STATIC_ROOT=static_root), patch(
+            "studio.management.commands.studio_serve.call_command",
+            side_effect=RuntimeError("sin permisos"),
+        ):
+            with self.assertRaises(CommandError):
+                _ensure_static_assets(io.StringIO())
+
+        studio_static = static_root / "studio"
+        studio_static.mkdir(parents=True, exist_ok=True)
+        (studio_static / "studio.css").write_text("body{}", encoding="utf-8")
+        with override_settings(DEBUG=False, STATIC_ROOT=static_root), patch(
+            "studio.management.commands.studio_serve.call_command",
+            side_effect=RuntimeError("sin permisos"),
+        ):
+            with self.assertRaises(CommandError):
+                _ensure_static_assets(io.StringIO())
+
+        (studio_static / "studio.js").write_text("void 0;", encoding="utf-8")
+        output = io.StringIO()
+        with override_settings(DEBUG=False, STATIC_ROOT=static_root), patch(
+            "studio.management.commands.studio_serve.call_command",
+            side_effect=RuntimeError("sin permisos"),
+        ):
+            _ensure_static_assets(output)
+        self.assertIn("Aviso: no se pudieron actualizar los estáticos", output.getvalue())
 
     def test_trust_exposed_origins_covers_generated_tunnels(self):
         from studio.management.commands.studio_serve import _trust_exposed_origins
