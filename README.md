@@ -1,279 +1,284 @@
 # SD Prompter Studio
 
-Herramienta privada de autoría de prompts y recetas para familias Stable Diffusion, implementada con Django, sin base de datos y sin login. No ejecuta difusión localmente ni sustituye a Forge, A1111, SwarmUI o ComfyUI; el render final opcional de páginas se delega en una API externa configurada (A1111/Forge, ComfyUI o SwarmUI).
+**Estudio local para crear, organizar, revisar y exportar prompts y recetas de
+Stable Diffusion y modelos relacionados.**
 
-El documento funcional completo es [docs/BRIEF.md](docs/BRIEF.md) (brief v1.14). El estado de la implementación y las fases pendientes están en [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md).
+SD Prompter Studio ayuda a convertir una idea o un prompt existente en un
+proyecto editable y portable entre perfiles de modelos e interfaces. Mantiene
+separados el contenido visual, las instrucciones positivas y negativas, los
+personajes, la escena y los parámetros de generación.
 
-## Estado actual del repositorio
+> **Versión documentada:** v0.1.0. Primera entrega funcional del sistema; las
+> capacidades experimentales y los requisitos de cada integración se indican
+> expresamente. Esta documentación no implica que se haya publicado un release
+> binario ni que todas las combinaciones de backend y hardware estén validadas.
 
-La versión de desarrollo **0.1.0** ya es ejecutable. Incluye:
+- **Guía funcional completa:** [Wiki del proyecto](https://github.com/rgomezs2000/sd-prompter-studio/wiki)
+- **Instalación, despliegue y comprobaciones:** [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
+- **Estado de implementación y límites:** [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md)
+- **Aviso de licencia:** [NOTICE.md](NOTICE.md)
+- **Licencias de dependencias y componentes externos:** [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 
-- Compilador de proyectos a prompts positivos y negativos con perfiles de modelo: SD 1.5, SDXL, Illustrious, Pony, Animagine, NoobAI-XL, SD 3/3.5, FLUX, Qwen-Image y Anima.
-- **Overrides de perfil por proyecto**: dialecto, tags de calidad, negativos por defecto, frase NL de calidad, límite de tokens, rango de pesos y prefijo de artista. Se validan en la API, se fusionan sobre el perfil en el compilador y viajan en el proyecto/exportación.
-- **Overrides de perfil por checkpoint**: desde el catálogo del Hub se pueden guardar overrides seleccionando cada campo; se aplican automáticamente cuando el `checkpoint` de un proyecto coincide con el asset. Los overrides del proyecto tienen prioridad.
-- Taxonomía de escena y personajes, multi-personaje, conteos, identidad, pesos por control, LoRA/embedding en la receta, `BREAK` por perfil/interfaz y diagnóstico de presupuesto de tokens (estimado, sin truncado silencioso).
-- Conversión bidireccional de prompts entre perfiles e interfaces (A1111/Forge, SwarmUI y texto limitado de ComfyUI), con informe de cambios y pérdidas.
-- Importación de prompts y de `infotext`/PNG de A1111 para revisar, limpiar duplicados y aplicar al proyecto.
-- **Descripción libre → prompt (motor LLM opcional)**: página **Describir** (`/describe/`) para pegar una descripción en español o inglés y extraer personaje(s), cabello, ojos, cuerpo, ropa/accesorios, pose, expresión, entorno, cámara, desnudez y actividad (incluida la sexual solo en modo NSFW con confirmación de adultos), con prompt compilado, tokens, avisos y creación de un proyecto editable. Usa un endpoint OpenAI-compatible `/v1/chat/completions` o el endpoint nativo de Ollama `/api/chat` (Ajustes → **Motor descripción → prompt**; en `/api/chat` envía `use_mmap` para cargar modelos 7B con poca RAM y usa timeout de 600 s) con respaldo al endpoint de visión si el LLM dedicado está vacío y, si no hay ninguno, un analizador local determinista con vocabulario visual ES/EN; el Studio no ejecuta ni incluye un modelo de lenguaje. El LLM devuelve tags en inglés; si omite detalles conocidos, se complementan con el analizador local (y los negativos con sus restricciones deterministas). La regla dura de edad se aplica en el servidor: el modo NSFW exige confirmación de adultos y la puerta de edad (también para generar), y se rechaza si la descripción o los tags contienen términos de menores o edad no adulta; los tags duplicados se eliminan. **Validado en este equipo con Ollama 0.40.25 + `qwen2.5:7b` en CPU**: ~217–346 s por extracción (la última, 269 s, con 6 etiquetas completadas por el analizador local); tags en inglés y negativos limpios. El 7B es lento y el analizador local sigue siendo la alternativa instantánea.
-- **LLM local en la nube (opcional):** los cuadernos de Colab/Kaggle (celda 4) y Lightning (formulario 5) ejecutan `manage.py studio_llm --prepare`: instalan una copia **portable de Ollama dentro de `DATA_DIR`** (sin sudo, apt-get, systemd ni permisos de administrador), inician el servidor local, descargan `qwen2.5:7b` (el mismo modelo que en este equipo) y guardan el endpoint nativo `http://127.0.0.1:11434/api/chat` en Ajustes. El paquete oficial `.tar.zst` se descomprime con `zstandard` (se instala desde `requirements-extra.txt` o, si falta, en `DATA_DIR/ollama/pydeps` con pip `--target`). El servidor Ollama queda solo en loopback y el Studio se comunica con él del lado del servidor; no se publica por los túneles. Requiere internet y espacio en disco (runtime de Ollama ~1,8 GB y modelo ~4,7 GB); en CPU es lento y conviene un runtime con GPU. En Colab/Kaggle el modelo se vuelve a descargar al reiniciar el entorno. `--status` diagnostica y `--stop` detiene el servidor gestionado.
-- **Adjuntos multimodales y checkpoint**: la página **Describir** lee texto/HTML, PDF (`pypdf`), Office (`.docx/.pptx/.xlsx`), imágenes (metadatos + prompt incrustado + tagger ONNX local) y voz/audio/video (Whisper local con `faster-whisper`; del video se transcribe su audio y se etiqueta el primer fotograma). Los tipos sin lector se informan; límites: 8 archivos, 64 MB cada uno, 128 MB total, 8.000 caracteres por archivo y 12.000 en total. El texto extraído se puede editar y se añade como contexto al prompt. El **checkpoint** es opcional: si está registrado en el Hub, el Studio ajusta el perfil recomendado y aplica sus overrides; si es un nombre libre, se elige el perfil. El resultado indica perfil, interfaz y checkpoint usados. La descripción y el contexto extraído tienen copiar/cortar/pegar/seleccionar todo; los prompts compilados tienen copiar y seleccionar todo. También hay **grabar voz** desde el navegador (MediaRecorder). Para voz e imágenes locales instala los extras (`faster-whisper` y `onnxruntime`; ver `requirements-extra.txt`).
-- Editor de proyecto con superficie interactiva de opciones, silueta con zonas, capas arrastrables, lista de capas, mover/redimensionar/rotar/duplicar, deshacer y rehacer, y el **mapa de pose/cuerpo** con body sliders, regiones y capas de guía. Taxonomía ampliada para el editor completo: **edad, cabello, maquillaje, expresiones, anatomía facial/bucal/cuello, joyería y piercings, ropa (tops, chaquetas, pantalón, shorts, faldas, trajes de baño, ropa interior, lencería, escotes, desnudez/ropa puesta), calzado, medias y medias panty, cuerpo (pecho, cintura, caderas, músculos), poses y ángulos**, más **espalda/nuca, glúteos, entrepierna/ano/genitales** (adultos), ropa interior visible y pezones cubiertos, **fluidos/reacciones NSFW** (saliva, sudor, semen, flujo vaginal, preseminal, sangre menstrual, aliento) y **embarazo (SFW/NSFW)**, además de **identidad y orientación** (hetero, bi, pan, asexual, lesbiana/yuri, gay/yaoi, femboy, trans, futanari trans/intersex/inverso, no binario), **especies** (humano, antropomorfo/furry, kemonomimi, alien/xeno, paranormal, elfo, no muerto, vegetal, animal ficticio, monstruo, robot, cíborg, mecha, **pokémon, digimon, gijinka, fakemon, dragón, slime, hada, sirena, centauro, yokai, kaiju**), **relaciones** (parejas, amigos, familiares adultas —incluidos abuelos, bisabuelos, tatarabuelos y ancestros/linaje—, incesto NSFW, interracial, humano-antropomorfo, grupales/colectivo SFW, sexo grupal NSFW, promiscuidad) y **kinks extremos** (BDSM, degradación, parafilia, coprofilia, pañales de adulto, inflación, obesidad, urofília, exageración, bragas manchadas, prolapso, menstruación) solo con descargo extremo; y en escena **época, interiores, exteriores, clase/lujo y decoración**. Las opciones íntimas/adultas solo se muestran con la puerta de edad superada y el proyecto en NSFW; las marcadas **extremas** exigen además activar el **descargo adicional** de contenido extremo en Configuración (revocable, con versión). Cualquier opción adulta cuenta como contenido sexual para la regla dura de menores.
-- Hub local: carga de archivos, registro de archivos locales autorizados, descarga directa por URL con **cola persistente** (progreso, pausa, reanudación con `Range`, cancelación y reintento), catálogo con metadatos/SAFETENSORS, previsualizaciones y búsqueda en APIs oficiales de CivitAI, Hugging Face, GitHub, **GitLab, Bitbucket** e Internet Archive. Los resultados de búsqueda incluyen **descarga por API del proveedor** (en **CivitAI con selectores de versión y archivo**, en el resto el primer archivo de modelo compatible; tokens de proveedor adjuntados automáticamente, incluidos GitLab `PRIVATE-TOKEN` y Bitbucket `Bearer`; puerta de edad para resultados adultos) que encola en la misma cola persistente. Los **enlaces compartidos de Google Drive y Dropbox** se convierten solos a descarga directa (con el flujo de confirmación de Drive para archivos grandes). La pestaña de búsqueda muestra un **campo de token para el proveedor elegido** (CivitAI, Hugging Face, GitHub): contraseña con botón de revelado incrustado, estado "guardado" y borrado; el valor nunca se muestra completo ni se exporta. Para despliegues con varios procesos existe un **worker independiente de cola**: `STUDIO_QUEUE_MODE=worker` en el proceso web y `python manage.py studio_queue_worker` (proceso `queue` en el `Procfile`). **Motor de descarga seleccionable** en Configuración (`download_engine`): `auto` usa **gdown** para Google Drive público y **aria2c/wget** para URLs públicas directas; `requests` es el motor interno reanudable; también se puede forzar `aria2c`, `wget` o `gdown`. Si el proveedor tiene token de API configurado (CivitAI, Hugging Face, GitHub, GitLab, Bitbucket), o la herramienta falla, se usa/reintenta el descargador interno sin exponer credenciales. gdown se usa sin cookies; no se eluden captchas, paywalls ni accesos privados, y las carpetas de Google Drive no están soportadas en la cola. El catálogo usa **DataTables server-side** (paginación, búsqueda y orden en el servidor) para mantenerse ligero en catálogos grandes.
-- **Checkpoints NoobAI-XL**: al registrar un checkpoint se detecta automáticamente la rama `epsilon` o `v-pred` desde el nombre **y desde los metadatos SAFETENSORS** (los metadatos ganan en caso de conflicto) y se sugiere un perfil recomendado; la variante, el perfil y los defaults de receta (sampler, scheduler, steps, CFG, predicción) se editan en el modal de perfil del checkpoint (**Hub** → ficha del checkpoint). El compilador aplica esos defaults solo cuando el proyecto deja el campo vacío, con procedencia (`defaults_applied`) en `recipe.json` y `report.md`, y declara `Prediction` en `settings.txt`. **En el editor:** pestaña **Receta** → campo **Checkpoint** (autocompletado de assets registrados; al detectarlo aparece el aviso con los defaults y el botón **Aplicar perfil**); el **Banco de tags** está en la barra del editor.
-- Hub de repositorios: importación de repositorios **Mercurial (Hg)** y **Subversion (SVN)** autorizados por URL HTTP(S), con revisión opcional, catálogo de nuevos/duplicados/omitidos y sin ejecutar código del repositorio. Solo se incorporan extensiones de modelo/asset reconocidas.
-- **Configuración por atributo en taxonomía y editor**: cada opción admite **color** (hex con muestra), **peso sugerido** (0–4), **tamaño**, **estilo**, **forma** y marcas adult/extreme; el editor estructurado muestra y **conserva todos los campos** (incluidos extras y `special`); la búsqueda y las fichas usan esos metadatos, y el compilador aplica el peso sugerido si no hay override. Taxonomía integrada ampliada (49 categorías, 720 opciones) con los colores principales de cabello, ojos, piel y ropa, además de tamaños, formas y estilos de cabello, ojos, rostro, cuerpo y ropa (ajuste, estampados, estilo y forma).
-- Configuración sin cuenta: idioma (ES/EN + packs), temas, estilo de prompt por defecto, rutas, Hub, tokens de proveedores en archivo separado, rendimiento, contenido, respaldo de preferencias, **editor JSON versionado de la taxonomía**, **Taxonomía visual estructurada** (árbol de categorías/opciones con etiquetas es/en, tags y NL; los IDs de seguridad no se pueden cambiar ni quitar), **importación de JSON externo con vista previa de diff** e **historial de versiones con comparación y restauración** (`data/config/taxonomy_history/`; cada guardado conserva la versión anterior, incluida la primera versión integrada). Todo está en **Ajustes → tarjeta Taxonomía**: arriba el editor JSON y **Importar archivo JSON**, debajo **Taxonomía visual** e **Historial de versiones**.
-- La taxonomía personalizada vive en `data/config/taxonomy.json`; se valida al guardar y no permite quitar los IDs de seguridad `age_child`/`age_teen`. Los proyectos existentes conservan sus IDs de opciones.
-- Puerta de edad NSFW, descargo de riesgos versionado, protecciones opcionales con consentimiento y bloqueo duro de contenido sexual con personajes menores, de edad desconocida o con presentación infantil.
-- **Diagnóstico avanzado** en la página **Diagnóstico de imagen**: análisis técnico local determinista de imágenes generadas (integridad, dimensiones, color, exposición, foco/ruido, compresión JPEG) con causas y recomendaciones; **diagnóstico semántico externo opcional bajo demanda** (VLM configurado: revisa manos, pies, cara, cabello, ropa, accesorios, anatomía, objetos, texto, composición, iluminación y fondo; devuelve hallazgos con área, etiquetas negativas/positivas sugeridas y acciones; solo envía la imagen si marcas la casilla y nunca infiere identidad ni edad); **analizadores locales dedicados en workers separados**: **manos** con MediaPipe HandLandmarker (`manage.py studio_hands`; hasta 4 manos, lateralidad, 21 landmarks y confianza) y **anomalías/anatomía** con un modelo ONNX DINOv3/PixlVault (`manage.py studio_anatomy`; 14 etiquetas documentadas como `bad anatomy`, `malformed hand/foot/eyes/teeth`, etc., más 32 etiquetas extendidas del vocabulario del modelo para manos, pies, cara, cabello, ropa, accesorios, cuerpo, objetos y artefactos, marcadas como indicios de baja prioridad) y **plan de corrección** (negativos, refuerzos positivos y acciones por área; botones para copiar y para **aplicar negativos a un proyecto**; el Studio no regenera ni edita la imagen). Ambos analizadores locales aparecen como casillas cuando el modelo está disponible, son indicios estructurales, no veredictos, y nunca infieren identidad ni edad. Los presets de negativos del editor añaden grupos para pies, piel, cabello, accesorios y objetos.
-- **Copiar y leer prompts**: botones visibles de copiar/pegar en positivo y negativo (extra y compilados), «Copiar positivo + negativo» y modal **Leer y detectar prompt pegado** (taxonomía, pesos, BREAK, LoRA/embeddings/artistas, duplicados, infotext A1111, texto limpio; aplicar reemplazando o añadiendo).
-- **Límite de tamaño de descarga configurable** (`max_download_mb`, 0 = sin límite): los trabajos que lo superan pasan a error y se borra el parcial.
-- **Descifrado avanzado** en la página **Referencia**: recorte guiado, análisis local de paleta/iluminación, mapas de bordes/profundidad/pose, tagger local ONNX, aceptación/rechazo de controles y tags candidatos; VLM externo OpenAI-compatible opcional, solo mediante botón explícito, con caption y tags. Manos y anatomía están en **Diagnóstico de imagen**.
-- **Planificador de páginas de cómic/manga** en el editor de proyecto: layouts de 1, 2, 3 o 4 paneles, wireframe por página, orden de lectura LTR/RTL, personajes por panel, entorno, diálogo, cartela, prompt y negativo por viñeta, coordenadas editables y exportación de `pages.json` más un archivo de prompt compilado por panel dentro del ZIP. **Render final opcional** por página con backend externo **A1111/Forge (`/sdapi/v1/txt2img`), ComfyUI (`/prompt` + `/history` + `/view`) o SwarmUI (`GenerateText2Image`)** (`POST /api/projects/<id>/pages/render/`): envía cada prompt compilado solo al pulsar el botón (con confirmación), compone el PNG con título, bordes, diálogo y cartelas, y lo guarda en `data/page_renders/`; el navegador muestra el resultado con apertura/descarga y al recargar recupera el último render guardado por página. El backend se elige en Ajustes y las URLs se configuran allí (SwarmUI reutiliza su URL/token). Es una petición síncrona por página: puede tardar; con Gunicorn usa un `--timeout` amplio (el Dockerfile usa 3600 s). Sin backend configurado todo funciona como antes (wireframe y exportación).
-- **Body sliders (mapa de pose/cuerpo)**: en la pestaña Silueta, panel radial **Fit / Curvy / Thin / Soft** con presets Off/20/40/60/80%, puntos seleccionables, sliders por eje y lectura de valores; se guarda por personaje y el compilador lo convierte en tags de complexión ponderados de la taxonomía (dialecto tags) o en frases NL (FLUX/SD3), respetando la opción manual del personaje.
-- **Prompting regional (fase inicial)**: regiones rectangulares con peso, prompt, negativo y personajes asociados, edición visual en el editor y exportación de `regions.json`, máscara PNG y un recetario **experimental para A1111/Forge Regional Prompter** (modo Mask) con `alwayson_scripts`. Las mismas regiones se muestran como **overlays sobre la silueta**: botón **Dibujar región** (arrastrar para crear, arrastrar la caja para moverla, esquina para redimensionarla, sincronizado con la pestaña Regiones). El ZIP incluye también el **modo Matrix experimental** (`regions/a1111_matrix.json` y `regions/a1111_matrix_prompt.txt` con `ADDCOL`/`ADDROW`) y el **backend Forge Couple experimental** (`recipe.regional_backend`): modo **Advanced** con `mapping` de cajas y fila de fondo a imagen completa, o modo **Mask** con una máscara PNG en escala de grises por región embebida en base64; se exportan `regions/forge_couple.json`, `regions/forge_couple_mask.json`, los prompts/negativos y `regions/forge_couple_mask_NN.png`, con los args oficiales en `alwayson_scripts["forge couple"]`. También se exporta el backend **SwarmUI** (`recipe.regional_backend=swarmui_region`): `regions/swarmui_prompt.txt` usa la sintaxis nativa `<region:x,y,width,height,strength> prompt` y `regions/swarmui_negative.txt`; no admite negativos por región. Se añaden dos backends más: **Regional Prompter Matrix** como adaptador principal (`regional_prompter_matrix`, con `regions/a1111_matrix.json`) y **Latent Couple extension** (`latent_couple`, two-shot): `regions/latent_couple.json` y `regions/latent_couple_prompt.txt` con subprompts `AND`, rejilla 100×100 y argumentos de `Latent Couple extension`; los pesos se limitan a 1.0 y el negativo por región no se aplica. El selector de backend está en la pestaña Receta.
-- **Arranque y producción**: instaladores y actualizadores por OS (Windows/macOS/Linux con `.venv` y dependencias), launchers de doble clic, `manage.py studio_start` (arranque con apertura del navegador en local, proxy de puertos en Colab/Lightning.ai y túneles públicos Gradio/Pinggy/Cloudflare/ngrok), cuadernos para Colab/Kaggle/Lightning.ai, `manage.py studio_update`, `manage.py studio_doctor` (diálogo/JSON) para diagnosticar el entorno, estáticos con WhiteNoise, `Procfile`, `requirements-prod.txt`, `Dockerfile` y `.env.example`. Los túneles se generan antes de iniciar el servidor y los enlaces se muestran cuando Django ya está escuchando; Gradio es la URL principal si está disponible. La instalación, actualización y arranque locales muestran una **UI de consola por fases** con barras de progreso, estado, consola en streaming y resumen de avisos/errores; los cuadernos añaden **formularios** (nativos en Colab/Kaggle, ipywidgets en Lightning), paneles de estado/progreso/consola en cada celda y una celda de actualización.
-- **Exportación multi-interfaz**: paquete A1111/Forge (por defecto) y, eligiendo el destino en el editor, **workflow experimental de ComfyUI** (`comfy/workflow.json` + `workflow_api.json`: checkpoint, LoRA como nodos encadenados, CLIP positivo/negativo, KSampler, VAE y guardado; los `<lora:…>` se convierten en nodos y los embeddings se añaden al texto; si la receta declara `controlnet` se añaden `LoadImage`, `ControlNetLoader` y `ControlNetApplyAdvanced`; **plantilla hires** con `LatentUpscaleBy` ×1.5 + segundo KSampler; **plantilla regional** con `ConditioningSetArea`/`ConditioningCombine` nativos (una caja por región, negativo por región no aplicado); **plantilla regional_mask** con `SolidMask` + `MaskComposite` + `ConditioningSetMask` nativos; **plantilla img2img** con `LoadImage` + `VAEEncode` + `KSampler` (init_image/denoise); **plantilla inpaint** con `LoadImage` + `LoadImageMask` + `VAEEncodeForInpaint` (init_image/init_mask/mask_grow); **plantilla upscale** con `LoadImage` + `ImageScaleBy` + `VAEEncode` (upscale_factor); **plantillas combinadas** `img2img_hires`, `inpaint_hires`, `regional_hires` y `regional_mask_hires` (esas bases + etapa hires nativa); **hook de extensiones del operador** (`data/config/comfy_extensions.json` + ajuste en Configuración) para nodos de terceros en `workflow_api.json` con ejemplo ADetailer/Impact Pack en `docs/comfy_extensions_adetailer.example.json` (nombres y campos requeridos alineados con Impact Pack V9.6.x/Impact Subpack; falta la ejecución real); `comfy/features.json` declara qué se genera y qué no —ADetailer, upscalers de modelo y páginas quedan fuera y nunca se inventan nodos de terceros, mientras las máscaras regionales, inpaint y upscale de imagen usan nodos nativos) y **receta de referencia de SwarmUI** (`swarmui/recipe.json` + prompts por canal; botón **Abrir SwarmUI** con URL configurable y copia del prompt positivo como handoff manual, sin envío automático). **Guardar preset en SwarmUI** crea/sobrescribe un preset T2I vía la API oficial (`GetNewSession` + `ListT2IParams` + `AddNewPreset`), con token opcional `swarmui_token` (`swarm_token`), y devuelve los parámetros no mapeables; no genera imágenes. El `manifest.json` resume los archivos por interfaz; interfaz desconocida → 400, bloqueo de seguridad → 409.
-- UI con Bootstrap 5, CSS3, jQuery 3, AJAX, SweetAlert2, DataTables, **PhotoSwipe 5** (galería con zoom para previsualizaciones), portapapeles, descargas TXT/JSON y paquete ZIP A1111/Forge.
+## Contenido
 
-- **Matriz de hardware por release**: `GET /api/hardware/matrix/` y la tarjeta de Configuración muestran las familias de dispositivo por OS/runtime (CPU, CUDA, ROCm, XPU, NPU, MPS, TPU remoto) con su estado en este equipo (Disponible / No detectado / No soportado y motivo), más los niveles de RAM por analizador (4 GB núcleo/bordes/diagnóstico; 8 GB profundidad/pose/tagger/manos/anatomía; VLM según modelo). La preferencia de dispositivo (`auto`, `cpu`, `cuda`, `rocm`, `xpu`, `mps`, `npu`, `tpu`) se aplica en los workers ONNX; para NPU se usan los proveedores QNN, VitisAI, OpenVINO, CoreML, CANN o RKNPU según el wheel/runtime instalado, con opciones específicas (OpenVINO `device_type=NPU`, CoreML `CPUAndNeuralEngine`) y respaldo a CPU si la sesión acelerada falla. `studio_doctor` y `studio_smoke` informan hardware NPU detectado y proveedores reales; en este equipo (Intel i3-1215U) no hay NPU, por lo que la ejecución NPU real queda pendiente de un host compatible. `studio_doctor --json` incluye la matriz.
-- **Optimizador de recursos (RAM/CPU/GPU/TPU/NPU)**: en **Ajustes → Optimizador de recursos** se elige un perfil (`auto`, `eco`, `balanced`, `performance`) y se aplican de forma atómica `low_memory`, `device`, `download_concurrency` y `worker_threads` según CPU/RAM detectadas. En CLI: `python manage.py studio_optimize [--profile auto|eco|balanced|performance] [--apply] [--json]`. Los límites de hilos se aplican de verdad en los workers ONNX (`SessionOptions.intra_op_num_threads`/`inter_op_num_threads`) y en el entorno de los subprocesos (`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS`, `NUMEXPR_NUM_THREADS`, `VECLIB_MAXIMUM_THREADS`); con bajo consumo se desactivan arena y mem-pattern de CPU de ONNX Runtime y se limita la concurrencia de descargas. **El Studio no ejecuta difusión**: GPU/TPU/NPU solo se usan en los workers ONNX opcionales si el wheel instalado expone el proveedor; la UI web y la compilación de prompts siguen en CPU, y TPU local no está integrada (cae a CPU). Los cuadernos aplican el perfil desde el formulario **Configurar entorno** (`OPTIMIZE_RESOURCES`/`RESOURCE_PROFILE` en Colab/Kaggle; widgets en Lightning).
-- **Tag Core canónico (Danbooru + taggers)**: un solo vocabulario deduplicado para todos los modelos y checkpoints. Centraliza las etiquetas de los taggers instalados (`data/config/taggers/*`, además del tagger activo) y las fusiona con Danbooru en vivo; una clave canónica única normaliza mayúsculas, guiones bajos/espacios, escapes y alias, conserva los kaomoji, separa ratings y fusiona categorías con prioridad (general/character/copyright/artist/style/meta). La búsqueda devuelve una sola lista sin duplicados con recuento y procedencia, y el prompt se formatea según el perfil del proyecto (paréntesis escapados para perfiles de tags; frase simple para SD3/FLUX/Qwen). `studio_tag_core --build` genera el core local (cada tag una sola vez y vocabularios idénticos compartidos en label sets); `--status` y `--json` muestran la cobertura. La API central es `GET /api/tags/search/`, `GET /api/tags/browse/` y `GET /api/tags/status/` (las rutas `/api/booru/tags/` y `/api/booru/status/` siguen funcionando como alias); el botón **Banco de tags** muestra la procedencia de cada tag y el **Tagger local** de Referencia añade `prompt_tags` formateados para el perfil del proyecto seleccionado. Las credenciales de Danbooru (login y API key) se editan en Configuración → tokens y viven solo en `data/config/secrets.json`; el Studio no descarga ni redistribuye volcados de Danbooru. En este equipo se validaron 107 182 etiquetas de 8 modelos en **31 427 tags canónicos, 4 label sets**; el core y las etiquetas no se versionan.
-- **Atributos del Tag Core en el editor**: nueva pestaña **Atributos** siempre presente en el proyecto. Ofrece catálogo visual por categoría (tarjetas con color, icono, fuente, recuento y vista previa del prompt), búsqueda local + Danbooru, filtros por categoría —incluido **Todos**— y **texto libre**; el selector local muestra los resultados por páginas con **Cargar más** hasta recorrer todo el catálogo. Los atributos elegidos se guardan en el proyecto (`core_attributes`), se pueden reordenar con flechas, quitar individualmente o limpiar con confirmación, y se compilan en el prompt positivo con el formato del perfil/checkpoint efectivo; se eliminó el tope fijo de 80 atributos seleccionados. Se evitan duplicados con otros bloques del prompt y dentro de la selección; los ratings se rechazan y la regla dura de seguridad también analiza los atributos de texto libre. Los atributos de categoría **artist** usan el prefijo del perfil (`artist:`, `@`) o «in the style of …» en perfiles NL. El catálogo inicial usa `GET /api/tags/browse/` (local, ordenado por uso, con `category=all` y `offset`) y la búsqueda usa el Tag Core. No hay miniaturas de imágenes porque el core solo contiene etiquetas, no assets.
-- **Banco de tags completo en Personajes, Escena, Silueta y atributos**: el banco de tags y el selector de atributos aceptan `category=all` y paginación local; las pestañas **Personajes**, **Escena** y **Silueta** tienen botón **Banco de tags** que abre el catálogo completo (local + Danbooru) y añade con `+ Prompt` al texto positivo libre de la escena o con `+ Personaje` a los tags extra del personaje seleccionado. **Silueta** muestra además un panel fijo de **Pose, expresión y acciones** y un campo de tags extra del personaje, para editar postura/gestos sin depender de la zona seleccionada. La taxonomía curada sigue disponible, pero ya no es la única vía: cualquier tag del banco puede añadirse a personajes y escena. Los ratings siguen excluidos y los resultados remotos de Danbooru mantienen su caché y credenciales.
-- **Presupuesto de tokens al máximo, sin bloqueo:** todos los perfiles usan `token_limit=16000` (el máximo aceptado por los overrides); si el prompt lo supera, el Studio muestra un aviso, pero **no trunca ni bloquea** la compilación, exportación ni el trabajo local/en cuadernos. El límite real de cada encoder lo aplica el modelo/backend.
-- **Variantes de perfil y parámetros**: Illustrious XL 0.1 y 2.0; Anima base, Aesthetic y Turbo (Turbo con pasos/CFG propios). La detección por nombre del checkpoint sugiere la variante y sus defaults de receta; VAE, dimensiones, seed, sampler, scheduler, steps, CFG, predicción, upscaler y el resto de la receta se leen/editan en la pestaña Receta y se exportan.
-- **Estilos, calidad y negativos en el editor**: temática visual (anime, toon, semirrealista, realista, pictórico, chibi, cuento, vectorial, low poly, plastilina, boceto), **varios artistas** por proyecto (a mano o desde el banco de tags de artistas; prefijo `@` en Anima, frase «in the style of …» en NL), selectores de **calidad** y **detalle**, y **asistente de negativos** con presets de anatomía/manos/extremidades, ropa, entorno/fondo, artefactos/corrupción, anatomía mezclada entre varios personajes (solo con 2+) y recortes de encuadre, con añadir/quitar seleccionados o recomendados.
-- **Accesibilidad y atajos**: enlace «Saltar al contenido», landmark principal, foco visible, modal de **atajos de teclado** (`?` o botón en la barra) con Ctrl+S guardar, Ctrl+Enter compilar y Ctrl+K banco de tags (en el editor), estado de guardado anunciado (`aria-live`) y `aria-current` en la navegación. **Auditoría axe-core WCAG 2 A/AA sin violaciones** en Chromium, Firefox y WebKit (105 scans: 7 páginas × 5 viewports × 3 motores) y **WCAG 2.1 A/AA sin violaciones** en las 7 páginas principales; se corrigió el nombre accesible de la marca y se tradujo el botón de navegación. Nombres accesibles en controles icono-only, prompts y DataTables; **prueba real con NVDA** (Guidepup) que anuncia el salto al contenido, los encabezados y los nombres accesibles; harness opcional en `scripts/accessibility/` (Node 24+).
-- - **Tokens de API en Configuración**: gestor central con todos los proveedores disponibles (CivitAI, Hugging Face, GitHub, GitLab, Bitbucket, Patreon, Gumroad, Google Drive, Dropbox, Discord, Twitter/X, visión OpenAI-compatible, LLM de descripción y login + API key de Danbooru), agrupados en Hub y descargas / Banco de tags / Visión externa / LLM de descripción, con estado Guardado/Sin configurar, revelado de contraseña, **borrado individual y total**, y guardado en `data/config/secrets.json` (nunca en proyectos, exportaciones ni logs). Son los mismos tokens que usan el Hub (búsqueda y descargas), el banco de tags, la visión externa y el motor de descripción.
-- **Asistente de enlaces del Hub**: al pegar una URL en «por URL» se detecta el proveedor y se muestra la ruta honesta (API oficial, enlace compartido convertido con su URL directa, o enlace autorizado/archivo local con guía bilingüe), incluyendo MEGA, MediaFire, TeraBox, SeaArt, PixAI, Tensor.Art, Patreon, Gumroad, Discord y Twitter/X; GitLab y Bitbucket ya tienen búsqueda y descarga por API; `GET /api/hub/link/?url=…`. Sin eludir accesos, captchas, cuotas ni paywalls.
-- **Importación inversa de recetas**: en la página Importar, tarjeta "Importar receta (SwarmUI / JSON del Studio)" para pegar `swarmui/recipe.json` o un `project.json` exportado por el Studio; importa prompts y parámetros de receta (checkpoint, VAE, sampler, steps, CFG, seed, tamaño, LoRA/embeddings, plantilla) con modo reemplazo/agregado, saneo de rangos y avisos por valores omitidos. Personajes, escena, regiones y páginas no se importan en este flujo; el envío automático de preset a SwarmUI sí está implementado en el editor mediante su API oficial (`GetNewSession`/`ListT2IParams`/`AddNewPreset`).
-- **Importación de metadatos SwarmUI**: las imágenes de SwarmUI guardan `{"sui_image_params": ...}` en el chunk PNG `parameters` (o EXIF `UserComment` en JPEG). El importador lo detecta —también al pegar el JSON completo—, extrae prompt positivo, negativo y parámetros de generación (modelo, seed, steps, `cfgscale`→`cfg_scale`, sampler, scheduler, dimensiones, LoRA, etc.), añade `sui_extra_data` y `sui_models`, y ejecuta el análisis/corrección de duplicados; ya no intenta tratar el JSON como si fuera un prompt. Validado con un PNG real de SwarmUI (`sui_image_params` presente).
-- **Despliegue y verificación de release**: `manage.py studio_smoke [--json]`, scripts `scripts/smoke.ps1` / `scripts/smoke.sh`, `scripts/docker_smoke.sh`, `docker-compose.yml` (web con `STUDIO_QUEUE_MODE=worker` + worker `studio_queue_worker` + volumen de datos) y guía/checklist completa en [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). `studio_doctor` informa también la disponibilidad de tagger, profundidad, pose, manos y anatomía. El build/arranque real en Docker se validó en el CI de GitHub; el despliegue Linux/cloud concreto sigue pendiente de un host.
-- **Enlaces Discord/X/Gumroad con API oficial**: un mensaje de Discord, un tweet o un producto de Gumroad autorizado se resuelve con el token guardado (Discord bot / X Bearer / Gumroad token) mediante «Resolver con API y descargar» (`POST /api/hub/link/resolve/`); adjuntos de modelo en Discord, fotos en X y archivos de productos propios en Gumroad; 401/403 y tokens ausentes dan errores claros. Cooldown de 10 min tras 429 en búsquedas y `licenses` en el manifest de exportación.
-- **Páginas**: el ZIP incluye `pages.json`, prompts por panel, **wireframe SVG** y **render PNG local del layout** por página (`pages/page-NN-wireframe.svg`, `pages/page-NN.png`); el `manifest.json` cuenta prompts, wireframes y renders. La **imagen final IA** solo se genera desde el planificador cuando hay un backend configurado (**A1111/Forge, ComfyUI o SwarmUI**) y se pulsa **Renderizar página**; el render se guarda aparte en `data/page_renders/` y no se añade automáticamente al ZIP.
-- **Analizadores reales validados**: este equipo tiene instalados `numpy`, `onnxruntime` y `mediapipe` y modelos en `data/config/` (ignorado por Git): tagger WD14 moat-tagger-v2, Depth Anything V2 small cuantizado, MediaPipe 1.5 Tasks PoseLandmarker lite, MediaPipe HandLandmarker (`hand_landmarker.task`) y el tagger de anomalías PixlVault convertido a ONNX (`anomaly_tagger.onnx` + labels/meta). `studio_smoke` informa `tagger_optional available=True`, `guides_optional depth=True pose=True`, `hands_optional available=True` y `anatomy_optional available=True`. También se validaron **WD14 ViT v1.4 (9083 etiquetas) y SwinV2 v3 (10861)**, **taggers WD EVA02-Large v3 y ViT-Large v3 (ONNX), EVA02 canary 2026 (conversión timm) y PixAI Tagger v1.0 (ONNX comunitario)**, **Depth Anything V2 base cuantizado y small fp32**, **PoseLandmarker full**, **MediaPipe legacy 0.10.21** (`solutions.pose`) y **GPU DirectML** con `onnxruntime-directml` en la iGPU Intel UHD (tagger y profundidad funcionales, más lentos que CPU). El catálogo de taggers se consulta con `python manage.py studio_tagger --models`. CUDA/ROCm/OpenVINO/CoreML y TPU no se han validado por falta de hardware; `studio_doctor` muestra los proveedores ONNX disponibles/resueltos y `tpu` cae a CPU. El lector de adjuntos usa además `pypdf`, `faster-whisper` 1.2.1 (Whisper `small`) y el tagger local para imágenes; en instalaciones nuevas los extras/modelos son opcionales (`requirements-extra.txt`, `docs/DEPLOYMENT.md`), pero voz/imagen local requieren instalar los extras y descargar los modelos correspondientes.
-- **Navegadores y dispositivos**: `scripts/browser_smoke.py` admite `--browser edge|chrome|firefox|safari` y `--viewports small,mobile,tablet,desktop,wide|all`; pasó en **Edge y Firefox** con los 5 viewports (40 páginas cada uno; Firefox en Windows limita los dos más estrechos a 500 px y se registra el ancho real). El smoke Playwright (`scripts/accessibility/a11y-smoke.mjs`) cubre Chromium/Firefox/WebKit (motor Safari) con viewports exactos, y `scripts/accessibility/` incluye la prueba real de lector de pantalla. Safari real (safaridriver) y VoiceOver requieren macOS; aquí no se pudieron ejecutar.
-- **Motores de descarga externos validados**: con `aria2c` 1.37.0, `wget` 1.25.0 y `gdown` 7.0.0 reales se descargaron un PNG público directo (15 770 bytes con aria2c, wget y auto→aria2c), un `config.json` público de Hugging Face sin token (570 bytes, auto→aria2c) y un archivo público de Google Drive (6 640 bytes con gdown), verificando el asset registrado; también se probaron pausa/reanudación con aria2c y wget y el respaldo automático al motor interno si el binario falla. `studio_doctor` y `studio_smoke` informan la disponibilidad y el motor seleccionado. No se descargan carpetas de Drive ni se eluden accesos.
-- **CI**: `.github/workflows/ci.yml` ejecuta tests en Ubuntu/Windows, `collectstatic`, `studio_doctor`, `studio_smoke` y `node --check`, más un job Docker (build + arranque + health + `studio_smoke`); la última ejecución verde (Ubuntu, Windows y Docker) está en la pestaña Actions y se actualiza con cada push. `scripts/browser_smoke.py` pasó en Edge y Firefox con los 5 viewports (40 páginas cada uno; Firefox en Windows limita los dos más estrechos a 500 px); el arnés `scripts/accessibility/` añade axe-core multi-motor y NVDA real (ver `docs/DEPLOYMENT.md`).
-- Las pruebas actuales son 298 y cubren ausencia de base de datos/login, render de páginas, UI de consola/cuadernos (progreso, avisos/errores, formularios y planes de instalación/actualización), LLM local en la nube (comando `studio_llm`, instalación portable/extracción, arranque de Ollama, configuración y celdas de los cuadernos), recolección automática de estáticos con `DEBUG=0`, optimizador de recursos (perfiles RAM/CPU, entorno de hilos de workers, API y controles de Configuración), banco completo con categoría «Todos» y paginación, controles de Personajes/Escena/Silueta y poses, límite máximo de tokens sin bloqueo, extracción de metadatos SwarmUI desde texto y PNG, marcador de instalación que evita reinstalar en el arranque, entrypoints directos por OS (.bat/.sh/.command), compilación, overrides de perfil y de checkpoint, defaults de receta y detección NoobAI (nombre y metadatos SAFETENSORS), planificador de páginas, prompting regional (máscara + modo Matrix con `ADDCOL`/`ADDROW` + Forge Couple Advanced/Mask + región sobre silueta en el editor), body sliders (tags ponderados y frases NL), taxonomía ampliada (categorías/opciones extra con flags `adult`/`extreme`, aviso en SFW y bloqueo de menores con opciones adultas), contenido extremo con descargo adicional versionado (API + persistencia + gate), embarazo en SFW, seguridad de contenido, conversión, importación, catálogo (incluida la paginación server-side), exportación multi-interfaz (workflow ComfyUI determinista con LoRA/embeddings/ControlNet, plantillas hires/regional/regional_mask/img2img/inpaint/upscale y receta SwarmUI), historial de taxonomía (instantáneas, diff y restauración, con límite) y editor estructurado de taxonomía, tokens, NSFW, previsualizaciones adultas, diagnóstico, cola de descargas con pausa/reanudación Range, modo worker de la cola (`studio_queue_worker`, control cross-process y recuperación de trabajos huérfanos), descargas por API de CivitAI/Hugging Face/GitHub/GitLab/Bitbucket/Internet Archive con tokens y puerta de edad, resolución de enlaces compartidos de Drive/Dropbox con confirmación de Drive, guardado/borrado de tokens de proveedor y el campo de token del Hub, recorte guiado de referencia y capas de guía (mapa de bordes Sobel determinista, disponibilidad de profundidad/pose y rechazo claro sin extras), tagger local (etiquetas CSV/JSON/TXT, preprocesado, worker subprocess y disponibilidad), catálogo y perfiles de taggers (`wd14`/`timm_bgr`/`pixai`, umbrales por etiqueta/categoría, separación de ratings, NCHW y conversión timm/PixAI), Tag Core canónico (normalización/alias/kaomoji, ratings separados, dedupe de vocabularios y label sets, merge local+Danbooru, formato por perfil y overrides de checkpoint/proyecto, CLI/APIs/UI y tagger de Referencia), atributos del Tag Core en el editor (catálogo visual/browse, búsqueda, texto libre, selección/reordenar/quitar, guardado y recarga, compilado en tags/NL con dedupe, rechazo de ratings y regla de seguridad), motores de descarga externos (selección auto/aria2c/wget/gdown, gdown para Drive, respaldo al motor interno y cola con herramienta simulada), accesibilidad (nombres accesibles, etiquetas DataTables, contraste, arnés Playwright/axe y Guidepup), proveedores ONNX Runtime (auto/CPU/CUDA/ROCm/OpenVINO/CoreML/NPU (QNN/VitisAI/OpenVINO/CoreML/CANN/RKNPU)/TPU con caída CPU y opciones NPU), analizadores locales de manos (MediaPipe HandLandmarker, 21 landmarks, subprocess) y de anomalías anatómicas (ONNX DINOv3, umbrales documentados y extendidos por área, subprocess) integrados en Diagnóstico, plan de corrección por área con copiado/aplicación de negativos al proyecto, presets de negativos para pies/piel/cabello/accesorios/objetos, integración PhotoSwipe, detección de entorno y exposición local/túnel, túneles múltiples Gradio/Pinggy/Cloudflare con Gradio como principal, orden túneles→servidor→enlaces y CSRF/hosts dinámicos, `studio_start`/`studio_serve` con vigilante de padre, `studio_secrets` y `studio_fetch`, `studio_update --dry-run`, `requirements-extra.txt`, validez de los cuadernos Colab/Kaggle/Lightning.ai, taxonomía editable, descifrado por imagen (heurística local y adaptador VLM simulado), diagnóstico de entorno, WhiteNoise en modo producción y clonado real de un repositorio Mercurial local.
-- **Pruebas nuevas (motor descripción → prompt)**: ejemplo SFW completo con el analizador local ES/EN (personaje, túnica, pose, ángulo, negativos), dedupe, compilado, extracción de campos, NSFW con confirmación adulta y omisión en SFW, rechazo de menores y de tags/edad menor aunque el LLM los devuelva, LLM simulado con JSON, endpoint nativo de Ollama `/api/chat` con `use_mmap` y complemento local de positivos/negativos, fallback al endpoint de visión, fallback local ante fallo del LLM, API y página Describir. Validación real con Ollama 0.40.25 + qwen2.5:7b en CPU (no con otros modelos/proveedores). Se suman pruebas de selección de checkpoint (perfil recomendado y overrides), contexto de adjuntos en el motor, endpoint de adjuntos con texto/PDF/DOCX/imagen/binario, tagger local, Whisper/audio/video simulados; también se validaron localmente PDF, DOCX, PNG, WAV y un MP4 sin audio con los lectores reales.
+- [Qué es y qué no es](#qué-es-y-qué-no-es)
+- [Funciones principales](#funciones-principales)
+- [Recorridos de uso](#recorridos-de-uso)
+- [Instalación y ejecución](#instalación-y-ejecución)
+- [Arquitectura técnica](#arquitectura-técnica)
+- [Compatibilidad e integraciones](#compatibilidad-e-integraciones)
+- [Privacidad y seguridad](#privacidad-y-seguridad)
+- [Límites de v0.1.0](#límites-de-v010)
+- [Licencia](#licencia)
+
+## Qué es y qué no es
+
+El Studio es una aplicación de **autoría y preparación de prompts**, no un
+generador de imágenes. Su núcleo no carga modelos de difusión ni requiere una
+GPU: organiza las instrucciones y las compila para el perfil seleccionado.
+Cuando se solicita el render de una página, el trabajo se envía al backend
+externo que el operador configuró.
+
+La aplicación es de un solo operador y no incorpora cuentas, login ni base de
+datos. Los proyectos y los ajustes se guardan en archivos locales. Por tanto,
+una instalación expuesta a Internet necesita protección en el proxy, túnel o
+red que la rodea.
+
+## Funciones principales
+
+### Autoría y compilación
+
+- Editor de proyectos con campos positivos y negativos, controles de escena,
+  personajes, atributos, pesos y receta.
+- Taxonomía seleccionable y ampliable, organizada por escena y personaje:
+  entorno, iluminación, cámara, estilo, cabello, ojos, ropa, pose, expresión y
+  otros rasgos visuales. Los tags libres también pueden añadirse desde el
+  banco de tags.
+- Varios personajes, identidad y conteos derivados de las fichas, artistas y
+  ajustes de complexión. La silueta ayuda a organizar zonas, capas y regiones.
+- Perfiles para familias Stable Diffusion y modelos relacionados, con salida
+  en formato de tags o lenguaje natural según el perfil.
+- Compilador determinista de prompt positivo y negativo, pesos, LoRA,
+  embeddings, palabras de activación, segmentos `BREAK`, estimación de tokens y
+  diagnósticos. El compilador no trunca silenciosamente el prompt.
+- Ajustes y overrides por proyecto o checkpoint, con la receta mantenida
+  separada del texto del prompt.
+
+### Lectura, conversión y exportación
+
+- Importación de prompts pegados, infotext de A1111 y metadatos de imágenes
+  compatibles, incluidos PNG/JPEG de SwarmUI.
+- Análisis de duplicados, pesos, referencias a assets y parámetros detectados;
+  el usuario decide si reemplazar o agregar contenido al proyecto.
+- Conversión entre perfiles e interfaces compatibles, con informe de cambios y
+  elementos que no se pudieron representar. Una conversión de texto no promete
+  equivalencia visual entre checkpoints.
+- Exportación de texto y proyecto ZIP con prompts, receta, manifest e informes.
+  Los adaptadores pueden incluir workflows de ComfyUI o archivos de referencia
+  de SwarmUI; revisa el manifest y las notas de compatibilidad antes de usar
+  módulos experimentales.
+
+### Descripción, referencia y diagnóstico
+
+- **Describir:** convierte texto en español o inglés en campos y un proyecto
+  editable. Puede usar un endpoint LLM compatible o un analizador local
+  determinista. El LLM es opcional; el Studio no lo incluye ni ejecuta por
+  defecto.
+- Adjuntos opcionales: extracción de texto de formatos compatibles, lectura de
+  metadatos e imágenes y transcripción de audio/video cuando se instalan los
+  extras requeridos.
+- **Referencia:** análisis local de propiedades de imagen y sugerencias de
+  paleta, composición o tags. Un servicio visual externo solo recibe imágenes
+  cuando el usuario lo invoca explícitamente.
+- **Diagnóstico de imagen:** controles técnicos y analizadores opcionales de
+  manos, anatomía o contenido semántico. Sus resultados son indicios, no
+  veredictos; el Studio no edita ni regenera la imagen.
+- **Páginas de cómic/manga:** planifica páginas, paneles, orden de lectura,
+  personajes, diálogo, cartelas y prompts. El render final es opcional y usa
+  un backend externo configurado.
+
+### Catálogo y configuración
+
+- Hub para registrar assets locales y gestionar descargas autorizadas desde
+  proveedores compatibles. Incluye cola con estado, pausa/reanudación y
+  metadatos.
+- Integraciones de búsqueda/descarga con APIs oficiales de ciertos proveedores;
+  la disponibilidad depende del proveedor, del token y de los permisos del
+  usuario.
+- Banco canónico de tags que combina fuentes locales con búsquedas remotas
+  disponibles; los vocabularios y pesos de modelos externos no se redistribuyen.
+- Ajustes de idioma, apariencia, taxonomía, rendimiento, servicios y
+  credenciales. Los secretos se guardan separados de proyectos y exportaciones.
+
+## Recorridos de uso
+
+1. **Crear desde cero:** abre o crea un proyecto, elige el perfil de modelo y
+   completa escena, personajes, atributos y receta. Compila y revisa los
+   diagnósticos antes de copiar o exportar.
+2. **Convertir una descripción:** usa **Describir**, revisa el resultado
+   estructurado y las etiquetas inferidas, edítalo y guárdalo como proyecto.
+3. **Reutilizar un prompt:** importa el texto o los metadatos de una imagen,
+   comprueba qué se detectó y aplica el contenido reemplazando o agregándolo.
+4. **Preparar materiales:** registra assets en el Hub y relaciona el checkpoint,
+   LoRA u otros elementos con la receta. El Studio prepara los archivos de
+   salida; la generación ocurre en otra aplicación.
+5. **Planificar y revisar:** construye páginas/paneles, exporta el plan o
+   solicita el render opcional a un backend configurado. Usa Referencia o
+   Diagnóstico para analizar imágenes cuando sea necesario.
+
+La wiki contiene instrucciones paso a paso de estas funciones:
+[guía funcional](https://github.com/rgomezs2000/sd-prompter-studio/wiki).
+
+## Instalación y ejecución
+
+### Windows
+
+```powershell
+.\install-sd-prompter.bat
+.\start-sd-prompter.bat
+```
+
+### macOS
+
+```bash
+./install-sd-prompter.command
+./start-sd-prompter.command
+```
+
+### Linux
+
+```bash
+./install-sd-prompter.sh
+./start-sd-prompter.sh
+```
+
+El instalador crea un entorno Python local. Para voz, análisis local de
+imágenes y otros módulos opcionales, instala los extras disponibles durante la
+configuración; pueden requerir modelos descargados aparte y más memoria.
+
+Hay cuadernos para [Google Colab](notebooks/colab.ipynb),
+[Kaggle](notebooks/kaggle.ipynb) y
+[Lightning.ai](notebooks/lightning.ipynb). El entorno de ejecución remoto es
+efímero según el proveedor: exporta los proyectos que quieras conservar. Los
+túneles públicos no añaden autenticación a la aplicación.
+
+Para despliegues con Docker, Gunicorn, proxy inverso, HTTPS y worker de
+descargas, sigue [la guía de despliegue](docs/DEPLOYMENT.md). No publiques el
+servidor sin control de acceso de red.
+
+## Arquitectura técnica
+
+### Componentes
+
+| Componente | Responsabilidad |
+| --- | --- |
+| `prompter/` | Configuración Django, URLs y punto de entrada WSGI. |
+| `studio/views.py`, `studio/api_views.py` | Páginas HTML y endpoints JSON. |
+| `studio/services/taxonomy.py` | Taxonomía seleccionable y validación de sus extensiones. |
+| `studio/services/profiles.py`, `compiler.py` | Perfiles de modelo y compilación de proyectos. |
+| `parser.py`, `importers.py`, `conversion.py`, `exporter.py` | Lectura, normalización, conversión y paquetes de salida. |
+| `description_engine.py`, `attachments.py`, `reference_analysis.py`, `diagnosis.py` | Análisis de descripción e imagen; dependen de servicios/extras opcionales. |
+| `hub.py`, `assets.py`, `download_manager.py` | Catálogo de assets y gestión de descargas. |
+| `pages.py`, `regions.py`, `page_render.py` | Planificación regional/páginas y render opcional mediante backend externo. |
+| `studio/templates/`, `studio/static/` | Interfaz basada en Django Templates, Bootstrap, CSS y JavaScript. |
+
+### Datos y ejecución
+
+- Python y Django 5.2; aplicación web con templates y endpoints JSON.
+- Sin ORM ni migraciones de base de datos. Proyectos, preferencias, catálogo y
+  trabajos se guardan en `data/` como JSON y archivos asociados.
+- El navegador no se comunica directamente con los proveedores privados. Los
+  endpoints y las claves se configuran en el servidor local.
+- Los analizadores pesados se ejecutan como opciones separadas; el proceso web
+  no necesita importar ni cargar todos los modelos opcionales.
+- `manage.py studio_doctor` informa del entorno y de los analizadores
+  disponibles. `manage.py check` y la suite Django sirven para comprobaciones de
+  desarrollo.
+
+### Estructura del proyecto
+
+```text
+prompter/                 configuración Django
+studio/
+  services/               compilación, perfiles, taxonomía, Hub y analizadores
+  templates/studio/       páginas de la aplicación
+  static/studio/          JavaScript y estilos
+  api_views.py             API JSON
+  views.py                 páginas HTML
+notebooks/                 cuadernos de Colab, Kaggle y Lightning.ai
+docs/
+  BRIEF.md                 alcance de producto y requisitos
+  IMPLEMENTATION.md        estado de implementación y límites conocidos
+  DEPLOYMENT.md            instalación, despliegue y verificación
+```
+
+## Compatibilidad e integraciones
+
+### Perfiles y destinos
+
+El catálogo de perfiles incluye familias SD 1.5 y SDXL, fine-tunes orientados
+a ilustración/anime, SD 3/3.5, FLUX, Qwen-Image y Anima. El formato final
+depende del perfil efectivo, del checkpoint y de los overrides válidos del
+proyecto.
+
+Los destinos principales son A1111/Forge, SwarmUI y ComfyUI. La compatibilidad
+es por función, no absoluta: texto, pesos y LoRA pueden transformarse; nodos,
+extensiones y workflows específicos requieren adaptadores. Los adaptadores
+regionales y algunos workflows siguen siendo experimentales o requieren una
+instalación externa compatible.
+
+### Servicios y aceleración
+
+El núcleo web y el compilador corren en CPU. GPU/NPU y proveedores ONNX solo se
+usan si un analizador opcional, el runtime instalado, el dispositivo y sus
+drivers lo permiten. No se debe interpretar la presencia de una GPU/TPU en
+Colab como aceleración automática del LLM: el dispositivo depende del runtime
+que ejecuta ese modelo. La disponibilidad se muestra en el diagnóstico del
+entorno.
+
+Las búsquedas remotas, LLM/VLM, túneles, backends de imagen y descargas externas
+dependen de conectividad, configuración, límites del proveedor y credenciales
+del operador. No se eluden paywalls, captchas ni controles de acceso.
+
+## Privacidad y seguridad
+
+- No hay login; no expongas una instalación sin autenticación/protección de
+  red en un proxy, túnel o servicio de hosting. Un enlace público de túnel puede
+  ser accesible para cualquiera que lo conozca.
+- Los datos locales y secretos quedan bajo control del operador. Las claves de
+  proveedor se guardan fuera de los proyectos y no deben compartirse en
+  capturas, logs o exportaciones.
+- Las imágenes solo se envían a un servicio externo por una acción explícita
+  que lo indique. Los analizadores locales no realizan esa transferencia.
+- Las descargas e importaciones se tratan como datos, no como código ejecutable.
+  Usa fuentes de confianza y comprueba la licencia de cada asset/modelo.
+- El acceso a NSFW tiene confirmaciones y controles visibles. La regla de
+  seguridad del producto bloquea contenido sexual con personajes menores,
+  edad desconocida o presentación infantil; no es una opción configurable.
+- Este proyecto no sustituye la licencia ni la política de uso de los modelos,
+  proveedores, extensiones o assets que conectes.
+
+## Límites de v0.1.0
+
+- **No genera imágenes** por sí mismo ni instala automáticamente todos los
+  modelos de difusión.
+- La conversión de prompts, las estimaciones de tokens y los analizadores no
+  garantizan un resultado visual concreto.
+- Los resultados de visión/tags son sugerencias; pueden ser incompletos o
+  incorrectos.
+- No todas las funciones de una extensión/backend tienen un equivalente
+  portable. Revisa los avisos del exportador y valida los adaptadores con tu
+  instalación de destino.
+- El rendimiento de LLMs, taggers y otros analizadores depende del modelo,
+  hardware, memoria y proveedor. Son módulos opcionales, no requisitos del
+  núcleo.
+- Consulta [IMPLEMENTATION.md](docs/IMPLEMENTATION.md) para el estado y los
+  pendientes concretos, y [DEPLOYMENT.md](docs/DEPLOYMENT.md) antes de desplegar.
 
 ## Licencia
 
-**Unlicense (dominio público).** Copyright (c) 2026 Roger Gomez.
-
-Roger Gomez dedica al dominio público, en la medida permitida por la ley, **todo el material original del sistema SD Prompter Studio**: código fuente, pruebas, plantillas HTML, CSS, JavaScript, traducciones, documentación, taxonomía integrada, perfiles de modelo, presets de calidad/negativos, prompts de ejemplo, scripts, cuadernos y archivos de instalación, contenedor y despliegue. No se exige atribución ni pago de regalías.
-
-No entran en esa dedicación los componentes de terceros (Django, Bootstrap, jQuery, DataTables, SweetAlert2, PhotoSwipe, Mercurial, ONNX Runtime, MediaPipe, PyTorch, etc.), los pesos/etiquetas de modelos, los datos de Danbooru ni el contenido que cree, descargue o almacene el usuario; cada uno conserva su propia licencia o términos.
-
-- [LICENSE](LICENSE): texto oficial de la Unlicense.
-- [NOTICE.md](NOTICE.md): alcance completo del sistema, exclusiones y marcas.
-- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): resumen de dependencias y herramientas de terceros.
-
-El software se ofrece «AS IS», sin garantía de ningún tipo. Este resumen es informativo y no constituye asesoría legal.
-
-## Stack
-
-Python 3.12+, Django 5.2 LTS, plantillas Django, HTML5, Bootstrap 5, CSS3, jQuery 3, AJAX/JSON, SweetAlert2, jQuery DataTables, Pillow, requests, psutil, WhiteNoise y Mercurial (paquete Python). Subversion es opcional mediante el cliente `svn`.
-
-Bootstrap, Bootstrap Icons, DataTables, jQuery, SweetAlert2 y PhotoSwipe se cargan por CDN; la interfaz necesita acceso a internet para los estilos y componentes. El núcleo y las pruebas no necesitan acceso a internet.
-
-## Requisitos
-
-- Python 3.12 o superior.
-- Acceso a internet en el navegador para los CDN.
-- Mercurial se instala con `requirements.txt` en versión 7.2.6 o superior (correcciones de seguridad de 2026); se detecta `python -m mercurial` o `hg`.
-- Para SVN, instalar el cliente Subversion y dejar `svn` en el `PATH`; si no, el Hub muestra el estado y el campo de repositorio SVN no podrá ejecutarse. Ejemplos: `brew install subversion` en macOS, `sudo apt-get install subversion` en Debian/Ubuntu, o instalar Subversion/TortoiseSVN en Windows y verificar `svn --version`.
-- Los repositorios se aceptan por URL HTTP(S) en esta entrega (no `svn://`, `ssh://` ni rutas locales).
-- No se necesita base de datos, Redis, Node ni ejecución de `migrate`.
-
-## Arranque local
-
-Windows PowerShell:
-
-```powershell
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-python manage.py check
-python manage.py test studio
-python manage.py runserver 127.0.0.1:8000
-```
-
-macOS / Linux:
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python manage.py check
-python manage.py test studio
-python manage.py runserver 127.0.0.1:8000
-```
-
-Abrir `http://127.0.0.1:8000/`. En una instalación local privada se puede usar `STUDIO_DEBUG=1`; para exponerlo en nube, túnel o red, definir `STUDIO_DEBUG=0`, `STUDIO_SECRET_KEY`, `STUDIO_ALLOWED_HOSTS` y `STUDIO_CSRF_TRUSTED_ORIGINS`, y proteger el acceso en la red/túnel porque la aplicación no tiene login.
-
-**Ejecutables directos** (doble clic o consola). Los `.bat` de Windows llaman a los scripts PowerShell internos; los `.sh` de Linux y `.command` de macOS tienen bit de ejecución y llaman a los scripts `*_macos_linux.sh`:
-
-| Acción | Windows | Linux | macOS |
-|---|---|---|---|
-| Instalar | `install-sd-prompter.bat` | `./install-sd-prompter.sh` | `./install-sd-prompter.command` |
-| Actualizar | `update-sd-prompter.bat` | `./update-sd-prompter.sh` | `./update-sd-prompter.command` |
-| Ejecutar | `start-sd-prompter.bat` | `./start-sd-prompter.sh` | `./start-sd-prompter.command` |
-
-```powershell
-.\install-sd-prompter.bat -Extras   # instala .venv + dependencias (+ extras)
-.\update-sd-prompter.bat            # git pull + pip --upgrade + verificación
-.\start-sd-prompter.bat             # arranca y abre el navegador
-```
-
-```bash
-./install-sd-prompter.sh --extras   # instala .venv + dependencias (+ extras)
-./update-sd-prompter.sh             # git pull + pip --upgrade + verificación
-./start-sd-prompter.sh              # arranca y abre el navegador
-```
-
-```bash
-./install-sd-prompter.command --extras   # macOS: instalador
-./update-sd-prompter.command             # macOS: actualizador
-./start-sd-prompter.command              # macOS: arranque
-```
-
-Los argumentos se pasan al script interno (`-NoBrowser`, `-Port`, `--no-browser`, `--dry-run`, etc.). Para voz, audio, video e imágenes locales, instala con `-Extras`/`--extras`: `requirements-extra.txt` activa `faster-whisper` y `onnxruntime` CPU, y el modelo Whisper se descarga la primera vez. Al hacer doble clic, Windows mantiene la ventana abierta al terminar instalar/actualizar y macOS pregunta antes de cerrar; `scripts/sd-prompter-studio.desktop` sigue disponible para Linux. La implementación de los wrappers está en `scripts/install_windows.ps1`, `scripts/update_windows.ps1`, `scripts/start_windows.ps1`, `scripts/install_macos_linux.sh`, `scripts/update_macos_linux.sh` y `scripts/start_macos_linux.sh`.
-
-**Arranque sin reinstalar:** `start-sd-prompter.*` ejecuta `scripts/setup_runner.py ensure`. Si el marcador `.venv/.sd-prompter-installed.json` está vigente (mismo Python, `requirements.txt` sin cambios y dependencias importables), **no llama a pip** y arranca directamente. Si falta el `.venv`, el marcador no existe, la importación de dependencias falla o cambió `requirements.txt`, instala antes de arrancar. `STUDIO_FORCE_INSTALL=1` fuerza la reinstalación, `STUDIO_SKIP_INSTALL=1` omite la instalación y solo verifica, y `STUDIO_EXTRAS=1` instala los extras si no estaban registrados. El actualizador refresca el marcador cuando actualiza dependencias.
-
-El actualizador (`manage.py studio_update`, con `--dry-run` y `--skip-deps`) actualiza código y dependencias y se verifica solo con `collectstatic` + `check` + `studio_doctor`; nunca sobrescribe cambios locales sin commitear.
-
-**UI de consola local:** los instaladores usan [scripts/setup_runner.py](scripts/setup_runner.py); instaladores, actualizador y arranque comparten la misma UI de fases con **barra de progreso, estado, consola en streaming y resumen de avisos/errores**. El runner y los cuadernos usan las mismas funciones de [setup_steps.py](studio/services/setup_steps.py) y [console_ui.py](studio/services/console_ui.py). Para verificar sin instalar: `python scripts/setup_runner.py verify`. Los instaladores no actualizan pip por sí solos; si lo necesitas, ejecuta `python -m pip install --upgrade pip` en el `.venv`. En Python de Microsoft Store, el `.venv` puede no tener permiso de escritura en `%TEMP%`/`%LOCALAPPDATA%`; por eso pip usa `data/.tmp/pip` y `data/.pip-cache` dentro del proyecto, evitando cuelgues al instalar.
-
-**Optimizador de recursos:** con el servidor iniciado, abre **Ajustes → Optimizador de recursos**, elige `auto (recomendado)`, `eco`, `balanced` o `performance` y pulsa **Aplicar optimización**. El botón consulta `/api/resources/optimize/`, guarda los límites y te muestra el perfil resuelto; `auto` elige `eco` en equipos con poca RAM/CPU y `balanced` en el resto. También puedes hacerlo desde consola sin abrir el navegador: `.venv\Scripts\python.exe manage.py studio_optimize --apply --profile auto` (Linux/macOS: `.venv/bin/python ...`). El modo adaptativo (`worker_threads=0`, `low_memory=auto`) ya está activo por defecto; el perfil «eco» es el más conservador.
-
-Definir `STUDIO_SKIP_INSTALL=1` para omitir la instalación, y `STUDIO_BIND`/`STUDIO_PORT` para cambiar la dirección. `STUDIO_FORCE_INSTALL=1` fuerza la reinstalación aunque el marcador esté vigente. El diagnóstico también puede ejecutarse solo:
-
-```bash
-python manage.py studio_doctor
-python manage.py studio_doctor --json
-```
-
-Los datos locales se guardan en `data/` (ignorada por Git): proyectos JSON, configuración, catálogo de assets, descargas, diagnósticos y referencias. Los tokens de proveedores se guardan en `data/config/secrets.json`, fuera de los proyectos y exportaciones.
-
-Variables de entorno relevantes: `STUDIO_DATA_DIR`, `STUDIO_DEBUG`, `STUDIO_SECRET_KEY`, `STUDIO_ALLOWED_HOSTS`, `STUDIO_CSRF_TRUSTED_ORIGINS`, `STUDIO_TIME_ZONE`, `STUDIO_LANGUAGE`. Para apuntar a ejecutables concretos de los clientes VCS se pueden usar `STUDIO_HG_COMMAND` y `STUDIO_SVN_COMMAND` (por ejemplo, la ruta absoluta a `svn.exe`).
-
-Los repositorios privados usan las credenciales que estén configuradas en `hg`/`svn` en este equipo. El Studio no guarda esas credenciales.
-
-## Cuadernos en la nube: Colab, Kaggle y Lightning.ai
-
-| Cuaderno | Abrir con un clic |
-|---|---|
-| [notebooks/colab.ipynb](notebooks/colab.ipynb) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/rgomezs2000/sd-prompter-studio/blob/main/notebooks/colab.ipynb) |
-| [notebooks/kaggle.ipynb](notebooks/kaggle.ipynb) | [![Kaggle](https://kaggle.com/static/images/open-in-kaggle.svg)](https://kaggle.com/kernels/welcome?src=https://github.com/rgomezs2000/sd-prompter-studio/blob/main/notebooks/kaggle.ipynb) |
-| [notebooks/lightning.ipynb](notebooks/lightning.ipynb) | [![Open in Lightning](https://pl-bolts-doc-images.s3.us-east-2.amazonaws.com/app-2/studio-badge.svg)](https://lightning.ai/new?repo_url=https%3A%2F%2Fgithub.com%2Frgomezs2000%2Fsd-prompter-studio) |
-
-> El botón de Lightning abre el repositorio en un Studio nuevo (el cuaderno está en `notebooks/lightning.ipynb`); Colab y Kaggle abren el cuaderno directamente.
-
-Los cuadernos traen celdas de clonado, **INSTALADOR**, **ACTUALIZADOR** (opcional), configuración, **LLM local en la nube (opcional)** y una celda final de **TÚNELES + ARRANQUE** en Colab/Kaggle (en Lightning, los formularios separados de LLM y arranque). En Colab las celdas abren en **modo formulario**; con `Mostrar código` (o doble clic en el título) se ve el código, y `Ocultar código` vuelve al formulario. `REPO` y `PROJECT_DIR` del clonado son constantes en el código (editables si usás un fork); la celda de actualización no es obligatoria porque el clonado ya trae `main`. **Cada celda** muestra un panel con estado, barra de progreso, consola y un resumen de avisos/errores detectados; en Colab/Kaggle los parámetros usan **formularios nativos** (`#@param`) y en Lightning se usan **formularios ipywidgets** con botón (una celda previa comprueba/instala `ipywidgets`). La celda instaladora incluye:
-
-- dependencias base + [requirements-extra.txt](requirements-extra.txt) + una **lista editable de paquetes pip adicionales**;
-- **campos visibles y opcionales para los tokens** de CivitAI/Hugging Face en Colab/Kaggle y campos enmascarados en Lightning; dejalos vacíos si no los usás (se conservan los guardados). Se guardan con `manage.py studio_secrets`, se limpian del kernel tras ejecutar y nunca se imprimen;
-- **campos de componentes** (`COMPONENT_URLS` en Colab/Kaggle; textarea en Lightning) para descargar opcionalmente checkpoints, LoRA, VAE… al catálogo con `manage.py studio_fetch` (misma validación del Hub, sin ejecutar nada).
-
-En Colab/Kaggle ya no se usa `getpass`, porque el campo podía no aparecer en la salida y bloquear la celda. Los tokens cargados en el instalador se guardan en el `DATA_DIR` por defecto; si cambiás `DATA_DIR` en **Configurar entorno**, la celda copia `secrets.json` al nuevo directorio cuando todavía no hay tokens allí.
-
-La celda **actualizador** ejecuta `git pull --ff-only` y actualiza dependencias con progreso y verificación (modo **Solo comprobar** disponible en los formularios); si se actualiza código durante la sesión, reinicia el entorno. **Configurar entorno** también es un formulario: en Colab/Kaggle expone `DATA_DIR`, `ALLOWED_HOSTS`, `DEBUG`, `HTTPS_REDIRECT`, `OPTIMIZE_RESOURCES` y `RESOURCE_PROFILE`; en Lightning usa widgets equivalentes. Al aplicar ese formulario, el perfil elegido se guarda en `data/config/settings.json` y limita RAM/CPU/hilos de los workers en ese entorno. En Colab/Kaggle, las dependencias extra se separan con comas y las URLs de componentes con punto y coma o espacios (las URLs pueden llevar comas). En Lightning, los formularios de instalación, actualización, configuración y arranque tienen botón; la instalación de `ipywidgets` se hace en la celda **1) Interfaz** si falta (recarga la página del Studio si los formularios no aparecen).
-
-**LLM local en la nube:** la celda **4** de Colab/Kaggle (formulario **5** en Lightning) ejecuta `python manage.py studio_llm --prepare --model qwen2.5:7b`. Instala una copia portable de Ollama en `DATA_DIR/ollama/runtime` si falta, sin permisos de administrador ni `apt-get` (descarga el paquete oficial y lo descomprime con `zstandard`/zstd), inicia `ollama serve` en segundo plano con los modelos en `DATA_DIR/ollama/models`, descarga el modelo y guarda `llm_endpoint=http://127.0.0.1:11434/api/chat` y `llm_model=qwen2.5:7b` en la configuración del Studio. Es el mismo motor/endpoint nativo que se usa en local; el servidor Ollama escucha solo en `127.0.0.1` y no se expone a través de Gradio/Pinggy/Cloudflare. En Colab/Kaggle el disco es efímero y se vuelve a descargar al reiniciar; en Lightning el modelo queda en `DATA_DIR` si el disco persiste. En CPU el modelo 7B es lento (como en local); conviene un runtime con GPU. Si no se ejecuta la celda, el Studio usa el endpoint configurado manualmente o el analizador local determinista. `python manage.py studio_llm --status` diagnostica el binario/servidor/modelos y `--stop` detiene el servidor gestionado.
-
-La interfaz **sigue siendo Django**; Gradio se instala solo como proveedor de su **túnel share** y se usa como enlace principal. El orden es: primero se generan los túneles (Gradio, Pinggy y Cloudflare; también el proxy del entorno), después se inicia Django y recién cuando el servidor responde se imprimen y muestran los enlaces. El panel del cuaderno muestra arriba **`URL principal (Gradio)`** cuando está disponible y, además, **`URL pública (Proxy)`**, **`URL pública (Pinggy)`**, **`URL pública (Cloudflare)`** y **`URL interna (VM)`** —podés abrir cualquiera—. Si Gradio falla, el enlace principal cae al siguiente túnel disponible y se informa el error como aviso; nunca se oculta un fallo. Los hosts y orígenes exactos generados se añaden a `ALLOWED_HOSTS`/`CSRF_TRUSTED_ORIGINS` antes de arrancar Django, para que los formularios y AJAX funcionen desde cualquiera de los enlaces. Al arrancar con `DEBUG=0`, `studio_start`/`studio_serve` ejecutan también `collectstatic` automáticamente antes de levantar Django; `staticfiles/` no está versionado, y sin este paso la nube cargaría el HTML con Bootstrap/jQuery desde CDN pero sin `studio.css` ni `studio.js` (página a medio estilar y botones inactivos).
-
-- **Gradio:** la dependencia está en `requirements-extra.txt` (los cuadernos la instalan con `INSTALL_EXTRAS`/`UPDATE_EXTRAS`). La celda de arranque también instala Gradio automáticamente si falta; el túnel apunta a Django, no se sirve una app Gradio. Puede tardar y depende de `api.gradio.app`/Hugging Face; si no está disponible se avisa y se baja al siguiente túnel.
-- **Pinggy:** túnel HTTP por SSH (`free.pinggy.io`); el backend genera una clave local de la sesión si falta. El plan gratuito muestra una página de aviso antes de entrar y vence aproximadamente a los 60 minutos.
-- **Cloudflare:** `cloudflared` se descarga en la celda de arranque a `/tmp/cloudflared` si no existe y se pasa por `STUDIO_CLOUDFLARED_BIN`; produce una URL `*.trycloudflare.com` mientras el proceso vive.
-- **Colab:** el proxy de puertos del propio Colab se resuelve con `google.colab.kernel.proxyPort(PORT)` y pasa por `STUDIO_PROXY_URL`/`STUDIO_CSRF_TRUSTED_ORIGINS`; `BIND=0.0.0.0` es solo la dirección de escucha interna, no la URL del navegador.
-- **Lightning.ai:** la URL del Studio (`LIGHTNING_APP_STATE_URL`) queda como enlace alternativo; el formulario de arranque permite activar Gradio, Pinggy y Cloudflare.
-- **Kaggle:** no hay proxy público; los enlaces públicos son los túneles generados por la celda 5.
-
-**Seguridad:** la aplicación no tiene login. El proxy de Colab o la URL de Lightning tienen su propio control de acceso, pero **Gradio, Pinggy y Cloudflare son públicos** para cualquiera que tenga el enlace mientras el servidor esté encendido. Usá los túneles solo en sesiones controladas y detené la celda de arranque al terminar.
-
-**Cierre:** en los cuadernos, detener la celda de arranque (■) detiene el servidor y todos los túneles; en local, cerrar la ventana del lanzador detiene la ejecución — `studio_start` lanza `studio_serve`, un proceso vigilado que posee servidor y túneles y **se auto-detiene si el lanzador muere** (sin huérfanos; PID en `data/.server.pid`). En local se imprime `http://127.0.0.1:8000/` y se abre en una ventana del navegador del sistema.
-
-En todos los casos la puerta de edad NSFW y la regla dura de menores siguen activas, y el disco efímero de la nube hace recomendable exportar los proyectos como ZIP.
-
-## Producción, contenedor y nube
-
-- Instalar `requirements-prod.txt` (Django, WhiteNoise, Gunicorn y el resto de dependencias) y definir las variables de `.env.example`; el archivo es una plantilla, no se carga automáticamente.
-- Ejecutar `python manage.py collectstatic --noinput`; WhiteNoise sirve los estáticos desde `staticfiles/` con `DEBUG=0`. La app no necesita `migrate`.
-- Arrancar con `gunicorn prompter.wsgi:application --bind 0.0.0.0:8000` (el `Procfile` incluido usa `$PORT`). Mantener un solo worker de Gunicorn o externalizar la cola: con varios workers se define `STUDIO_QUEUE_MODE=worker` en el proceso web y se ejecuta la cola en un proceso aparte con `python manage.py studio_queue_worker` (el `Procfile` ya incluye el proceso `queue`).
-- En Colab, Kaggle o Lightning.ai se usan sus proxies/túneles con control de acceso y se definen `STUDIO_ALLOWED_HOSTS`/`STUDIO_CSRF_TRUSTED_ORIGINS`. No abrir un puerto sin autenticación de red/túnel; la aplicación no tiene login.
-- Container: `docker build -t sd-prompter-studio .` y, para una prueba local por HTTP, `docker run --rm -p 8000:8000 -v studio-data:/app/data -e STUDIO_SECRET_KEY=... -e STUDIO_HTTPS_REDIRECT=0 sd-prompter-studio`. Para producción, poner TLS/reverse proxy delante, ajustar `STUDIO_ALLOWED_HOSTS` y `STUDIO_CSRF_TRUSTED_ORIGINS`, dejar la redirección HTTPS activa y definir `STUDIO_PROXY_SSL=1` para que Django reconozca el esquema reenviado. El Dockerfile no se pudo ejecutar en este entorno Windows sin Docker.
-- El `Dockerfile` y `Procfile` son para Linux/cloud; Windows puede usar el script local o un servidor WSGI compatible con Windows, manteniendo una sola cola.
-
-## Descifrado avanzado por imagen
-
-La página **Referencia** analiza una imagen y permite primero **recortar la zona a descifrar** (arrastrar para crear la caja, arrastrar dentro para moverla, esquina para redimensionarla, "Analizar recorte"). El análisis local siempre funciona sin modelos: calcula orientación, luminancia, contraste, saturación, temperatura de color y propone controles de paleta/iluminación de la taxonomía vigente. El usuario acepta o rechaza cada control y puede editar los tags candidatos antes de aplicarlos a un proyecto. El recorte se envía con el análisis y el original no se modifica.
-
-Para caption/tags semánticos, configurar en Configuración el endpoint y el modelo de un servicio **OpenAI-compatible** con visión (por ejemplo, un servidor local). El endpoint y el modelo son opcionales; la clave, si hace falta, se guarda en el campo **Vision / OpenAI-compatible API key** de los tokens de proveedores. La imagen solo se envía al pulsar **Analizar con VLM externo**; el análisis local nunca sale del equipo.
-
-**Capas de guía**: el botón **Mapa de bordes** genera en local un mapa de bordes Sobel (CPU, determinista) y lo superpone a la vista previa con interruptor de visibilidad y opacidad. **Mapa de profundidad** y **Esqueleto de pose** tienen backend opcional en un worker separado (`python manage.py studio_guide --kind depth|pose --image … --output …`): profundidad con `onnxruntime` + `numpy` y un modelo ONNX Depth Anything/MiDaS (`STUDIO_DEPTH_MODEL` o `data/config/depth_model.onnx`; blanco = más cerca, `--invert` para profundidad métrica); pose con el extra `mediapipe` (API legacy `solutions.pose` o **MediaPipe Tasks PoseLandmarker** con `pose_landmarker.task` en `STUDIO_MEDIAPIPE_POSE_MODEL`/`data/config/pose_landmarker.task`), **o con un modelo ONNX de mapa de pose** (`STUDIO_POSE_MODEL` o `data/config/pose_model.onnx` + `onnxruntime`+`numpy`; `studio_guide --check` indica el backend). Sin extras/modelo el botón queda deshabilitado con el motivo (`requirements-extra.txt`) y la API responde con un error claro (`guide_unavailable`), sin simular el mapa. **Validado en este equipo con modelos de producción** (WD14 moat-tagger-v2, Depth Anything V2 small y MediaPipe 1.5 Tasks con foto real).
-
-**Tagger local (opcional)**: botón **Tagger local** en Referencia; se habilita solo con `onnxruntime` + `numpy` y un modelo ONNX (`STUDIO_TAGGER_MODEL` o `data/config/tagger_model.onnx`) más su archivo de etiquetas (`STUDIO_TAGGER_LABELS` o `data/config/tagger_labels.csv|.json|.txt`). El worker aplica perfiles de preprocesado **`wd14`** (padding blanco, Lanczos, BGR 0–255), **`timm_bgr`** (padding blanco, Bicubic, BGR normalizado mean/std 0.5) o **`pixai`** (ajuste con proporción, relleno negro, RGB normalizado), **detecta NHWC o NCHW** según el modelo y rechaza entradas no cuadradas. Las etiquetas `.json` admiten `profile.preprocess`, `profile.thresholds`, `profile.default_threshold` y `threshold` por etiqueta; los ratings (categoría 9 o `rating`) se devuelven en `ratings` y no se añaden al prompt. Corre **fuera del proceso web** con `python manage.py studio_tagger --image <ruta>` (tiempo máximo 300 s; el endpoint la lanza como subproceso y devuelve `tags`, `details`, `ratings` y proveedores); `studio_tagger --check` y `--models` informan disponibilidad y catálogo. El proveedor ONNX se resuelve según Configuración → dispositivo, incluido **NPU** si el wheel instalado expone QNN/VitisAI/OpenVINO/CoreML/CANN/RKNPU, con opciones específicas y retorno a CPU si la sesión acelerada falla. **Validados con inferencia real**: WD14 moat/ViT v1.4/SwinV2 v3, **WD EVA02-Large v3 y ViT-Large v3 ONNX** (~18,5 s y ~19,8 s), **WD EVA02 2026 canary** (safetensors→ONNX con `scripts/convert_timm_tagger.py`, ~18,3 s, umbral 0,6094) y **PixAI Tagger v1.0** (30 877 tags, etiquetas/umbrales por categoría del config oficial y ONNX comunitario `nocturna/pixai-tagger-v1.0-onnx` preparado con `scripts/prepare_pixai_tagger.py`, ~76 s en CPU). Sin extras/modelo/etiquetas queda deshabilitado con el motivo y la API responde 400 `tagger_unavailable`. Nunca valida identidad ni edad. El parser de etiquetas y perfiles vive ahora en el Tag Core; el resultado del tagger añade `prompt_tags` con el formato del perfil del proyecto seleccionado en Referencia (y un aviso con perfil NL).
-
-**Manos y anatomía:** los analizadores MediaPipe HandLandmarker y DINOv3 de anomalías se ejecutan en la página **Diagnóstico de imagen** (`manage.py studio_hands` y `manage.py studio_anatomy`), no en Referencia; la propia página de Referencia enlaza a Diagnóstico.
-
-## Tag Core canónico (etiquetas de taggers + Danbooru)
-
-`studio/services/tag_core.py` es la única capa de identidad, categorías y formato de tags para el banco del editor, la API y el tagger local.
-
-- **Una clave por tag**: `canonical_key()` pasa a minúsculas, unifica espacios/guiones bajos, quita escapes de paréntesis y normaliza ratings (`general`/`rating:g` → `rating:general`). `prompt_for_key()` produce el texto para checkpoints de tags con espacios y paréntesis literales escapados (`\(`, `\)`); `phrase_for_key()` produce la frase para perfiles NL. Los kaomoji (`0_0`, `(o)_(o)`, `>_<`…) conservan sus guiones bajos. El parser de prompts usa la misma normalización canónica.
-- **Fuentes locales**: `data/config/taggers/<modelo>/` con `labels.json`, `tagger_labels.json|csv|txt` o `selected_tags.csv`, más el tagger activo (`STUDIO_TAGGER_LABELS` o `data/config/tagger_labels.*`). Los scripts de canary y PixAI ya escriben en `data/config/taggers/<slug>/`; para WD14/los v3 basta copiar su `selected_tags.csv` en `data/config/taggers/<id>/` (los ids del catálogo los lista `python manage.py studio_tagger --models`). Solo se leen etiquetas; los pesos no entran en el core.
-- **Deduplicación y categorías**: cada tag se guarda una vez con sus categorías de origen, modelos y alias; los modelos con el mismo vocabulario ordenado comparten un único `label_set`. Las categorías numéricas de Danbooru y las de PixAI (`character`, `style`, `rating`…) se unifican; si dos fuentes discrepan gana la más específica (character/copyright/artist/style/meta sobre general). Los ratings quedan separados del banco de prompts.
-- **Construcción**: `python manage.py studio_tag_core --build` escribe `data/config/tag_core/tags.json` (ignorado por Git); `--status` y `--json` muestran tags únicos, etiquetas leídas, modelos, label sets, procedencia y matriz de perfiles. Sin core persistido la búsqueda lo construye en memoria; si cambian las etiquetas, se reconstruye al buscar y `--build` es recomendable para dejarlo persistido.
-- **Búsqueda central**: `GET /api/tags/search/?q=…&category=…&limit=…&profile=<id>` fusiona el core local con Danbooru por clave canónica (el recuento remoto actualiza el local), elimina duplicados, limita a 50 resultados y devuelve categoría, prompt, recuento, modelos y procedencia. Si Danbooru falla pero hay coincidencias locales, devuelve las locales con `remote.error`; si no hay ninguna, informa el error. `GET /api/tags/browse/?category=…&limit=…&offset=…` devuelve los atributos locales más usados de una categoría (o todos con `category=all`) para el selector visual del editor, con total local y `has_more` para paginar. Las rutas heredadas `/api/booru/tags/` y `/api/booru/status/` son alias del mismo core; `GET /api/tags/status/` devuelve el estado completo y la compatibilidad de todos los perfiles.
-- **Atributos persistentes del editor**: la pestaña **Atributos** del proyecto guarda selecciones en `core_attributes` (clave canónica, categoría y etiqueta, o texto libre). El API normaliza, elimina duplicados y rechaza ratings; no tiene tope fijo de 80 atributos. El compilador los inserta en el bloque `attributes` del prompt con el perfil efectivo, los omite si ya aparecen en otro bloque y la regla de seguridad los incluye en la detección de contenido con menores. La UI permite buscar, explorar por categoría (incluido **Todos**), cargar más páginas, añadir texto libre, reordenar, quitar y limpiar, con contador y persistencia al guardar el proyecto.
-- **Compatibilidad por perfil**: los perfiles integrados de tags/híbridos (SD 1.5, SDXL, Illustrious 0.1/2.0, Pony, Animagine, NoobAI, Anima/Aesthetic/Turbo) usan prompts de tags escapados; SD 3/3.5, FLUX y Qwen usan frase natural y se marcan `compatible=false` en la respuesta para que la UI avise. Un perfil desconocido cae al formato de tags. El proyecto puede cambiar el dialecto mediante overrides del checkpoint (asset del Hub) o del proyecto; la API recibe el id del proyecto y aplica el perfil efectivo en el mismo orden que el compilador (checkpoint y luego proyecto), por lo que el formato y el aviso siguen al proyecto real. El banco y el tagger aplican el mismo formateador; no alteran los tags de calidad ni los negativos del perfil, que siguen siendo responsabilidad del compilador.
-- **Validación local**: con las etiquetas reales de WD14 moat/ViT, SwinV2 v3, EVA02-Large/ViT-Large v3, canary 2026 y PixAI v1.0 (más el tagger activo) se leyeron **107 182 etiquetas** y quedaron **31 427 tags canónicos en 4 label sets y 8 fuentes**. El archivo local resultante ocupa ~10,6 MB y no se versiona; el core no incluye pesos ni un volcado de Danbooru. La compatibilidad se comprobó contra los 13 perfiles integrados (10 con prompt de tags, 3 en lenguaje natural) y en el modal real del editor con Danbooru en vivo.
-
-**Diagnóstico local (opcional)**: además del VLM externo, Diagnóstico puede ejecutar dos analizadores locales en workers separados, con casillas propias habilitadas solo si el modelo está presente: **manos** (`python manage.py studio_hands --image <ruta>`; MediaPipe HandLandmarker, `hand_landmarker.task`, informa número de manos, lateralidad, 21 landmarks y confianza) y **anomalías/anatomía** (`python manage.py studio_anatomy --image <ruta>`; ONNX DINOv3/PixlVault, 1876 etiquetas de vocabulario, 14 documentadas con umbrales como `bad anatomy`, `malformed hand/foot/eyes/teeth`, `waxy skin`, más 32 etiquetas extendidas de defecto para pies (`malformed foot`, `extra troe`), manos, cara, cabello, ropa, accesorios, cuerpo, objetos y artefactos; las extendidas se marcan como información de baja prioridad). El ONNX se obtiene con `scripts/convert_anatomy_tagger.py` (torch/transformers solo para convertir; el worker final usa `onnxruntime`+`numpy`). Son indicios, no veredictos: anatomía no está validada en fotografías ni usa el recorte de rostro de la model card, y manos es una ayuda estructural. El **plan de corrección** agrupa los hallazgos por área (manos, pies, cara, cabello, ropa, accesorios, cuerpo, objetos, artefactos, composición, luz, fondo), propone negativos, refuerzos positivos y acciones de inpaint/regeneración; puedes copiarlos o aplicar los negativos al campo Negativo de un proyecto seleccionado. No edita ni regenera la imagen. Validado aquí con modelos reales: `woman_hands.jpg` (2 manos, confianza 0.95), una muestra AI defectuosa (`malformed hand` 1.00 + `waxy skin` 0.60) con comparación ONNX/PyTorch, y el nuevo analizador devolviendo 46 etiquetas analizadas (14 documentadas + 32 extendidas) en `ai_bad_hand.jpg`; los presets de negativos incluyen pies, piel, cabello, accesorios y objetos. La licencia DINOv3 del modelo de anatomía debe revisarse antes de redistribuir pesos.
-
-## Prompting regional
-
-En la pestaña **Regiones** del proyecto se definen cajas normalizadas con peso, prompt, negativo y personajes asociados. El ZIP incluye `regions.json` (plan neutral), `regions/regional_mask.png`, `regions/a1111_regional_prompter.json`, `regions/a1111_prompt.txt`, el modo Matrix (`regions/a1111_matrix.json`, `regions/a1111_matrix_prompt.txt`) y los archivos Forge Couple (`regions/forge_couple.json`, `regions/forge_couple_mask.json`, `regions/forge_couple_prompt.txt`, `regions/forge_couple_negative.txt` y `regions/forge_couple_mask_NN.png`), más `regions/swarmui_prompt.txt` y `regions/swarmui_negative.txt`; `recipe.regional_backend` elige el adaptador principal del manifest.
-
-El recetario de A1111/Forge usa el **modo Mask** de la extensión de terceros [Regional Prompter](https://github.com/hako-mikan/sd-webui-regional-prompter): la máscara contiene los colores deterministas de la extensión sobre fondo blanco, el prompt global compilado actúa como base y los prompts de región se separan con `BREAK`. También se exporta su **modo Matrix** con `ADDCOL`/`ADDROW`. El backend **Forge Couple** (Haoming02/sd-forge-couple) exporta los modos Advanced (mapeo de cajas y fila de fondo) y Mask (máscara PNG base64 por región) con los args de su API. El backend **SwarmUI** exporta la sintaxis regional integrada en su [parser](https://github.com/mcmonkeyprojects/SwarmUI/blob/master/docs/Features/Prompt%20Syntax.md) (`<region:0,0,0.5,1,1.2> forest`), con prompt global y negativo en `regions/swarmui_negative.txt`; el negativo por región no se aplica. El backend **Latent Couple** ([two-shot](https://github.com/opparco/stable-diffusion-webui-two-shot)) exporta `regions/latent_couple.json` y un prompt con subprompts separados por `AND`, posiciones en rejilla 100×100 y `alwayson_scripts["Latent Couple extension"]`; los pesos se limitan a 1.0 y no aplica negativos por región. Las extensiones deben estar instaladas; los adaptadores son experimentales y no ejecutan por sí solos la generación.
-
-## Estructura
-
-```text
-prompter/                 configuración Django y URLs
-studio/
-  services/               perfiles, taxonomía, parser, compilador, conversión,
-                          Tag Core canónico, planificador de páginas, render
-                          externo de páginas, almacenamiento JSON, catálogo, Hub,
-                          seguridad e i18n
-  templates/studio/       páginas Bootstrap
-  static/studio/          CSS y JavaScript sin build step
-  api_views.py            endpoints JSON
-  views.py                páginas server-rendered
-docs/BRIEF.md             brief funcional
-docs/IMPLEMENTATION.md    estado y siguientes fases
-LICENSE                   texto oficial de la Unlicense
-NOTICE.md                 alcance completo del sistema y exclusiones
-THIRD_PARTY_NOTICES.md    resumen de licencias de terceros
-```
-
-## Seguridad y NSFW
-
-- La herramienta es privada, de un solo operador y no tiene feed, reportes, publicación ni moderación editorial general.
-- Existe una regla dura en el compilador y los exportadores: se bloquea contenido sexual con personajes menores, de edad desconocida o con presentación infantil. No se puede desactivar desde configuración.
-- La puerta de edad NSFW usa una cookie firmada sin login. El descargo de riesgos está versionado y se guarda localmente.
-- Blur, avisos, confirmaciones y visibilidad de resultados adultos son protecciones opcionales: desactivarlas exige aceptar el aviso de riesgos. La puerta de edad y el bloqueo de menores no se pueden desactivar.
-- Los assets se tratan como datos no confiables: no se ejecutan ni se importan como Python. Las descargas por URL y los repositorios solo aceptan URLs HTTP(S) y bloquean direcciones privadas/locales para reducir SSRF.
-- El análisis externo de una imagen de referencia solo ocurre al pulsar el botón explícito correspondiente; el análisis local nunca envía la imagen. Un VLM o tagger no valida identidad ni edad y no reemplaza la declaración de la ficha.
-- El render final de una página solo envía prompts al backend configurado (A1111/Forge, ComfyUI o SwarmUI) cuando el operador pulsa **Renderizar página** y confirma; no ocurre al guardar ni al exportar. Respeta la puerta NSFW, no envía paneles bloqueados por la regla dura y no ejecuta modelos de difusión en el proceso web.
-- Los repositorios Mercurial/SVN se clonan/exportan con su cliente VCS y solo se importan extensiones de modelo/asset; el checkout es temporal. No se ejecuta código del repositorio. Mercurial 7.2.6+ es obligatorio por las correcciones de ejecución de código en repositorios maliciosos (HG-SA-2026-001 y relacionados).
-- La cola de descargas corre dentro del proceso Django y se persiste en `data/downloads/queue.json`. En despliegues con varios workers debe ejecutarse la cola en un único proceso: `STUDIO_QUEUE_MODE=worker` en el web y `python manage.py studio_queue_worker` aparte; la importación de repositorios, las búsquedas y el diagnóstico siguen siendo síncronos.
-
-## Límites de esta entrega
-
-Esta es la primera entrega funcional, no la implementación final de todo el brief. Todavía quedan, entre otros: MEGA/TeraBox/SeaArt/PixAI/Tensor.Art/Patreon como enlace autorizado/archivo local (Discord, X y Gumroad ya resuelven enlaces autorizados por API oficial; Gumroad solo productos de tu cuenta), plantillas ComfyUI `*_hires` ya añadidas y ejemplo ADetailer alineado con el contrato upstream, pero **verificación del ejemplo ADetailer contra una instalación real de Impact Pack/ComfyUI** pendiente; validar los backends de render **A1111/Forge, ComfyUI y SwarmUI** y los adaptadores regionales **Forge Couple, SwarmUI y Latent Couple** contra instalaciones reales (en este equipo se probaron con servidores HTTP simulados y navegador para A1111), despliegue real en un Linux/cloud concreto, prueba del preset SwarmUI contra una instancia real, OAuth/ToS y credenciales integradas/SSH en hg/svn, **Safari real + VoiceOver** (requieren macOS), Orca (Linux), **TPU real**, **NPU real**, CUDA/ROCm/OpenVINO/CoreML/GPU en hardware compatible y ejecutar el checkpoint oficial de PixAI con `trust_remote_code` (requiere torch/transformers y más RAM de la libre en este equipo). La compatibilidad NPU está implementada y probada con mocks (proveedores QNN/VitisAI/OpenVINO/CoreML, opciones y fallback CPU), pero este equipo Intel i3-1215U no tiene NPU. Ya están validados en este equipo Edge y Firefox con 5 viewports, WebKit (motor Safari) con Playwright/axe, **NVDA real** con Guidepup, los analizadores WD14 alternativos, MediaPipe legacy 0.10.21, Depth/Pose alternativos, GPU DirectML en la iGPU Intel y el CI de GitHub Actions (Ubuntu/Windows/Docker). El detalle está en [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) y la guía de despliegue en [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+El material original de este repositorio se ofrece bajo **The Unlicense**.
+El texto legal íntegro está en [LICENSE](LICENSE); [NOTICE.md](NOTICE.md)
+describe el alcance de la dedicación y sus exclusiones; [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+resume dependencias y recursos externos. Los modelos, datasets, assets de
+usuario, proveedores y componentes de terceros conservan sus propios términos.
