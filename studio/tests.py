@@ -6674,6 +6674,26 @@ class TaxonomyExpansionTests(StudioTestBase):
         self.assertFalse(options["fw_boots"].get("adult"))
         self.assertFalse(options["ho_pantyhose"].get("adult"))
 
+    def test_ocean_is_only_compiled_when_selected_as_a_scene_option(self):
+        project = new_project("Ocean scene")
+        project["scene"]["options"] = ["env_beach"]
+        compiled = compile_project(project)
+        self.assertIn("beach", compiled["positive"])
+        self.assertNotIn("ocean", compiled["positive"])
+
+        project["scene"]["options"] = ["env_underwater"]
+        compiled = compile_project(project)
+        self.assertIn("underwater", compiled["positive"])
+        self.assertNotIn("ocean", compiled["positive"])
+
+        project["scene"]["options"] = ["env_ocean"]
+        compiled = compile_project(project)
+        self.assertIn("ocean", compiled["positive"])
+
+        project["profile"] = "flux"
+        compiled = compile_project(project)
+        self.assertIn("ocean", compiled["positive"])
+
     def test_adult_option_implies_sexual_content_and_warns_in_sfw(self):
         from .services.safety import is_sexual_content
 
@@ -8115,6 +8135,44 @@ class DescriptionEngineTests(StudioTestBase):
         self.assertEqual(request_body["model"], "stub-llm")
         self.assertIn(description, request_body["messages"][1]["content"])
         self.assertIn("Return only valid JSON", request_body["messages"][0]["content"])
+
+    def test_beach_description_does_not_infer_ocean_for_local_or_llm(self):
+        local_response = self.post_json(
+            "/api/describe/",
+            {"description": "un paisaje de playa", "profile": "anima", "content_mode": "sfw"},
+        )
+        self.assertEqual(local_response.status_code, 200, local_response.content)
+        local_data = local_response.json()
+        self.assertEqual(local_data["engine"], "local")
+        self.assertIn("beach", local_data["compiled"]["positive"])
+        self.assertNotIn("ocean", local_data["compiled"]["positive"])
+
+        save_settings(
+            {
+                "llm_endpoint": "http://llm.test/v1/chat/completions",
+                "llm_model": "stub-llm",
+            }
+        )
+        llm_payload = self._llm_payload(
+            scene={"environment": ["beach"], "lighting": [], "camera": [], "style": [], "other": []}
+        )
+        with patch(
+            "studio.services.description_engine.requests.post",
+            return_value=self._fake_llm_response(llm_payload),
+        ):
+            llm_response = self.post_json(
+                "/api/describe/",
+                {
+                    "description": "un hombre adulto en una playa",
+                    "profile": "anima",
+                    "content_mode": "sfw",
+                },
+            )
+        self.assertEqual(llm_response.status_code, 200, llm_response.content)
+        llm_data = llm_response.json()
+        self.assertEqual(llm_data["engine"], "llm")
+        self.assertIn("beach", llm_data["compiled"]["positive"])
+        self.assertNotIn("ocean", llm_data["compiled"]["positive"])
 
     def test_native_ollama_endpoint_uses_mmap_and_merges_local_negatives(self):
         save_settings(
