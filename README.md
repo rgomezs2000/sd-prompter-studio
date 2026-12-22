@@ -156,11 +156,15 @@ El instalador crea un entorno Python local. Para voz, análisis local de
 imágenes y otros módulos opcionales, instala los extras disponibles durante la
 configuración; pueden requerir modelos descargados aparte y más memoria.
 
-Hay cuadernos para [Google Colab](notebooks/colab.ipynb),
-[Kaggle](notebooks/kaggle.ipynb) y
-[Lightning.ai](notebooks/lightning.ipynb). El entorno de ejecución remoto es
-efímero según el proveedor: exporta los proyectos que quieras conservar. Los
-túneles públicos no añaden autenticación a la aplicación.
+Hay cuadernos para Google Colab, Kaggle y Lightning.ai:
+
+- [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](notebooks/colab.ipynb)
+- [![Open in Kaggle](https://kaggle.com/static/images/open-in-kaggle.svg)](notebooks/kaggle.ipynb)
+- [![Open in Lightning Studio](https://pl-bolts-doc-images.s3.us-east-2.amazonaws.com/app-2/studio-badge.svg)](notebooks/lightning.ipynb)
+
+El entorno de ejecución remoto es efímero según el proveedor: exporta los
+proyectos que quieras conservar. Los túneles públicos no añaden autenticación
+a la aplicación.
 
 Para despliegues con Docker, Gunicorn, proxy inverso, HTTPS y worker de
 descargas, sigue [la guía de despliegue](docs/DEPLOYMENT.md). No publiques el
