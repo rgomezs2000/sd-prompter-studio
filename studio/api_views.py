@@ -674,6 +674,147 @@ def api_settings(request):
     return response
 
 
+@require_http_methods(["GET", "POST"])
+@json_api(("GET", "POST"))
+def api_backup(request):
+    if request.method == "GET":
+        backup_settings = load_settings()
+        backup_settings.pop("extreme_consent", None)
+        backup_settings.pop("extreme_consent_version", None)
+        backup_projects = []
+        for item in list_projects():
+            project = load_project(item["id"])
+            gate = _project_request_gate(project, request)
+            if gate:
+                return gate
+            backup_projects.append(project)
+        backup = {
+            "app": "SD Prompter Studio",
+            "format": 1,
+            "exported_at": utc_now(),
+            "settings": backup_settings,
+            "taxonomy": serializable_taxonomy(),
+            "projects": backup_projects,
+        }
+        if request.GET.get("include_secrets") == "1":
+            secrets = load_secrets()
+            backup["secrets"] = {
+                key: secrets[key]
+                for key in SECRET_KEYS.values()
+                if isinstance(secrets.get(key), str) and secrets[key]
+            }
+        return JsonResponse(backup)
+
+    data = parse_json(request)
+    if data.get("app") != "SD Prompter Studio" or type(data.get("format")) is not int or data.get("format") != 1:
+        raise ValueError("El archivo no es un respaldo compatible de SD Prompter Studio.")
+    backup_settings = data.get("settings")
+    backup_taxonomy = data.get("taxonomy")
+    backup_projects = data.get("projects")
+    if not isinstance(backup_settings, dict) or not isinstance(backup_taxonomy, dict) or not isinstance(backup_projects, list):
+        raise ValueError("El respaldo debe incluir configuración, taxonomía y una lista de proyectos.")
+
+    normalized_taxonomy = validate_taxonomy(backup_taxonomy)
+    prepared_projects = []
+    seen_ids = set()
+    for imported in backup_projects:
+        if not isinstance(imported, dict):
+            raise ValueError("Cada proyecto del respaldo debe ser un objeto JSON.")
+        if not isinstance(imported.get("id"), str):
+            raise ValueError("Cada proyecto debe tener un identificador de texto.")
+        project_id = safe_project_id(imported["id"])
+        if project_id in seen_ids:
+            raise ValueError("El respaldo contiene IDs de proyecto repetidos.")
+        seen_ids.add(project_id)
+        incoming = {key: value for key, value in imported.items() if key in PROJECT_UPDATE_FIELDS}
+        _check_project_type(incoming)
+        profile = incoming.get("profile") or load_settings().get("default_profile", "sdxl_illustrious")
+        if profile not in PROFILE_MAP:
+            raise ValueError("Perfil de modelo desconocido.")
+        if "interface" in incoming and incoming["interface"] not in {"a1111", "swarmui", "comfyui"}:
+            raise ValueError("Interfaz desconocida.")
+        if "content_mode" in incoming and incoming["content_mode"] not in {"sfw", "nsfw"}:
+            raise ValueError("Modo de contenido inválido.")
+        if "content_rating" in incoming and incoming["content_rating"] not in {"safe", "suggestive", "explicit"}:
+            raise ValueError("Rating de contenido inválido.")
+        try:
+            current = load_project(project_id)
+        except FileNotFoundError:
+            current = new_project(title=incoming.get("title") or "Proyecto importado", profile=profile)
+        candidate = deepcopy(current)
+        candidate.update(incoming)
+        candidate["id"] = project_id
+        if isinstance(imported.get("created_at"), str):
+            candidate["created_at"] = imported["created_at"]
+        if "artists" in incoming:
+            candidate["artists"] = _normalize_artists(incoming["artists"])
+        if "core_attributes" in incoming:
+            candidate["core_attributes"] = normalize_core_attributes(incoming["core_attributes"])
+        if "profile_overrides" in incoming:
+            candidate["profile_overrides"] = normalize_profile_overrides(incoming["profile_overrides"])
+            apply_profile_overrides(PROFILE_MAP.get(profile) or PROFILE_MAP["sdxl"], candidate["profile_overrides"])
+        if "pages" in incoming:
+            candidate["pages"] = normalize_pages(incoming["pages"])
+        if "regions" in incoming:
+            candidate["regions"] = normalize_regions(incoming["regions"])
+        gate = _project_request_gate(candidate, request)
+        if gate:
+            return gate
+        prepared_projects.append(candidate)
+
+    imported_secrets = data.get("secrets")
+    if imported_secrets is not None:
+        allowed_secrets = set(SECRET_KEYS.values())
+        if not isinstance(imported_secrets, dict) or set(imported_secrets) - allowed_secrets:
+            raise ValueError("El respaldo contiene un objeto de credenciales inválido.")
+        if any(not isinstance(value, str) for value in imported_secrets.values()):
+            raise ValueError("Los valores de credenciales deben ser texto.")
+
+    incoming_settings = dict(backup_settings)
+    incoming_settings.pop("extreme_consent", None)
+    incoming_settings.pop("extreme_consent_version", None)
+    for key in (
+        "blur_thumbnails",
+        "warn_before_open",
+        "confirm_adult_download",
+        "show_adult_results",
+    ):
+        if key in incoming_settings and not isinstance(incoming_settings[key], bool):
+            raise ValueError(f"El campo '{key}' debe ser booleano.")
+    if "nsfw_gate" in incoming_settings and incoming_settings["nsfw_gate"] not in {"session", "remember"}:
+        raise ValueError("Modo de puerta de edad inválido.")
+    current_settings = load_settings()
+    weakens_protection = (
+        (current_settings.get("blur_thumbnails") and incoming_settings.get("blur_thumbnails") is False)
+        or (current_settings.get("warn_before_open") and incoming_settings.get("warn_before_open") is False)
+        or (current_settings.get("confirm_adult_download") and incoming_settings.get("confirm_adult_download") is False)
+        or (incoming_settings.get("show_adult_results") and not current_settings.get("show_adult_results"))
+        or (incoming_settings.get("nsfw_gate") == "remember" and current_settings.get("nsfw_gate") != "remember")
+    )
+    if weakens_protection and not nsfw_ack_valid(request):
+        return api_error(
+            "Para quitar una protección opcional o recordar la puerta de edad se requiere aceptar el aviso de riesgos.",
+            403,
+            code="nsfw_disclaimer_required",
+            extra={"disclaimer_version": DISCLAIMER_VERSION},
+        )
+
+    # Validate the complete backup before writing any part of it.
+    for project in prepared_projects:
+        save_project(project)
+    saved_taxonomy = save_taxonomy(normalized_taxonomy)
+    saved_settings = save_settings(incoming_settings)
+    if imported_secrets is not None:
+        save_provider_secrets({key: imported_secrets.get(key, "") for key in SECRET_KEYS.values()})
+    return JsonResponse({
+        "ok": True,
+        "projects_imported": len(prepared_projects),
+        "taxonomy_version": saved_taxonomy.get("version"),
+        "settings": saved_settings,
+        "secrets_imported": imported_secrets is not None,
+    })
+
+
 @require_POST
 @json_api(("POST",))
 def api_provider_secrets(request):

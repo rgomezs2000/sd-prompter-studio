@@ -38,6 +38,7 @@ urlpatterns = [
     path("api/taxonomy/preview/", api_views.api_taxonomy_preview, name="api_taxonomy_preview"),
     # Settings / NSFW
     path("api/settings/", api_views.api_settings, name="api_settings"),
+    path("api/backup/", api_views.api_backup, name="api_backup"),
     path("api/settings/secrets/", api_views.api_provider_secrets, name="api_provider_secrets"),
     path("api/settings/secrets/clear/", api_views.api_provider_secret_clear, name="api_provider_secret_clear"),
     path("api/nsfw/disclaimer/", api_views.api_nsfw_disclaimer, name="api_nsfw_disclaimer"),

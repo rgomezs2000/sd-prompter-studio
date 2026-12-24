@@ -162,6 +162,7 @@
 
   function renderResult(data) {
     current = data;
+    window.Studio.savePageState("result", data);
     byId("describe-empty").classList.add("d-none");
     byId("describe-result").classList.remove("d-none");
     setCreateMessage("", "info");
@@ -253,6 +254,7 @@
       var hasText = Boolean(String(data.text || "").trim());
       setAttachmentsMessage(ESC(message), hasText ? "success" : "warning");
       attachmentsDirty = false;
+      window.Studio.savePageState("attachments", { files: data.files || [], text: data.text || "" });
       return true;
     } catch (error) {
       setAttachmentsMessage(ESC((error && error.message) || String(error)), "danger");
@@ -388,6 +390,8 @@
     setAttachmentText("");
     renderAttachmentFiles([]);
     setAttachmentsMessage("", "info");
+    window.Studio.clearPageState("attachments");
+    window.Studio.saveFormState();
   }
 
   async function generate() {
@@ -451,6 +455,8 @@
     setMessage("", "info");
     resetResult();
     byId("describe-text").focus();
+    window.Studio.clearPageState();
+    window.Studio.saveFormState();
   }
 
   async function createProject() {
@@ -558,5 +564,13 @@
     }
     syncAdultCheckbox();
     syncProfileFromCheckpoint();
+    var savedResult = window.Studio.loadPageState("result");
+    if (savedResult) renderResult(savedResult);
+    var savedAttachments = window.Studio.loadPageState("attachments");
+    if (savedAttachments) {
+      renderAttachmentFiles(savedAttachments.files || []);
+      if (savedAttachments.text) setAttachmentText(savedAttachments.text);
+    }
+    if (savedResult || savedAttachments) window.Studio.restoreFormState();
   });
 })();

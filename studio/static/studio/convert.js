@@ -54,6 +54,7 @@
 
   function renderResult(result) {
     lastResult = result;
+    window.Studio.savePageState("result", result);
     byId("convert-empty").classList.add("d-none");
     byId("convert-result").classList.remove("d-none");
     byId("convert-positive-result").value = result.positive || "";
@@ -103,6 +104,8 @@
     byId("convert-result").classList.add("d-none");
     showAlert("");
     lastResult = null;
+    window.Studio.clearPageState();
+    window.Studio.saveFormState();
   }
 
   function swap() {
@@ -127,5 +130,7 @@
     var swapButton = byId("swap-conversion");
     if (swapButton) swapButton.addEventListener("click", swap);
     window.Studio.bindPromptTools(document);
+    var savedResult = window.Studio.loadPageState("result");
+    if (savedResult) renderResult(savedResult);
   });
 })();
