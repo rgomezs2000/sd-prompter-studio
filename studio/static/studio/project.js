@@ -267,6 +267,9 @@
 
   function markDirty() {
     state.dirty = true;
+    if (state.project && window.Studio && window.Studio.savePageState) {
+      window.Studio.savePageState("project-draft", Object.assign({}, state.project, buildPayload()));
+    }
     var badge = document.getElementById("project-save-state");
     if (badge) {
       badge.textContent = T("project.unsaved", "Unsaved changes");
@@ -276,6 +279,7 @@
 
   function markSaved() {
     state.dirty = false;
+    if (window.Studio && window.Studio.clearPageState) window.Studio.clearPageState("project-draft");
     var badge = document.getElementById("project-save-state");
     if (badge) {
       badge.textContent = T("common.saved", "Saved");
@@ -3705,6 +3709,9 @@
   function init() {
     state.project = readJson("project-data", null);
     if (!state.project) return;
+    var savedDraft = window.Studio.loadPageState("project-draft");
+    var hasRestoredDraft = Boolean(savedDraft && savedDraft.id === state.project.id);
+    if (hasRestoredDraft) state.project = Object.assign({}, state.project, savedDraft);
     state.taxonomy = readJson("taxonomy-data", { scope: { scene: [], character: [] } }) || { scope: { scene: [], character: [] } };
     state.profiles = readJson("profiles-data", []) || [];
     state.interfaces = readJson("interfaces-data", []) || [];
@@ -3749,7 +3756,8 @@
     document.addEventListener("input", onDocumentInput);
     document.addEventListener("change", onDocumentChange);
     document.addEventListener("click", onDocumentClick);
-    markSaved();
+    if (hasRestoredDraft) markDirty();
+    else markSaved();
     window.Studio.bindPromptTools(document);
     compileProject(true);
   }

@@ -108,11 +108,14 @@
     }
     if (!response.ok) {
       if (data && data.code === "nsfw_gate_required") {
-        ensureNsfwGate().then(function () { window.location.reload(); }).catch(function () {});
+        if (!options.suppressNsfwGate) {
+          ensureNsfwGate().then(function () { window.location.reload(); }).catch(function () {});
+        }
         throw Object.assign(new Error(data.error || "NSFW gate required"), { code: data.code, status: response.status, data: data, response: response });
       }
       var error = new Error((data && data.error) || ("HTTP " + response.status));
       error.status = response.status;
+      error.code = data && data.code;
       error.data = data;
       throw error;
     }
@@ -349,6 +352,111 @@
     return Boolean(target.isContentEditable);
   }
 
+  var pageStateWarningShown = false;
+
+  function pageStateKey(kind) {
+    return "studio:" + kind + ":" + window.location.pathname;
+  }
+
+  function warnPageStateStorage(error) {
+    console.warn("Could not preserve this page's temporary state.", error);
+    if (pageStateWarningShown) return;
+    pageStateWarningShown = true;
+    if (window.Studio && window.Studio.toast) {
+      window.Studio.toast("warning", t("common.session_storage_error", "Temporary work could not be saved in this browser tab."));
+    }
+  }
+
+  function savePageState(name, value) {
+    try {
+      window.sessionStorage.setItem(pageStateKey("page") + ":" + name, JSON.stringify(value));
+      return true;
+    } catch (error) {
+      warnPageStateStorage(error);
+      return false;
+    }
+  }
+
+  function loadPageState(name) {
+    try {
+      var value = window.sessionStorage.getItem(pageStateKey("page") + ":" + name);
+      return value === null ? null : JSON.parse(value);
+    } catch (error) {
+      warnPageStateStorage(error);
+      return null;
+    }
+  }
+
+  function clearPageState(name) {
+    try {
+      if (name) window.sessionStorage.removeItem(pageStateKey("page") + ":" + name);
+      else {
+        window.sessionStorage.removeItem(pageStateKey("form"));
+        var prefix = pageStateKey("page") + ":";
+        for (var index = window.sessionStorage.length - 1; index >= 0; index -= 1) {
+          var key = window.sessionStorage.key(index);
+          if (key && key.indexOf(prefix) === 0) window.sessionStorage.removeItem(key);
+        }
+      }
+    } catch (error) {
+      warnPageStateStorage(error);
+    }
+  }
+
+  function persistedControls() {
+    return Array.prototype.slice.call(document.querySelectorAll(
+      "#main-content input[id], #main-content textarea[id], #main-content select[id]"
+    )).filter(function (element) {
+      var type = String(element.type || "").toLowerCase();
+      return type !== "password" && type !== "file" && type !== "hidden" &&
+        type !== "button" && type !== "submit" && type !== "reset" &&
+        !element.hasAttribute("data-no-persist");
+    });
+  }
+
+  function saveFormState() {
+    var values = {};
+    persistedControls().forEach(function (element) {
+      var type = String(element.type || "").toLowerCase();
+      if (type === "checkbox" || type === "radio") {
+        values[element.id] = { type: type, value: element.value, checked: element.checked };
+      } else if (element.multiple) {
+        values[element.id] = { type: "multiple", value: Array.prototype.map.call(element.selectedOptions, function (option) { return option.value; }) };
+      } else {
+        values[element.id] = { type: type, value: element.value };
+      }
+    });
+    try {
+      window.sessionStorage.setItem(pageStateKey("form"), JSON.stringify(values));
+    } catch (error) {
+      warnPageStateStorage(error);
+    }
+  }
+
+  function restoreFormState() {
+    var values;
+    try {
+      values = JSON.parse(window.sessionStorage.getItem(pageStateKey("form")) || "{}");
+    } catch (error) {
+      warnPageStateStorage(error);
+      return;
+    }
+    if (!values || typeof values !== "object" || Array.isArray(values)) return;
+    persistedControls().forEach(function (element) {
+      var saved = values[element.id];
+      if (!saved || typeof saved !== "object") return;
+      if (saved.type === "checkbox" || saved.type === "radio") {
+        if (String(element.type).toLowerCase() === saved.type && String(element.value) === String(saved.value)) {
+          element.checked = Boolean(saved.checked);
+        }
+      } else if (saved.type === "multiple" && element.multiple && Array.isArray(saved.value)) {
+        Array.prototype.forEach.call(element.options, function (option) { option.selected = saved.value.indexOf(option.value) !== -1; });
+      } else if (String(element.type || "").toLowerCase() === saved.type && saved.type !== "file") {
+        element.value = saved.value == null ? "" : saved.value;
+      }
+    });
+  }
+
   function openShortcuts() {
     var modalNode = document.getElementById("shortcuts-modal");
     if (!modalNode) return;
@@ -379,6 +487,9 @@
   }
 
   document.addEventListener("DOMContentLoaded", function () {
+    restoreFormState();
+    document.addEventListener("input", saveFormState);
+    document.addEventListener("change", saveFormState);
     bindPromptTools(document);
     enhanceModals();
     var languageSelect = document.getElementById("language-select");
@@ -476,6 +587,11 @@
     formatBytes: formatBytes,
     formatDate: formatDate,
     getCookie: getCookie,
+    savePageState: savePageState,
+    loadPageState: loadPageState,
+    clearPageState: clearPageState,
+    saveFormState: saveFormState,
+    restoreFormState: restoreFormState,
     openGallery: openGallery,
     photoswipeReady: false
   };

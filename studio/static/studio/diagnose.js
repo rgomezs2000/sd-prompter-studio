@@ -294,6 +294,7 @@
   }
 
   function renderReport(report) {
+    window.Studio.savePageState("result", report);
     byId("diagnose-empty").classList.add("d-none");
     byId("diagnose-result").classList.remove("d-none");
     var preview = byId("diagnose-preview");
@@ -337,6 +338,7 @@
     byId("diagnose-empty").classList.remove("d-none");
     byId("diagnose-result").classList.add("d-none");
     renderCorrectionPlan(null);
+    window.Studio.clearPageState("result");
     message("");
   }
 
@@ -405,5 +407,7 @@
       var src = preview.getAttribute("data-gallery-src") || preview.src;
       if (src) window.Studio.openGallery([{ src: src, caption: preview.alt || "" }], 0);
     });
+    var savedReport = window.Studio.loadPageState("result");
+    if (savedReport) renderReport(savedReport);
   });
 })();

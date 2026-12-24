@@ -112,6 +112,12 @@
         "</span></label>";
     }).join("");
     if (noControls) noControls.classList.toggle("d-none", controls.length > 0);
+    var selectedIds = window.Studio.loadPageState("selected-controls");
+    if (Array.isArray(selectedIds)) {
+      target.querySelectorAll("input[data-option-id]").forEach(function (input) {
+        input.checked = selectedIds.indexOf(input.dataset.optionId) !== -1;
+      });
+    }
     var toggle = byId("reference-toggle-controls");
     if (toggle) {
       toggle.classList.toggle("d-none", controls.length === 0);
@@ -120,7 +126,9 @@
   }
 
   function renderAnalysis(data, file) {
+    if (file && file.name) data.source_filename = file.name;
     currentResult = data;
+    window.Studio.savePageState("result", data);
     var semantic = data.semantic || {};
     var heuristics = data.heuristics || {};
     setResultVisible(true);
@@ -131,7 +139,7 @@
         : T("reference.source_local", "Local analysis");
     }
     var filename = byId("reference-result-filename");
-    if (filename) filename.textContent = file && file.name ? file.name : "";
+    if (filename) filename.textContent = file && file.name ? file.name : (data.source_filename || "");
     renderMetrics(heuristics.metrics || {});
     var captionBox = byId("reference-caption-box");
     var caption = byId("reference-caption");
@@ -280,6 +288,8 @@
 
   function clearAnalysis() {
     resetResultState();
+    window.Studio.clearPageState();
+    window.Studio.saveFormState();
     clearCropRect();
     clearGuideOverlay();
     var input = byId("reference-file");
@@ -301,6 +311,9 @@
       previewUrl = null;
     }
     resetResultState();
+    window.Studio.clearPageState("result");
+    window.Studio.clearPageState("selected-controls");
+    window.Studio.saveFormState();
     clearCropRect();
     clearGuideOverlay();
     if (!file) {
@@ -657,9 +670,21 @@
     var toggle = byId("reference-toggle-controls");
     if (toggle) toggle.addEventListener("click", toggleControls);
     var controlsTarget = byId("reference-controls");
-    if (controlsTarget) controlsTarget.addEventListener("change", updateToggleLabel);
+    if (controlsTarget) controlsTarget.addEventListener("change", function () {
+      updateToggleLabel();
+      window.Studio.savePageState("selected-controls", Array.prototype.map.call(
+        document.querySelectorAll("#reference-controls input[data-option-id]:checked"),
+        function (input) { return input.dataset.optionId; }
+      ));
+    });
     if (external) external.disabled = !(window.STUDIO && window.STUDIO.visionConfigured);
-    setResultVisible(false);
+    var savedResult = window.Studio.loadPageState("result");
+    if (savedResult) {
+      renderAnalysis(savedResult, null);
+      window.Studio.restoreFormState();
+    } else {
+      setResultVisible(false);
+    }
   }
 
   document.addEventListener("DOMContentLoaded", setup);

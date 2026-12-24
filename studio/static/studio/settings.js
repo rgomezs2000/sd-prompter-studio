@@ -168,6 +168,7 @@
       renderTokenFields(data.secret_presence || {});
       showGateStatus(data);
       loadExtremeConsent();
+      window.Studio.restoreFormState();
     } catch (error) {
       alertBox(ESC(error.message), "danger");
     }
@@ -354,16 +355,42 @@
 
   async function exportSettings() {
     try {
-      var data = await window.Studio.apiFetch("GET", window.STUDIO.urls.settings);
-      var payload = {
-        app: "SD Prompter Studio",
-        format: 1,
-        exported_at: new Date().toISOString(),
-        settings: data.settings || {}
-      };
-      window.Studio.downloadText("sd-prompter-studio-settings.json", JSON.stringify(payload, null, 2), "application/json;charset=utf-8");
+      var includeSecrets = Boolean(byId("backup-include-secrets") && byId("backup-include-secrets").checked);
+      if (includeSecrets) {
+        var consent = await Swal.fire({
+          icon: "warning",
+          title: T("settings.backup_secret_warning_title", "This backup will contain credentials"),
+          text: T("settings.backup_secret_warning", "Anyone with this JSON file can use the included provider credentials. Store it securely."),
+          showCancelButton: true,
+          confirmButtonText: T("common.yes", "Yes"),
+          cancelButtonText: T("common.cancel", "Cancel")
+        });
+        if (!consent.isConfirmed) return;
+      }
+      var url = window.STUDIO.urls.backup + (includeSecrets ? "?include_secrets=1" : "");
+      var payload;
+      try {
+        payload = await window.Studio.apiFetch("GET", url, null, { suppressNsfwGate: true });
+      } catch (error) {
+        if (error.code !== "nsfw_gate_required") throw error;
+        await window.Studio.ensureNsfwGate();
+        payload = await window.Studio.apiFetch("GET", url, null, { suppressNsfwGate: true });
+      }
+      window.Studio.downloadText("sd-prompter-studio-backup.json", JSON.stringify(payload, null, 2), "application/json;charset=utf-8");
     } catch (error) {
       alertBox(ESC(error.message), "danger");
+    }
+  }
+
+  async function postBackup(payload) {
+    try {
+      return await window.Studio.apiFetch("POST", window.STUDIO.urls.backup, payload, { suppressNsfwGate: true });
+    } catch (error) {
+      if (error.code === "nsfw_disclaimer_required" || error.code === "nsfw_gate_required") {
+        await window.Studio.ensureNsfwGate();
+        return await window.Studio.apiFetch("POST", window.STUDIO.urls.backup, payload, { suppressNsfwGate: true });
+      }
+      throw error;
     }
   }
 
@@ -374,6 +401,36 @@
     try {
       var text = await file.text();
       var data = JSON.parse(text);
+      var isSystemBackup = data && typeof data === "object" && !Array.isArray(data) &&
+        ("projects" in data || "taxonomy" in data);
+      if (isSystemBackup) {
+        var warning = T(
+          "settings.backup_import_confirm",
+          "Import {count} projects, settings and taxonomy? Matching project IDs will be replaced; other projects remain."
+        ).replace("{count}", String(Array.isArray(data.projects) ? data.projects.length : 0));
+        if (data.secrets && Object.keys(data.secrets).length) {
+          warning += " " + T("settings.backup_import_has_secrets", "This file also contains provider credentials, which will replace the saved credentials.");
+        }
+        var fullConfirm = await Swal.fire({
+          icon: "warning",
+          title: T("settings.import_settings", "Import system backup"),
+          text: warning,
+          showCancelButton: true,
+          confirmButtonText: T("common.yes", "Yes"),
+          cancelButtonText: T("common.cancel", "Cancel")
+        });
+        if (!fullConfirm.isConfirmed) return;
+        await postBackup(data);
+        window.Studio.clearPageState();
+        await Swal.fire({
+          icon: "success",
+          title: T("settings.backup_import_success", "System backup imported."),
+          showConfirmButton: false,
+          timer: 1000
+        });
+        setTimeout(function () { window.location.reload(); }, 1050);
+        return;
+      }
       var payload = data && data.settings ? data.settings : data;
       if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error(T("settings.import_error", "The file is not a valid settings backup."));
       var confirm = await Swal.fire({
@@ -386,6 +443,7 @@
       });
       if (!confirm.isConfirmed) return;
       await putSettings(payload);
+      window.Studio.clearPageState();
       await Swal.fire({
         icon: "success",
         title: T("settings.import_success", "Settings backup imported."),
@@ -485,6 +543,7 @@
       showTaxonomyMeta(data.version, data.source);
       renderTaxonomyTree();
       loadTaxonomyHistory();
+      window.Studio.restoreFormState();
     } catch (error) {
       taxonomyMessage(ESC(error.message), "danger");
     }

@@ -21,6 +21,7 @@
 
   function renderResult(data) {
     current = data;
+    window.Studio.savePageState("result", data);
     byId("import-empty").classList.add("d-none");
     byId("import-result").classList.remove("d-none");
     var sourceSelect = byId("import-source-ui");
@@ -91,6 +92,7 @@
         );
       } else {
         current = data;
+        window.Studio.savePageState("result", data);
         byId("import-empty").classList.add("d-none");
         byId("import-result").classList.remove("d-none");
         byId("import-clean-positive").value = "";
@@ -222,6 +224,8 @@
     byId("import-result").classList.add("d-none");
     message("");
     current = null;
+    window.Studio.clearPageState();
+    window.Studio.saveFormState();
   }
 
   document.addEventListener("DOMContentLoaded", function () {
@@ -237,5 +241,10 @@
     var recipeButton = byId("apply-recipe-import");
     if (recipeButton) recipeButton.addEventListener("click", applyRecipeImport);
     loadProjects();
+    var savedResult = window.Studio.loadPageState("result");
+    if (savedResult) {
+      renderResult(savedResult);
+      window.Studio.restoreFormState();
+    }
   });
 })();

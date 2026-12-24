@@ -8742,3 +8742,120 @@ class CloudLLMTests(StudioTestBase):
             str(Path(settings.STUDIO_DATA_DIR) / "ollama" / "models"),
         )
         self.assertEqual(popen.call_args.kwargs["start_new_session"], os.name != "nt")
+
+
+class SystemBackupTests(StudioTestBase):
+    def test_backup_exports_projects_settings_taxonomy_and_excludes_secrets_by_default(self):
+        from .services.settings_store import load_secrets
+        from .services.storage import delete_project, load_project, save_project
+
+        project = self.create_project(title="Backup target")
+        project["raw_positive"] = "favorite prompt"
+        project["recipe"]["steps"] = 28
+        save_project(project)
+        save_provider_secrets({"civitai_api_key": "private-token"})
+        response = self.client.get("/api/backup/")
+        self.assertEqual(response.status_code, 200, response.content)
+        backup = response.json()
+        self.assertEqual(backup["app"], "SD Prompter Studio")
+        self.assertEqual(backup["format"], 1)
+        self.assertIn("settings", backup)
+        self.assertIn("taxonomy", backup)
+        self.assertEqual([item["id"] for item in backup["projects"]], [project["id"]])
+        self.assertEqual(backup["projects"][0]["raw_positive"], "favorite prompt")
+        self.assertEqual(backup["projects"][0]["recipe"]["steps"], 28)
+        self.assertNotIn("secrets", backup)
+        self.assertNotIn("extreme_consent", backup["settings"])
+
+        delete_project(project["id"])
+        restored = self.post_json("/api/backup/", backup)
+        self.assertEqual(restored.status_code, 200, restored.content)
+        self.assertEqual(load_project(project["id"])["raw_positive"], "favorite prompt")
+
+        with_secrets = self.client.get("/api/backup/?include_secrets=1")
+        self.assertEqual(with_secrets.status_code, 200, with_secrets.content)
+        self.assertEqual(with_secrets.json()["secrets"], load_secrets())
+
+    def test_backup_import_merges_projects_and_replaces_matching_ids(self):
+        from .services.storage import load_project
+
+        kept_project = self.create_project(title="Keep this project")
+        overwritten_project = self.create_project(title="Old title")
+        imported_project = self.create_project(title="New project")
+        backup = self.client.get("/api/backup/").json()
+        backup["projects"] = [
+            dict(overwritten_project, title="Restored title"),
+            imported_project,
+        ]
+        backup["settings"]["theme"] = "light"
+
+        response = self.post_json("/api/backup/", backup)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["projects_imported"], 2)
+        self.assertEqual(load_project(kept_project["id"])["title"], "Keep this project")
+        self.assertEqual(load_project(overwritten_project["id"])["title"], "Restored title")
+        self.assertEqual(load_settings()["theme"], "light")
+
+    def test_backup_credentials_are_opt_in_and_replace_only_when_included(self):
+        from .services.settings_store import provider_credentials
+
+        save_provider_secrets({"civitai_api_key": "existing-token"})
+        backup = self.client.get("/api/backup/").json()
+        self.assertNotIn("secrets", backup)
+        imported = self.post_json("/api/backup/", backup)
+        self.assertEqual(imported.status_code, 200, imported.content)
+        self.assertEqual(provider_credentials()["civitai_api_key"], "existing-token")
+
+        backup["secrets"] = {"civitai_api_key": "restored-token"}
+        imported_with_secrets = self.post_json("/api/backup/", backup)
+        self.assertEqual(imported_with_secrets.status_code, 200, imported_with_secrets.content)
+        self.assertEqual(provider_credentials()["civitai_api_key"], "restored-token")
+
+    def test_backup_import_requires_acknowledgement_to_weaken_protections(self):
+        backup = self.client.get("/api/backup/").json()
+        backup["settings"]["blur_thumbnails"] = False
+        response = self.post_json("/api/backup/", backup)
+        self.assertEqual(response.status_code, 403, response.content)
+        self.assertEqual(response.json()["code"], "nsfw_disclaimer_required")
+        self.assertTrue(load_settings()["blur_thumbnails"])
+
+        self.ack_nsfw()
+        accepted = self.post_json("/api/backup/", backup)
+        self.assertEqual(accepted.status_code, 200, accepted.content)
+        self.assertFalse(load_settings()["blur_thumbnails"])
+
+    def test_invalid_backup_does_not_partially_apply_settings_or_projects(self):
+        from .services.storage import load_project
+
+        project = self.create_project(title="Unchanged")
+        original_theme = load_settings()["theme"]
+        backup = self.client.get("/api/backup/").json()
+        backup["settings"]["theme"] = "light" if original_theme != "light" else "dark"
+        backup["projects"][0]["profile"] = "not-a-profile"
+
+        response = self.post_json("/api/backup/", backup)
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertEqual(load_settings()["theme"], original_theme)
+        self.assertEqual(load_project(project["id"])["title"], "Unchanged")
+
+    def test_backup_import_requires_existing_risk_gate_for_nsfw_projects(self):
+        from .services.storage import save_project
+
+        project = self.create_project(title="NSFW project")
+        project["content_mode"] = "nsfw"
+        save_project(project)
+        denied_export = self.client.get("/api/backup/")
+        self.assertEqual(denied_export.status_code, 403, denied_export.content)
+        self.assertEqual(denied_export.json()["code"], "nsfw_gate_required")
+        self.ack_nsfw()
+        backup = self.client.get("/api/backup/").json()
+
+        self.client.cookies.clear()
+        response = self.post_json("/api/backup/", backup)
+        self.assertEqual(response.status_code, 403, response.content)
+        self.assertEqual(response.json()["code"], "nsfw_gate_required")
+
+        self.ack_nsfw()
+        accepted = self.post_json("/api/backup/", backup)
+        self.assertEqual(accepted.status_code, 200, accepted.content)
+        self.assertEqual(accepted.json()["projects_imported"], 1)
